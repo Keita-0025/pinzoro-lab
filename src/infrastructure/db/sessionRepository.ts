@@ -147,6 +147,57 @@ export const supabaseSessionRepository = {
     return parseSessionRow(updated.data);
   },
 
+  async recordOnlineRound(input: {
+    readonly sessionId: string;
+    readonly cycleNo: number;
+    readonly roundNo: number;
+    readonly parentParticipantId: string;
+    readonly chipDeltas: Readonly<Record<string, number>>;
+    readonly participants: readonly ParticipantRecord[];
+  }): Promise<void> {
+    const client = requireClient();
+
+    const roundInsert = await client.from("session_rounds").insert({
+      session_id: input.sessionId,
+      game_type: "chinchiro",
+      cycle_no: input.cycleNo,
+      round_no: input.roundNo,
+      parent_participant_id: input.parentParticipantId,
+      result_json: { chipDeltas: input.chipDeltas },
+    });
+    if (roundInsert.error) throw new Error(roundInsert.error.message);
+
+    const updates = input.participants
+      .filter((p) => (input.chipDeltas[p.id] ?? 0) !== 0)
+      .map((p) =>
+        client
+          .from("session_participants")
+          .update({ current_chips: p.currentChips + (input.chipDeltas[p.id] ?? 0) })
+          .eq("id", p.id),
+      );
+
+    const results = await Promise.all(updates);
+    const failed = results.find((res) => res.error);
+    if (failed?.error) throw new Error(failed.error.message);
+  },
+
+  async addChipsToParticipant(input: {
+    readonly participantId: string;
+    readonly nextAddedChips: number;
+    readonly nextCurrentChips: number;
+  }): Promise<void> {
+    const client = requireClient();
+    const updated = await client
+      .from("session_participants")
+      .update({
+        added_chips: input.nextAddedChips,
+        current_chips: input.nextCurrentChips,
+      })
+      .eq("id", input.participantId);
+
+    if (updated.error) throw new Error(updated.error.message);
+  },
+
   async listUserSessionHistory(userId: string): Promise<SessionHistoryItem[]> {
     const client = requireClient();
 

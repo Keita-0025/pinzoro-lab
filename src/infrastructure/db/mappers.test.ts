@@ -67,19 +67,17 @@ describe("DB boundary mappers", () => {
 
   it("Realtime Broadcastイベントの妥当性を検証し不正値を拒否する", () => {
     const event = parseRoomEvent({
-      type: "REEL_STOPPED",
+      type: "ROLL_COMPLETED",
       actorParticipantId: UUID_1,
-      reelIndex: 2,
-      value: 6,
+      dice: [1, 1, 1],
     });
-    expect(event.type).toBe("REEL_STOPPED");
+    expect(event.type).toBe("ROLL_COMPLETED");
 
     expect(() =>
       parseRoomEvent({
-        type: "REEL_STOPPED",
+        type: "ROLL_COMPLETED",
         actorParticipantId: UUID_1,
-        reelIndex: 2,
-        value: 7,
+        dice: [1, 1, 7],
       }),
     ).toThrow();
   });

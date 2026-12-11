@@ -57,10 +57,20 @@ const RoomEventSchema = z.discriminatedUnion("type", [
     value: DieValueSchema,
   }),
   z.object({
+    type: z.literal("ROLL_COMPLETED"),
+    actorParticipantId: z.string().uuid(),
+    dice: z.tuple([DieValueSchema, DieValueSchema, DieValueSchema]),
+  }),
+  z.object({
     type: z.literal("ROUND_SETTLED"),
     roundNo: z.number().int().min(1),
     cycleNo: z.number().int().min(1),
     chipDeltas: z.record(z.string(), z.number().int()),
+  }),
+  z.object({
+    type: z.literal("NEXT_ROUND_STARTED"),
+    roundNo: z.number().int().min(1),
+    cycleNo: z.number().int().min(1),
   }),
   z.object({
     type: z.literal("CHIPS_ADDED"),
