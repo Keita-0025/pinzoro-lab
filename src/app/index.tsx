@@ -1,31 +1,61 @@
-import { StyleSheet, Text, View } from "react-native";
+import { useRouter } from "expo-router";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { ChipStackView } from "@/components/ChipStackView";
 import { useLocalSession } from "@/features/session/LocalSessionContext";
 
 export default function HomeScreen() {
+  const router = useRouter();
   const { state } = useLocalSession();
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.badge}>PINZORO LAB</Text>
-      <Text style={styles.title}>ピンゾロ研究所</Text>
-      <Text style={styles.subtitle}>スロット × チンチロ</Text>
-      <View style={styles.previewCard}>
-        <Text style={styles.previewLabel}>デフォルト持ちチップ</Text>
-        <ChipStackView amount={state.config.initialChips} />
+    <SafeAreaView style={styles.safeArea}>
+      <View style={styles.container}>
+        <View style={styles.hero}>
+          <Text style={styles.badge}>PINZORO LAB</Text>
+          <Text style={styles.title}>ピンゾロ研究所</Text>
+          <Text style={styles.subtitle}>スロット × チンチロ</Text>
+        </View>
+
+        <View style={styles.previewCard}>
+          <Text style={styles.previewLabel}>デフォルト持ちチップ</Text>
+          <ChipStackView amount={state.config.initialChips} />
+        </View>
+
+        <View style={styles.actions}>
+          <Pressable
+            style={({ pressed }) => [styles.primaryButton, pressed && styles.buttonPressed]}
+            onPress={() => router.push("/local/setup")}
+          >
+            <Text style={styles.primaryButtonText}>1台回しで遊ぶ</Text>
+            <Text style={styles.primaryButtonSub}>オフラインOK・ビタ押しあり</Text>
+          </Pressable>
+
+          <View style={styles.disabledCard}>
+            <Text style={styles.disabledTitle}>オンラインルームで遊ぶ</Text>
+            <Text style={styles.disabledSub}>Step 3 で解放予定（QR参加・リアルタイム同期）</Text>
+          </View>
+        </View>
       </View>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: "#14141F",
+  },
   container: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#14141F",
     padding: 24,
-    gap: 14,
+    gap: 24,
+  },
+  hero: {
+    alignItems: "center",
+    gap: 8,
   },
   badge: {
     color: "#D4AF37",
@@ -35,7 +65,7 @@ const styles = StyleSheet.create({
   },
   title: {
     color: "#F9FAFB",
-    fontSize: 32,
+    fontSize: 34,
     fontWeight: "800",
   },
   subtitle: {
@@ -43,9 +73,8 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   previewCard: {
-    marginTop: 16,
     width: "100%",
-    maxWidth: 340,
+    maxWidth: 360,
     backgroundColor: "#1E1E2E",
     borderRadius: 16,
     borderWidth: 1,
@@ -57,5 +86,50 @@ const styles = StyleSheet.create({
     color: "#9CA3AF",
     fontSize: 12,
     fontWeight: "600",
+  },
+  actions: {
+    width: "100%",
+    maxWidth: 360,
+    gap: 12,
+  },
+  primaryButton: {
+    backgroundColor: "#D4AF37",
+    borderRadius: 16,
+    paddingVertical: 16,
+    paddingHorizontal: 20,
+    alignItems: "center",
+    gap: 4,
+  },
+  buttonPressed: {
+    opacity: 0.85,
+  },
+  primaryButtonText: {
+    color: "#111827",
+    fontSize: 18,
+    fontWeight: "800",
+  },
+  primaryButtonSub: {
+    color: "#374151",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  disabledCard: {
+    backgroundColor: "#1A1A28",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#262638",
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+    alignItems: "center",
+    gap: 4,
+  },
+  disabledTitle: {
+    color: "#6B7280",
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  disabledSub: {
+    color: "#4B5563",
+    fontSize: 11,
   },
 });

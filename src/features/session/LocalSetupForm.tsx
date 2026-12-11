@@ -1,0 +1,328 @@
+import { useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { ChipStackView } from "@/components/ChipStackView";
+import type { LocalSessionConfig } from "@/features/session/localSessionReducer";
+
+const INITIAL_CHIP_OPTIONS = [500, 1000, 2000, 5000] as const;
+const BASE_BET_OPTIONS = [50, 100, 200, 500] as const;
+const VITA_RATE_OPTIONS = [
+  { label: "15%", value: 0.15 },
+  { label: "25%", value: 0.25 },
+  { label: "50%", value: 0.5 },
+] as const;
+const MAX_PLAYERS = 8;
+const MIN_PLAYERS = 2;
+
+interface PlayerDraft {
+  readonly id: string;
+  readonly name: string;
+}
+
+interface LocalSetupFormProps {
+  readonly defaultConfig: LocalSessionConfig;
+  readonly onStart: (playerNames: readonly string[], config: LocalSessionConfig) => void;
+  readonly onBack: () => void;
+}
+
+export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFormProps) {
+  const [nextId, setNextId] = useState(4);
+  const [players, setPlayers] = useState<PlayerDraft[]>([
+    { id: "draft-1", name: "プレイヤー1" },
+    { id: "draft-2", name: "プレイヤー2" },
+    { id: "draft-3", name: "プレイヤー3" },
+  ]);
+  const [initialChips, setInitialChips] = useState<number>(defaultConfig.initialChips);
+  const [baseBet, setBaseBet] = useState<number>(defaultConfig.baseBet);
+  const [allowVita, setAllowVita] = useState<boolean>(defaultConfig.allowVita);
+  const [vitaTriggerRate, setVitaTriggerRate] = useState<number>(defaultConfig.vitaTriggerRate);
+
+  const updatePlayerName = (id: string, value: string) => {
+    setPlayers((prev) => prev.map((p) => (p.id === id ? { ...p, name: value } : p)));
+  };
+
+  const addPlayer = () => {
+    if (players.length >= MAX_PLAYERS) return;
+    setPlayers((prev) => [...prev, { id: `draft-${nextId}`, name: `プレイヤー${nextId}` }]);
+    setNextId((prev) => prev + 1);
+  };
+
+  const removePlayer = (id: string) => {
+    setPlayers((prev) => (prev.length <= MIN_PLAYERS ? prev : prev.filter((p) => p.id !== id)));
+  };
+
+  const handleStart = () => {
+    onStart(
+      players.map((p) => p.name),
+      {
+        initialChips,
+        baseBet,
+        maxRolls: defaultConfig.maxRolls,
+        allowVita,
+        vitaTriggerRate,
+      },
+    );
+  };
+
+  return (
+    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <View style={styles.headerRow}>
+        <Pressable onPress={onBack} style={styles.backButton}>
+          <Text style={styles.backText}>← 戻る</Text>
+        </Pressable>
+        <Text style={styles.heading}>1台回しセットアップ</Text>
+      </View>
+
+      <View style={styles.section}>
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>参加メンバー（{players.length}名）</Text>
+          {players.length < MAX_PLAYERS && (
+            <Pressable onPress={addPlayer} style={styles.addChipButton}>
+              <Text style={styles.addChipText}>＋ 追加</Text>
+            </Pressable>
+          )}
+        </View>
+        {players.map((player, index) => (
+          <View key={player.id} style={styles.playerRow}>
+            <Text style={styles.seatNumber}>{index + 1}</Text>
+            <TextInput
+              value={player.name}
+              onChangeText={(text) => updatePlayerName(player.id, text)}
+              placeholder={`プレイヤー${index + 1}`}
+              placeholderTextColor="#6B7280"
+              style={styles.input}
+            />
+            {players.length > MIN_PLAYERS && (
+              <Pressable onPress={() => removePlayer(player.id)} style={styles.removeButton}>
+                <Text style={styles.removeText}>✕</Text>
+              </Pressable>
+            )}
+          </View>
+        ))}
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>初期持ちチップ</Text>
+        <View style={styles.optionRow}>
+          {INITIAL_CHIP_OPTIONS.map((amount) => (
+            <Pressable
+              key={amount}
+              onPress={() => setInitialChips(amount)}
+              style={[styles.optionPill, initialChips === amount && styles.optionPillSelected]}
+            >
+              <Text
+                style={[styles.optionText, initialChips === amount && styles.optionTextSelected]}
+              >
+                {amount}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+        <ChipStackView amount={initialChips} compact />
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>1局の基本ベット</Text>
+        <View style={styles.optionRow}>
+          {BASE_BET_OPTIONS.map((bet) => (
+            <Pressable
+              key={bet}
+              onPress={() => setBaseBet(bet)}
+              style={[styles.optionPill, baseBet === bet && styles.optionPillSelected]}
+            >
+              <Text style={[styles.optionText, baseBet === bet && styles.optionTextSelected]}>
+                {bet}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+
+      <View style={styles.section}>
+        <View style={styles.switchRow}>
+          <View style={styles.switchLabels}>
+            <Text style={styles.sectionTitle}>リーチ時ビタ押しチャンス</Text>
+            <Text style={styles.helperText}>1・2リールでリーチ時、まれにビタ押しが発動</Text>
+          </View>
+          <Switch
+            value={allowVita}
+            onValueChange={setAllowVita}
+            trackColor={{ false: "#374151", true: "#D4AF37" }}
+            thumbColor="#F9FAFB"
+          />
+        </View>
+        {allowVita && (
+          <View style={styles.optionRow}>
+            {VITA_RATE_OPTIONS.map((item) => (
+              <Pressable
+                key={item.label}
+                onPress={() => setVitaTriggerRate(item.value)}
+                style={[
+                  styles.optionPill,
+                  vitaTriggerRate === item.value && styles.optionPillSelected,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.optionText,
+                    vitaTriggerRate === item.value && styles.optionTextSelected,
+                  ]}
+                >
+                  {item.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+      </View>
+
+      <Pressable
+        onPress={handleStart}
+        style={({ pressed }) => [styles.startButton, pressed && styles.startButtonPressed]}
+      >
+        <Text style={styles.startButtonText}>実験開始（チンチロへ）</Text>
+      </Pressable>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: {
+    padding: 20,
+    gap: 18,
+    paddingBottom: 40,
+  },
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  backButton: {
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: "#1E1E2E",
+  },
+  backText: {
+    color: "#D1D5DB",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  heading: {
+    color: "#F9FAFB",
+    fontSize: 20,
+    fontWeight: "800",
+  },
+  section: {
+    backgroundColor: "#1E1E2E",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#2E2E42",
+    padding: 16,
+    gap: 12,
+  },
+  sectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  sectionTitle: {
+    color: "#F9FAFB",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  helperText: {
+    color: "#9CA3AF",
+    fontSize: 11,
+  },
+  addChipButton: {
+    backgroundColor: "#2E2E42",
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+  },
+  addChipText: {
+    color: "#D4AF37",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  playerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  seatNumber: {
+    width: 22,
+    color: "#D4AF37",
+    fontSize: 14,
+    fontWeight: "800",
+    textAlign: "center",
+  },
+  input: {
+    flex: 1,
+    backgroundColor: "#14141F",
+    color: "#F9FAFB",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#2E2E42",
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    fontSize: 14,
+  },
+  removeButton: {
+    padding: 8,
+  },
+  removeText: {
+    color: "#9CA3AF",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  optionRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  optionPill: {
+    flex: 1,
+    backgroundColor: "#14141F",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#2E2E42",
+    paddingVertical: 10,
+    alignItems: "center",
+  },
+  optionPillSelected: {
+    backgroundColor: "#D4AF37",
+    borderColor: "#D4AF37",
+  },
+  optionText: {
+    color: "#D1D5DB",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  optionTextSelected: {
+    color: "#111827",
+  },
+  switchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  switchLabels: {
+    flex: 1,
+    gap: 4,
+  },
+  startButton: {
+    backgroundColor: "#D4AF37",
+    borderRadius: 16,
+    paddingVertical: 16,
+    alignItems: "center",
+  },
+  startButtonPressed: {
+    opacity: 0.85,
+  },
+  startButtonText: {
+    color: "#111827",
+    fontSize: 17,
+    fontWeight: "800",
+  },
+});
