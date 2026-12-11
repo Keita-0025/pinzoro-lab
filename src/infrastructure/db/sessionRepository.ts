@@ -198,6 +198,53 @@ export const supabaseSessionRepository = {
     if (updated.error) throw new Error(updated.error.message);
   },
 
+  async saveLocalSessionHistory(input: {
+    readonly hostUser: AppUserRecord;
+    readonly settings: Record<string, unknown>;
+    readonly participants: readonly {
+      readonly displayName: string;
+      readonly seatOrder: number;
+      readonly initialChips: number;
+      readonly addedChips: number;
+      readonly currentChips: number;
+    }[];
+  }): Promise<string> {
+    const client = requireClient();
+    const now = new Date().toISOString();
+
+    const created = await client
+      .from("sessions")
+      .insert({
+        mode: "local",
+        status: "finished",
+        invite_code: null,
+        host_user_id: input.hostUser.id,
+        settings_json: input.settings,
+        ended_at: now,
+      })
+      .select("id")
+      .single();
+
+    if (created.error || !created.data?.id) {
+      throw new Error(created.error?.message ?? "ローカル履歴の保存に失敗しました");
+    }
+
+    const sessionId = String(created.data.id);
+    const rows = input.participants.map((p, index) => ({
+      session_id: sessionId,
+      user_id: index === 0 ? input.hostUser.id : null,
+      display_name: p.displayName,
+      seat_order: p.seatOrder,
+      initial_chips: p.initialChips,
+      added_chips: p.addedChips,
+      current_chips: p.currentChips,
+    }));
+
+    const inserted = await client.from("session_participants").insert(rows);
+    if (inserted.error) throw new Error(inserted.error.message);
+    return sessionId;
+  },
+
   async listUserSessionHistory(userId: string): Promise<SessionHistoryItem[]> {
     const client = requireClient();
 

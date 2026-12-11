@@ -2,21 +2,29 @@ import { useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { ChipStackView } from "@/components/ChipStackView";
 import type { SessionSummaryEntry } from "@/domain/session/session";
+import { useAuth } from "@/features/auth/AuthContext";
+import { supabaseSessionRepository } from "@/infrastructure/db/sessionRepository";
 import { type CaptureViewTarget, saveViewToPhotoLibrary } from "@/infrastructure/device/capture";
+import { appLogger } from "@/infrastructure/logger/appLogger";
 
 interface SessionSummaryViewProps {
   readonly totalRounds: number;
+  readonly settings: Record<string, unknown>;
   readonly summary: readonly SessionSummaryEntry[];
   readonly onFinishAndGoHome: () => void;
 }
 
 export function SessionSummaryView({
   totalRounds,
+  settings,
   summary,
   onFinishAndGoHome,
 }: SessionSummaryViewProps) {
+  const { user } = useAuth();
   const cardRef = useRef<CaptureViewTarget | null>(null);
   const [saving, setSaving] = useState(false);
+  const [savingHistory, setSavingHistory] = useState(false);
+  const [historySaved, setHistorySaved] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<{
     readonly ok: boolean;
     readonly text: string;
@@ -37,7 +45,34 @@ export function SessionSummaryView({
       setSaveFeedback({ ok: false, text: "写真へのアクセス権限が許可されていません" });
       return;
     }
+    appLogger.error("結果カードの画像保存に失敗しました", undefined, { reason: result.reason });
     setSaveFeedback({ ok: false, text: "画像の保存に失敗しました" });
+  };
+
+  const handleSaveHistory = async () => {
+    if (!user || savingHistory || historySaved) return;
+    setSavingHistory(true);
+    setSaveFeedback(null);
+    try {
+      await supabaseSessionRepository.saveLocalSessionHistory({
+        hostUser: user,
+        settings,
+        participants: summary.map((entry, index) => ({
+          displayName: entry.displayName,
+          seatOrder: index,
+          initialChips: entry.initialChips,
+          addedChips: entry.addedChips,
+          currentChips: entry.currentChips,
+        })),
+      });
+      setHistorySaved(true);
+      setSaveFeedback({ ok: true, text: "アカウント履歴に保存しました！" });
+    } catch (err: unknown) {
+      appLogger.error("ローカル履歴の保存に失敗しました", err);
+      setSaveFeedback({ ok: false, text: "履歴の保存に失敗しました" });
+    } finally {
+      setSavingHistory(false);
+    }
   };
 
   return (
@@ -105,6 +140,25 @@ export function SessionSummaryView({
             {saving ? "保存中..." : "結果を写真フォルダに保存"}
           </Text>
         </Pressable>
+
+        {user && (
+          <Pressable
+            disabled={savingHistory || historySaved}
+            onPress={handleSaveHistory}
+            style={({ pressed }) => [
+              styles.historyButton,
+              (savingHistory || historySaved || pressed) && styles.buttonPressed,
+            ]}
+          >
+            <Text style={styles.historyButtonText}>
+              {historySaved
+                ? "アカウント履歴に保存済み"
+                : savingHistory
+                  ? "保存中..."
+                  : "自分の履歴にも保存"}
+            </Text>
+          </Pressable>
+        )}
 
         <Pressable
           onPress={onFinishAndGoHome}
@@ -225,6 +279,19 @@ const styles = StyleSheet.create({
     color: "#111827",
     fontSize: 16,
     fontWeight: "900",
+  },
+  historyButton: {
+    backgroundColor: "#262338",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#D4AF37",
+    paddingVertical: 14,
+    alignItems: "center",
+  },
+  historyButtonText: {
+    color: "#FACC15",
+    fontSize: 15,
+    fontWeight: "800",
   },
   homeButton: {
     backgroundColor: "#2E2E42",
