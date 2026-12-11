@@ -1,0 +1,149 @@
+import { z } from "zod";
+import {
+  parseSessionSettings,
+  type SessionSettings,
+} from "@/infrastructure/db/sessionSettings.schema";
+
+const UserRowSchema = z.object({
+  id: z.string().uuid(),
+  auth_provider: z.string().min(1),
+  auth_subject: z.string().min(1),
+  display_name: z.string().min(1),
+  friend_code: z.string().min(1),
+  avatar_url: z.string().url().nullable(),
+  created_at: z.string(),
+});
+
+const SessionRowSchema = z.object({
+  id: z.string().uuid(),
+  mode: z.enum(["local", "online"]),
+  status: z.enum(["waiting", "playing", "finished"]),
+  invite_code: z.string().nullable(),
+  host_user_id: z.string().uuid(),
+  settings_json: z.unknown(),
+  created_at: z.string(),
+  ended_at: z.string().nullable(),
+});
+
+const ParticipantRowSchema = z.object({
+  id: z.string().uuid(),
+  session_id: z.string().uuid(),
+  user_id: z.string().uuid().nullable(),
+  display_name: z.string().min(1),
+  seat_order: z.number().int().min(0),
+  initial_chips: z.number().int().min(0),
+  added_chips: z.number().int().min(0),
+  current_chips: z.number().int(),
+});
+
+const DieValueSchema = z.union([
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(4),
+  z.literal(5),
+  z.literal(6),
+]);
+
+const RoomEventSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("SPIN_STARTED"),
+    actorParticipantId: z.string().uuid(),
+  }),
+  z.object({
+    type: z.literal("REEL_STOPPED"),
+    actorParticipantId: z.string().uuid(),
+    reelIndex: z.union([z.literal(0), z.literal(1), z.literal(2)]),
+    value: DieValueSchema,
+  }),
+  z.object({
+    type: z.literal("ROUND_SETTLED"),
+    roundNo: z.number().int().min(1),
+    cycleNo: z.number().int().min(1),
+    chipDeltas: z.record(z.string(), z.number().int()),
+  }),
+  z.object({
+    type: z.literal("CHIPS_ADDED"),
+    participantId: z.string().uuid(),
+    amount: z.number().int().positive(),
+  }),
+]);
+
+export interface AppUserRecord {
+  readonly id: string;
+  readonly authProvider: string;
+  readonly authSubject: string;
+  readonly displayName: string;
+  readonly friendCode: string;
+  readonly avatarUrl: string | null;
+  readonly createdAt: string;
+}
+
+export interface SessionRecord {
+  readonly id: string;
+  readonly mode: "local" | "online";
+  readonly status: "waiting" | "playing" | "finished";
+  readonly inviteCode: string | null;
+  readonly hostUserId: string;
+  readonly settings: SessionSettings;
+  readonly createdAt: string;
+  readonly endedAt: string | null;
+}
+
+export interface ParticipantRecord {
+  readonly id: string;
+  readonly sessionId: string;
+  readonly userId: string | null;
+  readonly displayName: string;
+  readonly seatOrder: number;
+  readonly initialChips: number;
+  readonly addedChips: number;
+  readonly currentChips: number;
+}
+
+export type RoomEvent = z.infer<typeof RoomEventSchema>;
+
+export function parseUserRow(raw: unknown): AppUserRecord {
+  const row = UserRowSchema.parse(raw);
+  return {
+    id: row.id,
+    authProvider: row.auth_provider,
+    authSubject: row.auth_subject,
+    displayName: row.display_name,
+    friendCode: row.friend_code,
+    avatarUrl: row.avatar_url,
+    createdAt: row.created_at,
+  };
+}
+
+export function parseSessionRow(raw: unknown): SessionRecord {
+  const row = SessionRowSchema.parse(raw);
+  return {
+    id: row.id,
+    mode: row.mode,
+    status: row.status,
+    inviteCode: row.invite_code,
+    hostUserId: row.host_user_id,
+    settings: parseSessionSettings(row.settings_json ?? {}),
+    createdAt: row.created_at,
+    endedAt: row.ended_at,
+  };
+}
+
+export function parseParticipantRow(raw: unknown): ParticipantRecord {
+  const row = ParticipantRowSchema.parse(raw);
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    userId: row.user_id,
+    displayName: row.display_name,
+    seatOrder: row.seat_order,
+    initialChips: row.initial_chips,
+    addedChips: row.added_chips,
+    currentChips: row.current_chips,
+  };
+}
+
+export function parseRoomEvent(raw: unknown): RoomEvent {
+  return RoomEventSchema.parse(raw);
+}
