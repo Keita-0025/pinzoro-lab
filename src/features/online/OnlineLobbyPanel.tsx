@@ -1,0 +1,271 @@
+import { useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useAuth } from "@/features/auth/AuthContext";
+import { supabaseSessionRepository } from "@/infrastructure/db/sessionRepository";
+
+const INITIAL_CHIP_OPTIONS = [1000, 2000, 5000] as const;
+const BASE_BET_OPTIONS = [50, 100, 200] as const;
+
+interface OnlineLobbyPanelProps {
+  readonly onBack: () => void;
+  readonly onOpenProfile: () => void;
+  readonly onEnterRoom: (sessionId: string) => void;
+}
+
+export function OnlineLobbyPanel({ onBack, onOpenProfile, onEnterRoom }: OnlineLobbyPanelProps) {
+  const { configured, user } = useAuth();
+  const [initialChips, setInitialChips] = useState<number>(1000);
+  const [baseBet, setBaseBet] = useState<number>(100);
+  const [inviteCode, setInviteCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleCreateRoom = async () => {
+    if (!user || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const session = await supabaseSessionRepository.createOnlineRoom({
+        hostUser: user,
+        initialChips,
+        baseBet,
+      });
+      onEnterRoom(session.id);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "ルーム作成に失敗しました");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleJoinRoom = async () => {
+    if (!user || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const sessionId = await supabaseSessionRepository.joinRoomByInviteCode(inviteCode);
+      onEnterRoom(sessionId);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "ルーム参加に失敗しました");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <View style={styles.headerRow}>
+        <Pressable onPress={onBack} style={styles.backButton}>
+          <Text style={styles.backText}>← 戻る</Text>
+        </Pressable>
+        <Text style={styles.heading}>オンラインルーム</Text>
+      </View>
+
+      {!configured || !user ? (
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>ログインが必要です</Text>
+          <Text style={styles.bodyText}>
+            オンラインルームの作成・参加には Google アカウントでのログインが必要です。
+          </Text>
+          <Pressable style={styles.primaryButton} onPress={onOpenProfile}>
+            <Text style={styles.primaryText}>アカウント設定を開く</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <>
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>ルームを作成する（ホスト）</Text>
+            <Text style={styles.subText}>オンライン対戦時はビタ押し無効・6×6×6完全抽選</Text>
+
+            <Text style={styles.label}>初期持ちチップ</Text>
+            <View style={styles.optionRow}>
+              {INITIAL_CHIP_OPTIONS.map((val) => (
+                <Pressable
+                  key={val}
+                  onPress={() => setInitialChips(val)}
+                  style={[styles.pill, initialChips === val && styles.pillSelected]}
+                >
+                  <Text style={[styles.pillText, initialChips === val && styles.pillTextSelected]}>
+                    {val}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Text style={styles.label}>1局の基本ベット</Text>
+            <View style={styles.optionRow}>
+              {BASE_BET_OPTIONS.map((val) => (
+                <Pressable
+                  key={val}
+                  onPress={() => setBaseBet(val)}
+                  style={[styles.pill, baseBet === val && styles.pillSelected]}
+                >
+                  <Text style={[styles.pillText, baseBet === val && styles.pillTextSelected]}>
+                    {val}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Pressable
+              disabled={busy}
+              onPress={handleCreateRoom}
+              style={[styles.primaryButton, busy && styles.disabled]}
+            >
+              <Text style={styles.primaryText}>{busy ? "作成中..." : "ルームを作る"}</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>招待コードで参加する</Text>
+            <TextInput
+              value={inviteCode}
+              onChangeText={(text) => setInviteCode(text.toUpperCase())}
+              autoCapitalize="characters"
+              maxLength={8}
+              placeholder="6桁コード（例: AB12CD）"
+              placeholderTextColor="#6B7280"
+              style={styles.codeInput}
+            />
+            <Pressable
+              disabled={busy || inviteCode.trim().length < 4}
+              onPress={handleJoinRoom}
+              style={[
+                styles.secondaryButton,
+                (busy || inviteCode.trim().length < 4) && styles.disabled,
+              ]}
+            >
+              <Text style={styles.secondaryText}>ルームに参加</Text>
+            </Pressable>
+          </View>
+        </>
+      )}
+
+      {error && <Text style={styles.errorText}>{error}</Text>}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: {
+    padding: 20,
+    gap: 16,
+    paddingBottom: 40,
+  },
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  backButton: {
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: "#1E1E2E",
+  },
+  backText: {
+    color: "#D1D5DB",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  heading: {
+    color: "#F9FAFB",
+    fontSize: 20,
+    fontWeight: "800",
+  },
+  card: {
+    backgroundColor: "#1E1E2E",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#2E2E42",
+    padding: 16,
+    gap: 12,
+  },
+  cardTitle: {
+    color: "#F9FAFB",
+    fontSize: 16,
+    fontWeight: "800",
+  },
+  bodyText: {
+    color: "#D1D5DB",
+    fontSize: 13,
+    lineHeight: 20,
+  },
+  subText: {
+    color: "#9CA3AF",
+    fontSize: 11,
+  },
+  label: {
+    color: "#9CA3AF",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  optionRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  pill: {
+    flex: 1,
+    backgroundColor: "#14141F",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#2E2E42",
+    paddingVertical: 10,
+    alignItems: "center",
+  },
+  pillSelected: {
+    backgroundColor: "#D4AF37",
+    borderColor: "#D4AF37",
+  },
+  pillText: {
+    color: "#D1D5DB",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  pillTextSelected: {
+    color: "#111827",
+  },
+  codeInput: {
+    backgroundColor: "#14141F",
+    color: "#FACC15",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#2E2E42",
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    fontSize: 18,
+    fontWeight: "800",
+    letterSpacing: 3,
+    textAlign: "center",
+  },
+  primaryButton: {
+    backgroundColor: "#D4AF37",
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: "center",
+  },
+  primaryText: {
+    color: "#111827",
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  secondaryButton: {
+    backgroundColor: "#2E2E42",
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: "center",
+  },
+  secondaryText: {
+    color: "#F9FAFB",
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  errorText: {
+    color: "#F87171",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  disabled: {
+    opacity: 0.5,
+  },
+});

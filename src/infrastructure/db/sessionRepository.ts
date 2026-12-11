@@ -1,0 +1,197 @@
+import * as Crypto from "expo-crypto";
+import {
+  type AppUserRecord,
+  type ParticipantRecord,
+  parseParticipantRow,
+  parseSessionRow,
+  type SessionRecord,
+} from "@/infrastructure/db/mappers";
+import { getSupabaseClient } from "@/infrastructure/supabase/client";
+
+const INVITE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function generateInviteCode(length = 6): string {
+  const bytes = Crypto.getRandomValues(new Uint8Array(length));
+  return Array.from(bytes, (b) => INVITE_CODE_ALPHABET[b % INVITE_CODE_ALPHABET.length]).join("");
+}
+
+export interface RoomSnapshot {
+  readonly session: SessionRecord;
+  readonly participants: readonly ParticipantRecord[];
+  readonly roundCount: number;
+}
+
+export interface SessionHistoryItem {
+  readonly session: SessionRecord;
+  readonly participants: readonly ParticipantRecord[];
+}
+
+export interface CreateOnlineRoomInput {
+  readonly hostUser: AppUserRecord;
+  readonly initialChips: number;
+  readonly baseBet: number;
+}
+
+function requireClient() {
+  const client = getSupabaseClient();
+  if (!client) {
+    throw new Error("Supabase の環境変数が設定されていません");
+  }
+  return client;
+}
+
+export const supabaseSessionRepository = {
+  async createOnlineRoom(input: CreateOnlineRoomInput): Promise<SessionRecord> {
+    const client = requireClient();
+    const inviteCode = generateInviteCode();
+
+    const created = await client
+      .from("sessions")
+      .insert({
+        mode: "online",
+        status: "waiting",
+        invite_code: inviteCode,
+        host_user_id: input.hostUser.id,
+        settings_json: {
+          initialChips: input.initialChips,
+          baseBet: input.baseBet,
+          maxRolls: 3,
+          allowVita: false,
+          vitaTriggerRate: 0,
+          chipTheme: "classic",
+        },
+      })
+      .select("*")
+      .single();
+
+    if (created.error) {
+      throw new Error(created.error.message);
+    }
+
+    const session = parseSessionRow(created.data);
+    const joinedHost = await client.from("session_participants").insert({
+      session_id: session.id,
+      user_id: input.hostUser.id,
+      display_name: input.hostUser.displayName,
+      seat_order: 0,
+      initial_chips: input.initialChips,
+      added_chips: 0,
+      current_chips: input.initialChips,
+    });
+
+    if (joinedHost.error) {
+      throw new Error(joinedHost.error.message);
+    }
+
+    return session;
+  },
+
+  async joinRoomByInviteCode(inviteCode: string): Promise<string> {
+    const client = requireClient();
+    const normalized = inviteCode.trim().toUpperCase();
+    if (normalized.length === 0) {
+      throw new Error("招待コードを入力してください");
+    }
+
+    const { data, error } = await client.rpc("join_session_by_invite_code", {
+      p_invite_code: normalized,
+    });
+    if (error || typeof data !== "string") {
+      throw new Error(error?.message ?? "ルームが見つかりませんでした");
+    }
+    return data;
+  },
+
+  async loadRoomSnapshot(sessionId: string): Promise<RoomSnapshot> {
+    const client = requireClient();
+
+    const [sessionRes, participantsRes, roundsRes] = await Promise.all([
+      client.from("sessions").select("*").eq("id", sessionId).single(),
+      client
+        .from("session_participants")
+        .select("*")
+        .eq("session_id", sessionId)
+        .order("seat_order", { ascending: true }),
+      client
+        .from("session_rounds")
+        .select("id", { count: "exact", head: true })
+        .eq("session_id", sessionId),
+    ]);
+
+    if (sessionRes.error) throw new Error(sessionRes.error.message);
+    if (participantsRes.error) throw new Error(participantsRes.error.message);
+    if (roundsRes.error) throw new Error(roundsRes.error.message);
+
+    return {
+      session: parseSessionRow(sessionRes.data),
+      participants: (participantsRes.data ?? []).map(parseParticipantRow),
+      roundCount: roundsRes.count ?? 0,
+    };
+  },
+
+  async updateSessionStatus(
+    sessionId: string,
+    status: "playing" | "finished",
+  ): Promise<SessionRecord> {
+    const client = requireClient();
+    const payload =
+      status === "finished" ? { status, ended_at: new Date().toISOString() } : { status };
+    const updated = await client
+      .from("sessions")
+      .update(payload)
+      .eq("id", sessionId)
+      .select("*")
+      .single();
+
+    if (updated.error) throw new Error(updated.error.message);
+    return parseSessionRow(updated.data);
+  },
+
+  async listUserSessionHistory(userId: string): Promise<SessionHistoryItem[]> {
+    const client = requireClient();
+
+    const memberships = await client
+      .from("session_participants")
+      .select("session_id")
+      .eq("user_id", userId);
+    if (memberships.error) throw new Error(memberships.error.message);
+
+    const sessionIds = Array.from(
+      new Set((memberships.data ?? []).map((row) => String(row.session_id))),
+    );
+    if (sessionIds.length === 0) return [];
+
+    const [sessionsRes, participantsRes] = await Promise.all([
+      client
+        .from("sessions")
+        .select("*")
+        .in("id", sessionIds)
+        .order("created_at", { ascending: false })
+        .limit(30),
+      client
+        .from("session_participants")
+        .select("*")
+        .in("session_id", sessionIds)
+        .order("seat_order", { ascending: true }),
+    ]);
+
+    if (sessionsRes.error) throw new Error(sessionsRes.error.message);
+    if (participantsRes.error) throw new Error(participantsRes.error.message);
+
+    const participantsBySession = new Map<string, ParticipantRecord[]>();
+    for (const raw of participantsRes.data ?? []) {
+      const parsed = parseParticipantRow(raw);
+      const list = participantsBySession.get(parsed.sessionId) ?? [];
+      list.push(parsed);
+      participantsBySession.set(parsed.sessionId, list);
+    }
+
+    return (sessionsRes.data ?? []).map((raw) => {
+      const session = parseSessionRow(raw);
+      return {
+        session,
+        participants: participantsBySession.get(session.id) ?? [],
+      };
+    });
+  },
+};
