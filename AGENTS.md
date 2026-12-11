@@ -1,41 +1,67 @@
-This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
+# AGENTS.md — pinzoro-lab 開発憲法
 
-## Expo has changed — do not trust your training data
+このリポジトリは複数人・複数AIエージェントが並列で高速開発することを前提に設計されている。
+詳細設計は [docs/architecture.md](./docs/architecture.md) を参照すること。
 
-Expo ships breaking changes every SDK release. APIs you remember are likely renamed, moved, or removed. Before writing any code that touches an Expo, EAS, or React Native API:
+## 1. 最優先コマンド
 
-1. Read the major version of the `expo` package in `package.json`.
-2. Fetch the matching versioned docs: `https://docs.expo.dev/versions/v<major>.0.0/`
-3. For anything else, fetch https://docs.expo.dev/llms.txt — an index of all Expo docs with corrections to common LLM misconceptions. Follow its links to the specific page you need; never answer from memory.
-
-## Commands
-
-Use `bunx` instead of `npx` if the project uses bun (`bun.lock` present).
+作業完了前・PR作成前に必ずローカルで並列検証を通すこと：
 
 ```bash
-npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
-npx expo start              # start the dev server
-npx expo lint               # lint
-npx tsc --noEmit            # typecheck
-npx expo-doctor             # diagnose dependency and config issues
-npx expo install --fix      # fix incompatible package versions
+pnpm verify          # 並列実行: format/lint + typecheck + 依存境界 + 差分関連テスト
+pnpm verify:all      # 全テスト込みの完全検証
+pnpm format          # Biome 自動整形
 ```
 
-Run lint and typecheck before declaring any task done.
+## 2. Expo / React Native の注意
 
-## Navigation & Routing
+- 対象は **iOS / Android ネイティブアプリのみ**（Web向け実装・設定は書かない）。
+- Expo SDK のAPIはメジャーバージョンで変わるため、実装前に `package.json` の `expo` バージョンと公式ドキュメント（`https://docs.expo.dev/versions/v<major>.0.0/`）を確認すること。
+- パッケージ追加は原則禁止。やむを得ず Expo 関連を追加する場合は `npx expo install <pkg>` を使う。勝手に不要な外部ライブラリ（状態管理ライブラリ等）を増やさない。
+- `ios/`・`android/` を手で編集しない（CNG / `app.json` で管理）。
 
-- Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
-- Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
-- Docs: https://docs.expo.dev/router/introduction.md
+## 3. アーキテクチャ & SOLID ルール（機械チェックあり）
 
-## Building with EAS
+- **依存方向（`dependency-cruiser` で強制）**：
+  - `src/domain/**` は純粋 TypeScript のみ。`react`、`react-native`、`expo-*`、外部SDK、`infrastructure`、`features`、`app` を import 禁止。
+  - `src/app/**`、`src/features/**`、`src/components/**` から外部SDK（`@supabase/*`、`@sentry/*` 等）を直接 import 禁止。必ず `src/infrastructure/**` の Port 経由で呼ぶ。
+  - 循環依存は禁止。
+- **並列開発コンフリクト防止**：
+  - フォルダ内の全ファイルを re-export するバレルファイル（`index.ts`）を作らない。直接ファイルパスで `@/...` import する。
+- **SOLID の実践**：
+  - 1モジュール1責務。新ゲーム・新演出スキンは既存ロジックを改造せず追加実装で拡張する。
+  - 巨大クライアントを作らず、小さな Port（`AuthPort`, `SessionRepo`, `RoomChannel`, `Logger`）に分ける。
+- **ファイルサイズ目安**（週次Actionsでチェック・PR CIでは止めない）：
+  - 通常ファイルは 500行で注意、700行を限界とする。データ・定数専用ファイルは `*.data.ts` に分離する。
 
-Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
-Docs: https://docs.expo.dev/eas/index.md
+## 4. コメント禁止ルール
 
-## Rules
+**不要なコメントは害悪（実装と乖離したコメントをAIが誤信するため）。以下を厳守すること：**
 
-- If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
-- Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
-- Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+- コードを読めばわかる説明コメント（`// ユーザーを取得する`、`// Step 1:` 等）は **一切書かない**。
+- コメントアウトされた残骸コードは **一切残さない**。
+- 例外的に書いてよいのは、コードだけでは絶対に読み取れない **「外部SDKのバグ回避・OS固有制約などの Why」** のみ（1〜2行）。
+
+## 5. テスト基準（迷わず判断すること）
+
+### 書くテスト（MUST）
+
+1. `src/domain/**` の全純粋ロジック（役判定・確率・ビタ押し・チップ両替/収支・状態遷移・演出Cue生成）
+2. 外部データ境界の Zod スキーマ検証・mapper（欠損・不正データ時の挙動）
+3. バグ修正時の回帰テスト（再現ケースを1件追加）
+
+### 書かないテスト（MUST NOT）
+
+1. UI・レイアウト・スナップショットテスト（`src/app/**`, `src/components/**`, `renderers/**`）
+2. モック呼び出し回数だけを確認する実装詳細テスト
+3. TypeScript の型チェックがすでに保証していることの重複テスト
+4. 実時間待ち（`sleep` / 実タイマー）や外部ネットワーク通信をするテスト（タイマーは必ず `vi.useFakeTimers()`）
+
+## 6. ブランチ・PR・コミットルール
+
+- **ブランチ**：常に `main` から作業ブランチを切って PR を出す。
+- **PR 粒度**：1PR＝1機能・1トピック。人間がサッと読めるサイズ（目安 200〜300行以内）に分割し、複数機能を1PRに混ぜない。
+- **コミット**：粒度は細かく、**人間が読んで一発で本質がわかる端的な日本語**で書く。
+  - 良い例：`ピンゾロ判定の倍率を5倍に修正`、`カジノチップの色別両替ロジックを追加`
+  - 悪い例：`feat: update logic`、`〜を実装しました。これにより保守性が向上します。`
+- **セキュリティ（Public リポジトリ）**：`.env` や API キー・秘密鍵は絶対にコミットしない。
