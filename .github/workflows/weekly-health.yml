@@ -1,0 +1,100 @@
+name: Weekly Health Check
+
+on:
+  schedule:
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  health-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Run full test suite
+        id: full_test
+        continue-on-error: true
+        run: pnpm test > full-test.log 2>&1
+
+      - name: Run dead code scan
+        id: deadcode
+        continue-on-error: true
+        run: pnpm health:deadcode > deadcode.log 2>&1
+
+      - name: Run file size check
+        id: filesize
+        run: node scripts/check-file-size.mjs --json > filesize.json
+
+      - name: Create or update health issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("node:fs");
+            const fullTestFailed = "${{ steps.full_test.outcome }}" !== "success";
+            const deadcodeFailed = "${{ steps.deadcode.outcome }}" !== "success";
+            const fileSize = JSON.parse(fs.readFileSync("filesize.json", "utf8"));
+            const hasFileSizeIssues = fileSize.exceeded.length > 0 || fileSize.warnings.length > 0;
+
+            if (!fullTestFailed && !deadcodeFailed && !hasFileSizeIssues) {
+              core.info("All weekly health checks passed.");
+              return;
+            }
+
+            const sections = [];
+            if (fullTestFailed) {
+              const log = fs.readFileSync("full-test.log", "utf8").slice(-2500);
+              sections.push(`## フルテスト失敗\n\`\`\`\n${log}\n\`\`\``);
+            }
+            if (deadcodeFailed) {
+              const log = fs.readFileSync("deadcode.log", "utf8").slice(-2500);
+              sections.push(`## デッドコード検出 (knip)\n\`\`\`\n${log}\n\`\`\``);
+            }
+            if (fileSize.exceeded.length > 0) {
+              const rows = fileSize.exceeded.map((i) => `- \`${i.file}\` (${i.lines}行)`).join("\n");
+              sections.push(`## ファイル行数 限界超え (>${fileSize.hardLimit}行)\n${rows}`);
+            }
+            if (fileSize.warnings.length > 0) {
+              const rows = fileSize.warnings.map((i) => `- \`${i.file}\` (${i.lines}行)`).join("\n");
+              sections.push(`## ファイル行数 注意 (>${fileSize.warnLimit}行)\n${rows}`);
+            }
+
+            const body = [
+              "週次ヘルスチェックで改善対象を検出しました。",
+              "",
+              ...sections,
+            ].join("\n\n");
+
+            const title = "[Weekly Health] コード健全性チェック結果";
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: "open",
+              per_page: 50,
+            });
+            const existing = issues.find((issue) => issue.title === title);
+
+            if (existing) {
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+              });
+            }

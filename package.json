@@ -1,22 +1,42 @@
 {
   "name": "pinzoro-lab",
   "version": "1.0.0",
-  "main": "index.ts",
+  "private": true,
+  "packageManager": "pnpm@9.12.1",
+  "main": "expo-router/entry",
   "dependencies": {
     "expo": "~58.1.2",
+    "expo-constants": "~58.0.16",
+    "expo-linking": "~58.0.17",
+    "expo-router": "~58.0.35",
     "expo-status-bar": "~58.0.6",
     "react": "19.3.0",
-    "react-native": "0.88.2"
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.31.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
     "@types/react": "~19.3.0",
-    "typescript": "~6.0.3"
+    "dependency-cruiser": "^18.9.1",
+    "knip": "^6.55.0",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
-  },
-  "private": true
+    "format": "biome check --write .",
+    "lint": "biome check .",
+    "typecheck": "tsc --noEmit",
+    "deps:check": "depcruise src --config .dependency-cruiser.cjs",
+    "test": "vitest run",
+    "test:changed": "vitest run --changed origin/main --passWithNoTests",
+    "verify": "node scripts/verify.mjs --changed",
+    "verify:all": "node scripts/verify.mjs --all",
+    "health:deadcode": "knip",
+    "health:filesize": "node scripts/check-file-size.mjs"
+  }
 }
