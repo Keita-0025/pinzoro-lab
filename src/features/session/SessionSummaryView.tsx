@@ -1,0 +1,243 @@
+import { useRef, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ChipStackView } from "@/components/ChipStackView";
+import type { SessionSummaryEntry } from "@/domain/session/session";
+import { type CaptureViewTarget, saveViewToPhotoLibrary } from "@/infrastructure/device/capture";
+
+interface SessionSummaryViewProps {
+  readonly totalRounds: number;
+  readonly summary: readonly SessionSummaryEntry[];
+  readonly onFinishAndGoHome: () => void;
+}
+
+export function SessionSummaryView({
+  totalRounds,
+  summary,
+  onFinishAndGoHome,
+}: SessionSummaryViewProps) {
+  const cardRef = useRef<CaptureViewTarget | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState<{
+    readonly ok: boolean;
+    readonly text: string;
+  } | null>(null);
+
+  const handleSavePhoto = async () => {
+    if (saving) return;
+    setSaving(true);
+    setSaveFeedback(null);
+    const result = await saveViewToPhotoLibrary(cardRef);
+    setSaving(false);
+
+    if (result.ok) {
+      setSaveFeedback({ ok: true, text: "写真フォルダに保存しました！" });
+      return;
+    }
+    if (result.reason === "permission_denied") {
+      setSaveFeedback({ ok: false, text: "写真へのアクセス権限が許可されていません" });
+      return;
+    }
+    setSaveFeedback({ ok: false, text: "画像の保存に失敗しました" });
+  };
+
+  return (
+    <ScrollView contentContainerStyle={styles.content}>
+      <View ref={cardRef} collapsable={false} style={styles.captureCard}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.badge}>PINZORO LAB — RESULT</Text>
+          <Text style={styles.title}>ピンゾロ研究所 実験結果</Text>
+          <Text style={styles.subtitle}>全 {totalRounds} 局の最終収支</Text>
+        </View>
+
+        <View style={styles.rankList}>
+          {summary.map((entry) => {
+            const totalBuyIn = entry.initialChips + entry.addedChips;
+            const profitPrefix = entry.netProfit > 0 ? "+" : "";
+            return (
+              <View
+                key={entry.participantId}
+                style={[styles.rankRow, entry.rank === 1 && styles.rankRowWinner]}
+              >
+                <View style={styles.rowTop}>
+                  <View style={styles.rankLeft}>
+                    <Text style={[styles.rankBadge, entry.rank === 1 && styles.rankBadgeWinner]}>
+                      {entry.rank}位
+                    </Text>
+                    <Text style={styles.playerName}>{entry.displayName}</Text>
+                  </View>
+                  <Text
+                    style={[
+                      styles.profitText,
+                      entry.netProfit > 0 && styles.profitPlus,
+                      entry.netProfit < 0 && styles.profitMinus,
+                    ]}
+                  >
+                    {profitPrefix}
+                    {entry.netProfit.toLocaleString()}
+                  </Text>
+                </View>
+
+                <Text style={styles.buyInMeta}>
+                  投入 {totalBuyIn.toLocaleString()}（初期 {entry.initialChips.toLocaleString()} +
+                  追加 {entry.addedChips.toLocaleString()}）
+                </Text>
+
+                <ChipStackView amount={entry.currentChips} compact />
+              </View>
+            );
+          })}
+        </View>
+      </View>
+
+      {saveFeedback && (
+        <Text style={[styles.saveMessage, !saveFeedback.ok && styles.saveMessageError]}>
+          {saveFeedback.text}
+        </Text>
+      )}
+
+      <View style={styles.actions}>
+        <Pressable
+          disabled={saving}
+          onPress={handleSavePhoto}
+          style={({ pressed }) => [styles.saveButton, (saving || pressed) && styles.buttonPressed]}
+        >
+          <Text style={styles.saveButtonText}>
+            {saving ? "保存中..." : "結果を写真フォルダに保存"}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={onFinishAndGoHome}
+          style={({ pressed }) => [styles.homeButton, pressed && styles.buttonPressed]}
+        >
+          <Text style={styles.homeButtonText}>ホームへ戻る</Text>
+        </Pressable>
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: {
+    padding: 20,
+    gap: 16,
+    paddingBottom: 40,
+  },
+  captureCard: {
+    backgroundColor: "#1B1B2B",
+    borderRadius: 20,
+    borderWidth: 2,
+    borderColor: "#D4AF37",
+    padding: 18,
+    gap: 16,
+  },
+  cardHeader: {
+    alignItems: "center",
+    gap: 4,
+  },
+  badge: {
+    color: "#D4AF37",
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 2,
+  },
+  title: {
+    color: "#F9FAFB",
+    fontSize: 22,
+    fontWeight: "900",
+  },
+  subtitle: {
+    color: "#9CA3AF",
+    fontSize: 13,
+  },
+  rankList: {
+    gap: 12,
+  },
+  rankRow: {
+    backgroundColor: "#14141F",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#2E2E42",
+    padding: 14,
+    gap: 8,
+  },
+  rankRowWinner: {
+    borderColor: "#FACC15",
+  },
+  rowTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  rankLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  rankBadge: {
+    color: "#9CA3AF",
+    fontSize: 14,
+    fontWeight: "900",
+  },
+  rankBadgeWinner: {
+    color: "#FACC15",
+  },
+  playerName: {
+    color: "#F9FAFB",
+    fontSize: 16,
+    fontWeight: "800",
+  },
+  profitText: {
+    color: "#9CA3AF",
+    fontSize: 20,
+    fontWeight: "900",
+    fontVariant: ["tabular-nums"],
+  },
+  profitPlus: {
+    color: "#34D399",
+  },
+  profitMinus: {
+    color: "#F87171",
+  },
+  buyInMeta: {
+    color: "#9CA3AF",
+    fontSize: 11,
+  },
+  saveMessage: {
+    color: "#34D399",
+    fontSize: 13,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+  saveMessageError: {
+    color: "#F87171",
+  },
+  actions: {
+    gap: 10,
+  },
+  saveButton: {
+    backgroundColor: "#D4AF37",
+    borderRadius: 14,
+    paddingVertical: 15,
+    alignItems: "center",
+  },
+  saveButtonText: {
+    color: "#111827",
+    fontSize: 16,
+    fontWeight: "900",
+  },
+  homeButton: {
+    backgroundColor: "#2E2E42",
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: "center",
+  },
+  homeButtonText: {
+    color: "#F9FAFB",
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  buttonPressed: {
+    opacity: 0.8,
+  },
+});
