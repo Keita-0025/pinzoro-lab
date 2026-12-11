@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { ChipStackView } from "@/components/ChipStackView";
+import { InviteQrCard } from "@/components/InviteQrCard";
 import {
   applyRollToRound,
   type ChinchiroRoundState,
@@ -249,6 +250,10 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
       <View style={styles.eventBanner}>
         <Text style={styles.eventText}>{lastEventText}</Text>
       </View>
+
+      {snapshot.session.status === "waiting" && snapshot.session.inviteCode && (
+        <InviteQrCard inviteCode={snapshot.session.inviteCode} />
+      )}
 
       {snapshot.session.status === "waiting" && isHost && (
         <Pressable

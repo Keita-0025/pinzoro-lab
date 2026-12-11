@@ -28,7 +28,13 @@
         }
       ],
       "expo-web-browser",
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "オンラインルームの招待QRコードを読み取るためにカメラを使用します。"
+        }
+      ]
     ]
   }
 }
