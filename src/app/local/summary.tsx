@@ -25,6 +25,7 @@ export default function LocalSummaryScreen() {
     <SafeAreaView style={styles.safeArea}>
       <SessionSummaryView
         totalRounds={state.session.rounds.length}
+        settings={{ ...state.config }}
         summary={state.summary}
         onFinishAndGoHome={() => {
           resetSession();
