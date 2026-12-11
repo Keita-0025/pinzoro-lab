@@ -2,14 +2,21 @@ import { useRouter } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ChipStackView } from "@/components/ChipStackView";
+import { useAuth } from "@/features/auth/AuthContext";
 import { useLocalSession } from "@/features/session/LocalSessionContext";
 
 export default function HomeScreen() {
   const router = useRouter();
   const { state } = useLocalSession();
+  const { user } = useAuth();
 
   return (
     <SafeAreaView style={styles.safeArea}>
+      <View style={styles.topHeader}>
+        <Pressable style={styles.accountPill} onPress={() => router.push("/profile")}>
+          <Text style={styles.accountPillText}>{user ? user.displayName : "ログイン / 設定"}</Text>
+        </Pressable>
+      </View>
       <View style={styles.container}>
         <View style={styles.hero}>
           <Text style={styles.badge}>PINZORO LAB</Text>
@@ -45,6 +52,25 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: "#14141F",
+  },
+  topHeader: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    paddingHorizontal: 20,
+    paddingTop: 8,
+  },
+  accountPill: {
+    backgroundColor: "#1E1E2E",
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "#2E2E42",
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+  },
+  accountPillText: {
+    color: "#E5E7EB",
+    fontSize: 12,
+    fontWeight: "700",
   },
   container: {
     flex: 1,
