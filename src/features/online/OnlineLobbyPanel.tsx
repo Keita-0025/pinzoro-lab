@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useAuth } from "@/features/auth/AuthContext";
+import { QrJoinScannerModal } from "@/features/online/QrJoinScannerModal";
 import { supabaseSessionRepository } from "@/infrastructure/db/sessionRepository";
 
 const INITIAL_CHIP_OPTIONS = [1000, 2000, 5000] as const;
@@ -17,6 +18,7 @@ export function OnlineLobbyPanel({ onBack, onOpenProfile, onEnterRoom }: OnlineL
   const [initialChips, setInitialChips] = useState<number>(1000);
   const [baseBet, setBaseBet] = useState<number>(100);
   const [inviteCode, setInviteCode] = useState("");
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,12 +40,13 @@ export function OnlineLobbyPanel({ onBack, onOpenProfile, onEnterRoom }: OnlineL
     }
   };
 
-  const handleJoinRoom = async () => {
+  const handleJoinRoom = async (codeOverride?: string) => {
+    const codeToJoin = codeOverride ?? inviteCode;
     if (!user || busy) return;
     setBusy(true);
     setError(null);
     try {
-      const sessionId = await supabaseSessionRepository.joinRoomByInviteCode(inviteCode);
+      const sessionId = await supabaseSessionRepository.joinRoomByInviteCode(codeToJoin);
       onEnterRoom(sessionId);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "ルーム参加に失敗しました");
@@ -129,19 +132,35 @@ export function OnlineLobbyPanel({ onBack, onOpenProfile, onEnterRoom }: OnlineL
             />
             <Pressable
               disabled={busy || inviteCode.trim().length < 4}
-              onPress={handleJoinRoom}
+              onPress={() => void handleJoinRoom()}
               style={[
                 styles.secondaryButton,
                 (busy || inviteCode.trim().length < 4) && styles.disabled,
               ]}
             >
-              <Text style={styles.secondaryText}>ルームに参加</Text>
+              <Text style={styles.secondaryText}>コードで参加</Text>
+            </Pressable>
+            <Pressable
+              disabled={busy}
+              onPress={() => setScannerOpen(true)}
+              style={[styles.qrButton, busy && styles.disabled]}
+            >
+              <Text style={styles.qrButtonText}>QRコードを読み取って参加</Text>
             </Pressable>
           </View>
         </>
       )}
 
       {error && <Text style={styles.errorText}>{error}</Text>}
+
+      <QrJoinScannerModal
+        visible={scannerOpen}
+        onScannedCode={(code) => {
+          setInviteCode(code);
+          void handleJoinRoom(code);
+        }}
+        onClose={() => setScannerOpen(false)}
+      />
     </ScrollView>
   );
 }
@@ -257,6 +276,19 @@ const styles = StyleSheet.create({
   },
   secondaryText: {
     color: "#F9FAFB",
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  qrButton: {
+    backgroundColor: "#262338",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#D4AF37",
+    paddingVertical: 14,
+    alignItems: "center",
+  },
+  qrButtonText: {
+    color: "#FACC15",
     fontSize: 15,
     fontWeight: "800",
   },
