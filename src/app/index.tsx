@@ -1,11 +1,19 @@
 import { StyleSheet, Text, View } from "react-native";
+import { ChipStackView } from "@/components/ChipStackView";
+import { useLocalSession } from "@/features/session/LocalSessionContext";
 
 export default function HomeScreen() {
+  const { state } = useLocalSession();
+
   return (
     <View style={styles.container}>
       <Text style={styles.badge}>PINZORO LAB</Text>
       <Text style={styles.title}>ピンゾロ研究所</Text>
-      <Text style={styles.subtitle}>スロット × チンチロ 実験準備中</Text>
+      <Text style={styles.subtitle}>スロット × チンチロ</Text>
+      <View style={styles.previewCard}>
+        <Text style={styles.previewLabel}>デフォルト持ちチップ</Text>
+        <ChipStackView amount={state.config.initialChips} />
+      </View>
     </View>
   );
 }
@@ -17,7 +25,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     backgroundColor: "#14141F",
     padding: 24,
-    gap: 12,
+    gap: 14,
   },
   badge: {
     color: "#D4AF37",
@@ -33,5 +41,21 @@ const styles = StyleSheet.create({
   subtitle: {
     color: "#9CA3AF",
     fontSize: 14,
+  },
+  previewCard: {
+    marginTop: 16,
+    width: "100%",
+    maxWidth: 340,
+    backgroundColor: "#1E1E2E",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#2E2E42",
+    padding: 16,
+    gap: 10,
+  },
+  previewLabel: {
+    color: "#9CA3AF",
+    fontSize: 12,
+    fontWeight: "600",
   },
 });
