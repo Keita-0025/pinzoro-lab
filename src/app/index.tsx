@@ -38,10 +38,20 @@ export default function HomeScreen() {
             <Text style={styles.primaryButtonSub}>オフラインOK・ビタ押しあり</Text>
           </Pressable>
 
-          <View style={styles.disabledCard}>
-            <Text style={styles.disabledTitle}>オンラインルームで遊ぶ</Text>
-            <Text style={styles.disabledSub}>Step 3 で解放予定（QR参加・リアルタイム同期）</Text>
-          </View>
+          <Pressable
+            style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}
+            onPress={() => router.push("/online")}
+          >
+            <Text style={styles.secondaryButtonText}>オンラインルームで遊ぶ</Text>
+            <Text style={styles.secondaryButtonSub}>招待コード参加・リアルタイム同期</Text>
+          </Pressable>
+
+          <Pressable
+            style={({ pressed }) => [styles.ghostButton, pressed && styles.buttonPressed]}
+            onPress={() => router.push("/history")}
+          >
+            <Text style={styles.ghostButtonText}>対戦履歴を見る</Text>
+          </Pressable>
         </View>
       </View>
     </SafeAreaView>
@@ -139,23 +149,32 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "600",
   },
-  disabledCard: {
-    backgroundColor: "#1A1A28",
+  secondaryButton: {
+    backgroundColor: "#1E1E2E",
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: "#262638",
+    borderColor: "#31314A",
     paddingVertical: 14,
     paddingHorizontal: 20,
     alignItems: "center",
     gap: 4,
   },
-  disabledTitle: {
-    color: "#6B7280",
-    fontSize: 15,
-    fontWeight: "700",
+  secondaryButtonText: {
+    color: "#F9FAFB",
+    fontSize: 16,
+    fontWeight: "800",
   },
-  disabledSub: {
-    color: "#4B5563",
+  secondaryButtonSub: {
+    color: "#9CA3AF",
     fontSize: 11,
+  },
+  ghostButton: {
+    paddingVertical: 12,
+    alignItems: "center",
+  },
+  ghostButtonText: {
+    color: "#D4AF37",
+    fontSize: 14,
+    fontWeight: "700",
   },
 });

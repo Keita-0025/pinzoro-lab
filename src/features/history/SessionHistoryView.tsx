@@ -1,0 +1,193 @@
+import { useEffect, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { calculateNetProfit } from "@/domain/chips/calculator";
+import { useAuth } from "@/features/auth/AuthContext";
+import {
+  type SessionHistoryItem,
+  supabaseSessionRepository,
+} from "@/infrastructure/db/sessionRepository";
+
+interface SessionHistoryViewProps {
+  readonly onBack: () => void;
+  readonly onOpenProfile: () => void;
+}
+
+export function SessionHistoryView({ onBack, onOpenProfile }: SessionHistoryViewProps) {
+  const { configured, user } = useAuth();
+  const [items, setItems] = useState<SessionHistoryItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!configured || !user) return;
+    let active = true;
+    setLoading(true);
+    void supabaseSessionRepository
+      .listUserSessionHistory(user.id)
+      .then((rows) => {
+        if (active) setItems(rows);
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : "履歴の取得に失敗しました");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [configured, user]);
+
+  return (
+    <ScrollView contentContainerStyle={styles.content}>
+      <View style={styles.headerRow}>
+        <Pressable onPress={onBack} style={styles.backButton}>
+          <Text style={styles.backText}>← 戻る</Text>
+        </Pressable>
+        <Text style={styles.heading}>対戦履歴</Text>
+      </View>
+
+      {!configured || !user ? (
+        <View style={styles.card}>
+          <Text style={styles.emptyText}>
+            ログインすると参加した飲み会セッションの履歴が見れます。
+          </Text>
+          <Pressable style={styles.primaryButton} onPress={onOpenProfile}>
+            <Text style={styles.primaryText}>アカウント設定を開く</Text>
+          </Pressable>
+        </View>
+      ) : loading ? (
+        <Text style={styles.emptyText}>読み込み中...</Text>
+      ) : items.length === 0 ? (
+        <View style={styles.card}>
+          <Text style={styles.emptyText}>まだ参加履歴がありません。</Text>
+        </View>
+      ) : (
+        items.map(({ session, participants }) => {
+          const dateLabel = new Date(session.createdAt).toLocaleDateString("ja-JP");
+          return (
+            <View key={session.id} style={styles.card}>
+              <View style={styles.cardHeader}>
+                <Text style={styles.dateText}>{dateLabel}</Text>
+                <Text style={styles.statusBadge}>
+                  {session.mode === "online" ? "オンライン" : "1台回し"} ・ {session.status}
+                </Text>
+              </View>
+              {participants.map((p) => {
+                const net = calculateNetProfit(p.initialChips, p.addedChips, p.currentChips);
+                return (
+                  <View key={p.id} style={styles.row}>
+                    <Text style={styles.name}>{p.displayName}</Text>
+                    <Text
+                      style={[
+                        styles.profit,
+                        net > 0 && styles.profitPlus,
+                        net < 0 && styles.profitMinus,
+                      ]}
+                    >
+                      {net > 0 ? `+${net}` : net}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          );
+        })
+      )}
+
+      {error && <Text style={styles.errorText}>{error}</Text>}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: {
+    padding: 20,
+    gap: 14,
+    paddingBottom: 40,
+  },
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  backButton: {
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: "#1E1E2E",
+  },
+  backText: {
+    color: "#D1D5DB",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  heading: {
+    color: "#F9FAFB",
+    fontSize: 20,
+    fontWeight: "800",
+  },
+  card: {
+    backgroundColor: "#1E1E2E",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#2E2E42",
+    padding: 16,
+    gap: 10,
+  },
+  cardHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  dateText: {
+    color: "#D4AF37",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  statusBadge: {
+    color: "#9CA3AF",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  row: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  name: {
+    color: "#F9FAFB",
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  profit: {
+    color: "#9CA3AF",
+    fontSize: 15,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
+  },
+  profitPlus: {
+    color: "#34D399",
+  },
+  profitMinus: {
+    color: "#F87171",
+  },
+  emptyText: {
+    color: "#9CA3AF",
+    fontSize: 13,
+  },
+  primaryButton: {
+    backgroundColor: "#D4AF37",
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: "center",
+  },
+  primaryText: {
+    color: "#111827",
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  errorText: {
+    color: "#F87171",
+    fontSize: 13,
+  },
+});
