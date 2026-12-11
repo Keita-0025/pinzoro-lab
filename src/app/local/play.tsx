@@ -1,14 +1,17 @@
 import { useRouter } from "expo-router";
+import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ChipStackView } from "@/components/ChipStackView";
 import { formatHandLabel, getHandAccentColor } from "@/features/games/chinchiro/handLabel";
 import { SlotMachineRenderer } from "@/features/games/chinchiro/renderers/slot/SlotMachineRenderer";
+import { AddChipsModal } from "@/features/session/AddChipsModal";
 import { useLocalSession } from "@/features/session/LocalSessionContext";
 
 export default function LocalPlayScreen() {
   const router = useRouter();
-  const { state, applyRoll, nextRound, resetSession } = useLocalSession();
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const { state, applyRoll, nextRound, addChips, finishSession } = useLocalSession();
   const { session, activeRound, config } = state;
 
   if (!session || !activeRound) {
@@ -49,15 +52,20 @@ export default function LocalPlayScreen() {
             </Text>
             <Text style={styles.parentLabel}>親：{parent?.displayName ?? "-"}</Text>
           </View>
-          <Pressable
-            style={styles.endButton}
-            onPress={() => {
-              resetSession();
-              router.replace("/");
-            }}
-          >
-            <Text style={styles.endButtonText}>終了</Text>
-          </Pressable>
+          <View style={styles.topActions}>
+            <Pressable style={styles.addChipsButton} onPress={() => setAddModalOpen(true)}>
+              <Text style={styles.addChipsButtonText}>＋チップ</Text>
+            </Pressable>
+            <Pressable
+              style={styles.endButton}
+              onPress={() => {
+                finishSession();
+                router.replace("/local/summary");
+              }}
+            >
+              <Text style={styles.endButtonText}>終了</Text>
+            </Pressable>
+          </View>
         </View>
 
         <View style={styles.turnCard}>
@@ -138,6 +146,13 @@ export default function LocalPlayScreen() {
           })}
         </View>
       </ScrollView>
+
+      <AddChipsModal
+        visible={addModalOpen}
+        participants={session.participants}
+        onAddChips={addChips}
+        onClose={() => setAddModalOpen(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -173,6 +188,23 @@ const styles = StyleSheet.create({
     color: "#F9FAFB",
     fontSize: 16,
     fontWeight: "800",
+  },
+  topActions: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  addChipsButton: {
+    backgroundColor: "#262338",
+    borderWidth: 1,
+    borderColor: "#D4AF37",
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+  },
+  addChipsButtonText: {
+    color: "#FACC15",
+    fontSize: 13,
+    fontWeight: "700",
   },
   endButton: {
     backgroundColor: "#2E2E42",

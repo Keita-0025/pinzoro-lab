@@ -19,6 +19,14 @@
       },
       "predictiveBackGestureEnabled": false
     },
-    "plugins": ["expo-router"]
+    "plugins": [
+      "expo-router",
+      [
+        "expo-media-library",
+        {
+          "savePhotosPermission": "ゲームの最終結果カードを写真フォルダへ保存するために使用します。"
+        }
+      ]
+    ]
   }
 }

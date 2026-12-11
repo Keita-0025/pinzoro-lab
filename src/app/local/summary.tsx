@@ -1,0 +1,66 @@
+import { useRouter } from "expo-router";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { useLocalSession } from "@/features/session/LocalSessionContext";
+import { SessionSummaryView } from "@/features/session/SessionSummaryView";
+
+export default function LocalSummaryScreen() {
+  const router = useRouter();
+  const { state, resetSession } = useLocalSession();
+
+  if (!state.session || state.summary.length === 0) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.centered}>
+          <Text style={styles.emptyTitle}>精算データがありません</Text>
+          <Pressable style={styles.button} onPress={() => router.replace("/")}>
+            <Text style={styles.buttonText}>ホームへ戻る</Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <SessionSummaryView
+        totalRounds={state.session.rounds.length}
+        summary={state.summary}
+        onFinishAndGoHome={() => {
+          resetSession();
+          router.replace("/");
+        }}
+      />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: "#14141F",
+  },
+  centered: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 16,
+    padding: 24,
+  },
+  emptyTitle: {
+    color: "#F9FAFB",
+    fontSize: 18,
+    fontWeight: "800",
+  },
+  button: {
+    backgroundColor: "#2E2E42",
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+  },
+  buttonText: {
+    color: "#F9FAFB",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+});
