@@ -46,12 +46,20 @@ export default function HomeScreen() {
             <Text style={styles.secondaryButtonSub}>招待コード参加・リアルタイム同期</Text>
           </Pressable>
 
-          <Pressable
-            style={({ pressed }) => [styles.ghostButton, pressed && styles.buttonPressed]}
-            onPress={() => router.push("/history")}
-          >
-            <Text style={styles.ghostButtonText}>対戦履歴を見る</Text>
-          </Pressable>
+          <View style={styles.footerRow}>
+            <Pressable
+              style={({ pressed }) => [styles.ghostButton, pressed && styles.buttonPressed]}
+              onPress={() => router.push("/friends")}
+            >
+              <Text style={styles.ghostButtonText}>フレンド</Text>
+            </Pressable>
+            <Pressable
+              style={({ pressed }) => [styles.ghostButton, pressed && styles.buttonPressed]}
+              onPress={() => router.push("/history")}
+            >
+              <Text style={styles.ghostButtonText}>対戦履歴</Text>
+            </Pressable>
+          </View>
         </View>
       </View>
     </SafeAreaView>
@@ -168,8 +176,14 @@ const styles = StyleSheet.create({
     color: "#9CA3AF",
     fontSize: 11,
   },
+  footerRow: {
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: 24,
+  },
   ghostButton: {
     paddingVertical: 12,
+    paddingHorizontal: 8,
     alignItems: "center",
   },
   ghostButtonText: {
