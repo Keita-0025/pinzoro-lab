@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { ChipStackView } from "@/components/ChipStackView";
+import {
+  applyRollToRound,
+  type ChinchiroRoundState,
+  createChinchiroRound,
+} from "@/domain/games/chinchiro/roundState";
+import type { DiceRoll } from "@/domain/games/chinchiro/rules";
 import { useAuth } from "@/features/auth/AuthContext";
+import { formatHandLabel, getHandAccentColor } from "@/features/games/chinchiro/handLabel";
 import { SlotMachineRenderer } from "@/features/games/chinchiro/renderers/slot/SlotMachineRenderer";
+import { AddChipsModal } from "@/features/session/AddChipsModal";
 import type { RoomEvent } from "@/infrastructure/db/mappers";
 import {
   type RoomSnapshot,
@@ -15,12 +23,38 @@ interface OnlineRoomViewProps {
   readonly onExit: () => void;
 }
 
+function buildRoundFromSnapshot(snapshot: RoomSnapshot): ChinchiroRoundState | null {
+  if (snapshot.session.status !== "playing" || snapshot.participants.length < 2) {
+    return null;
+  }
+  const parentIndex = snapshot.roundCount % snapshot.participants.length;
+  const parent = snapshot.participants[parentIndex];
+  if (!parent) return null;
+  const childIds = snapshot.participants.filter((p) => p.id !== parent.id).map((p) => p.id);
+  return createChinchiroRound({
+    parentId: parent.id,
+    childIds,
+    baseBet: snapshot.session.settings.baseBet,
+    maxRolls: snapshot.session.settings.maxRolls,
+  });
+}
+
 export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
   const { user } = useAuth();
   const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
+  const [activeRound, setActiveRound] = useState<ChinchiroRoundState | null>(null);
+  const [addModalOpen, setAddModalOpen] = useState(false);
   const [lastEventText, setLastEventText] = useState<string>("ルーム待機中");
   const [error, setError] = useState<string | null>(null);
+
   const channelRef = useRef<RoomChannel | null>(null);
+  const snapshotRef = useRef<RoomSnapshot | null>(null);
+  const activeRoundRef = useRef<ChinchiroRoundState | null>(null);
+  const isHostRef = useRef(false);
+
+  snapshotRef.current = snapshot;
+  activeRoundRef.current = activeRound;
+  isHostRef.current = Boolean(user && snapshot && user.id === snapshot.session.hostUserId);
 
   const refresh = useCallback(async () => {
     if (!sessionId) {
@@ -30,21 +64,71 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
     try {
       const next = await supabaseSessionRepository.loadRoomSnapshot(sessionId);
       setSnapshot(next);
+      setActiveRound((prev) => {
+        if (next.session.status !== "playing") return null;
+        if (!prev) return buildRoundFromSnapshot(next);
+        return prev;
+      });
       setError(null);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "ルーム情報の取得に失敗しました");
     }
   }, [sessionId]);
 
+  const applySyncedRoll = useCallback(
+    (dice: DiceRoll, actorParticipantId: string) => {
+      const currentRound = activeRoundRef.current;
+      const currentSnap = snapshotRef.current;
+      if (!currentRound || !currentSnap || currentRound.phase === "SETTLED") return;
+
+      const nextRound = applyRollToRound(currentRound, dice);
+      setActiveRound(nextRound);
+
+      const actor = currentSnap.participants.find((p) => p.id === actorParticipantId);
+      setLastEventText(`${actor?.displayName ?? "プレイヤー"} の出目：[${dice.join("・")}]`);
+
+      if (nextRound.phase === "SETTLED" && isHostRef.current) {
+        const nextRoundNo = currentSnap.roundCount + 1;
+        const cycleNo = Math.floor(currentSnap.roundCount / currentSnap.participants.length) + 1;
+        void supabaseSessionRepository
+          .recordOnlineRound({
+            sessionId,
+            cycleNo,
+            roundNo: nextRoundNo,
+            parentParticipantId: nextRound.parentId,
+            chipDeltas: nextRound.chipDeltas,
+            participants: currentSnap.participants,
+          })
+          .then(async () => {
+            await channelRef.current?.broadcast({
+              type: "ROUND_SETTLED",
+              roundNo: nextRoundNo,
+              cycleNo,
+              chipDeltas: nextRound.chipDeltas,
+            });
+            await refresh();
+          })
+          .catch((err: unknown) => {
+            setError(err instanceof Error ? err.message : "精算の保存に失敗しました");
+          });
+      }
+    },
+    [sessionId, refresh],
+  );
+
   useEffect(() => {
     void refresh();
     if (!sessionId) return;
     const channel = subscribeOnlineRoom(sessionId, {
       onEvent(event: RoomEvent) {
-        if (event.type === "REEL_STOPPED") {
-          setLastEventText(`リール${event.reelIndex + 1}が「${event.value}」で停止`);
+        if (event.type === "ROLL_COMPLETED") {
+          applySyncedRoll(event.dice, event.actorParticipantId);
         } else if (event.type === "ROUND_SETTLED") {
           setLastEventText(`${event.cycleNo}周目・${event.roundNo}局目が精算されました`);
+          void refresh();
+        } else if (event.type === "NEXT_ROUND_STARTED") {
+          setLastEventText(`${event.cycleNo}周目・${event.roundNo}局目 スタート！`);
+          setActiveRound(null);
           void refresh();
         } else if (event.type === "CHIPS_ADDED") {
           setLastEventText(`+${event.amount} チップ追加`);
@@ -60,7 +144,7 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
       channel.unsubscribe();
       channelRef.current = null;
     };
-  }, [sessionId, refresh]);
+  }, [sessionId, refresh, applySyncedRoll]);
 
   if (!snapshot) {
     return (
@@ -75,6 +159,19 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
 
   const isHost = user?.id === snapshot.session.hostUserId;
   const selfParticipant = snapshot.participants.find((p) => p.userId === user?.id);
+  const isSettled = activeRound?.phase === "SETTLED";
+  const activePlayerId =
+    activeRound?.phase === "PARENT_TURN"
+      ? activeRound.parentId
+      : activeRound?.phase === "CHILD_TURNS"
+        ? activeRound.childIds[activeRound.activeChildIndex]
+        : null;
+  const isMyTurn = Boolean(selfParticipant && activePlayerId === selfParticipant.id && !isSettled);
+  const activePlayer = snapshot.participants.find((p) => p.id === activePlayerId);
+  const cycleNo =
+    snapshot.participants.length > 0
+      ? Math.floor(snapshot.roundCount / snapshot.participants.length) + 1
+      : 1;
 
   const handleStartGame = async () => {
     try {
@@ -82,6 +179,37 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
       await refresh();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "ゲーム開始に失敗しました");
+    }
+  };
+
+  const handleNextRound = async () => {
+    const nextRoundNo = snapshot.roundCount + 1;
+    const nextCycleNo = Math.floor(snapshot.roundCount / snapshot.participants.length) + 1;
+    setActiveRound(buildRoundFromSnapshot(snapshot));
+    await channelRef.current?.broadcast({
+      type: "NEXT_ROUND_STARTED",
+      roundNo: nextRoundNo,
+      cycleNo: nextCycleNo,
+    });
+  };
+
+  const handleAddChips = async (participantId: string, amount: number) => {
+    const target = snapshot.participants.find((p) => p.id === participantId);
+    if (!target) return;
+    try {
+      await supabaseSessionRepository.addChipsToParticipant({
+        participantId,
+        nextAddedChips: target.addedChips + amount,
+        nextCurrentChips: target.currentChips + amount,
+      });
+      await channelRef.current?.broadcast({
+        type: "CHIPS_ADDED",
+        participantId,
+        amount,
+      });
+      await refresh();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "チップ追加に失敗しました");
     }
   };
 
@@ -98,14 +226,24 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
     <ScrollView contentContainerStyle={styles.content}>
       <View style={styles.topBar}>
         <View>
-          <Text style={styles.badge}>ONLINE ROOM ・ {snapshot.session.status.toUpperCase()}</Text>
+          <Text style={styles.badge}>
+            {cycleNo}周目・{snapshot.roundCount + (isSettled ? 0 : 1)}局目 ・{" "}
+            {snapshot.session.status.toUpperCase()}
+          </Text>
           {snapshot.session.inviteCode && (
             <Text style={styles.inviteCode}>招待コード：{snapshot.session.inviteCode}</Text>
           )}
         </View>
-        <Pressable style={styles.exitButton} onPress={onExit}>
-          <Text style={styles.exitText}>退出</Text>
-        </Pressable>
+        <View style={styles.topActions}>
+          {isHost && snapshot.session.status === "playing" && (
+            <Pressable style={styles.addChipsButton} onPress={() => setAddModalOpen(true)}>
+              <Text style={styles.addChipsText}>＋チップ</Text>
+            </Pressable>
+          )}
+          <Pressable style={styles.exitButton} onPress={onExit}>
+            <Text style={styles.exitText}>退出</Text>
+          </Pressable>
+        </View>
       </View>
 
       <View style={styles.eventBanner}>
@@ -124,22 +262,58 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
         </Pressable>
       )}
 
-      {snapshot.session.status === "playing" && (
+      {snapshot.session.status === "playing" && activeRound && (
         <>
+          <View style={styles.turnCard}>
+            {isSettled ? (
+              <>
+                <Text style={styles.turnHeading}>精算完了！</Text>
+                {isHost ? (
+                  <Pressable style={styles.primaryButton} onPress={handleNextRound}>
+                    <Text style={styles.primaryText}>次の局へ（親交代）</Text>
+                  </Pressable>
+                ) : (
+                  <Text style={styles.waitingText}>ホストが次の局を開始するのを待機中...</Text>
+                )}
+              </>
+            ) : (
+              <>
+                <Text style={styles.badge}>
+                  {activeRound.phase === "PARENT_TURN" ? "親のターン" : "子のターン"} ・ 残り
+                  {activeRound.maxRolls - activeRound.rollsUsed}回
+                </Text>
+                <Text style={styles.turnHeading}>
+                  {activePlayer?.displayName ?? "-"} の番{isMyTurn ? "（あなた！）" : ""}
+                </Text>
+                {activeRound.parentHand && (
+                  <Text
+                    style={[
+                      styles.parentHandText,
+                      { color: getHandAccentColor(activeRound.parentHand) },
+                    ]}
+                  >
+                    親の役：{formatHandLabel(activeRound.parentHand)}
+                  </Text>
+                )}
+              </>
+            )}
+          </View>
+
           <SlotMachineRenderer
-            disabled={!selfParticipant}
+            disabled={!isMyTurn}
             allowVita={false}
             vitaTriggerRate={0}
             onRollComplete={(dice) => {
               if (!selfParticipant) return;
+              applySyncedRoll(dice, selfParticipant.id);
               void channelRef.current?.broadcast({
-                type: "REEL_STOPPED",
+                type: "ROLL_COMPLETED",
                 actorParticipantId: selfParticipant.id,
-                reelIndex: 2,
-                value: dice[2],
+                dice: [dice[0], dice[1], dice[2]],
               });
             }}
           />
+
           {isHost && (
             <Pressable style={styles.finishButton} onPress={handleFinishGame}>
               <Text style={styles.finishText}>セッション終了（履歴へ確定）</Text>
@@ -150,15 +324,32 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
 
       <View style={styles.roster}>
         <Text style={styles.rosterTitle}>参加メンバー（{snapshot.participants.length}名）</Text>
-        {snapshot.participants.map((p) => (
-          <View key={p.id} style={styles.memberCard}>
-            <Text style={styles.memberName}>{p.displayName}</Text>
-            <ChipStackView amount={p.currentChips} compact />
-          </View>
-        ))}
+        {snapshot.participants.map((p) => {
+          const isTurn = p.id === activePlayerId;
+          const isParent = p.id === activeRound?.parentId;
+          return (
+            <View key={p.id} style={[styles.memberCard, isTurn && styles.memberCardActive]}>
+              <View style={styles.memberHeader}>
+                <Text style={styles.memberName}>{p.displayName}</Text>
+                <View style={styles.badges}>
+                  {isParent && <Text style={styles.parentBadge}>親</Text>}
+                  {isTurn && <Text style={styles.turnBadge}>手番</Text>}
+                </View>
+              </View>
+              <ChipStackView amount={p.currentChips} compact />
+            </View>
+          );
+        })}
       </View>
 
       {error && <Text style={styles.errorText}>{error}</Text>}
+
+      <AddChipsModal
+        visible={addModalOpen}
+        participants={snapshot.participants}
+        onAddChips={handleAddChips}
+        onClose={() => setAddModalOpen(false)}
+      />
     </ScrollView>
   );
 }
@@ -185,6 +376,10 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
   },
+  topActions: {
+    flexDirection: "row",
+    gap: 8,
+  },
   badge: {
     color: "#D4AF37",
     fontSize: 11,
@@ -193,9 +388,22 @@ const styles = StyleSheet.create({
   },
   inviteCode: {
     color: "#F9FAFB",
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: "900",
     letterSpacing: 2,
+  },
+  addChipsButton: {
+    backgroundColor: "#262338",
+    borderWidth: 1,
+    borderColor: "#D4AF37",
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+  },
+  addChipsText: {
+    color: "#FACC15",
+    fontSize: 12,
+    fontWeight: "700",
   },
   exitButton: {
     backgroundColor: "#2E2E42",
@@ -220,6 +428,27 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "700",
     textAlign: "center",
+  },
+  turnCard: {
+    backgroundColor: "#1E1E2E",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#2E2E42",
+    padding: 14,
+    gap: 8,
+  },
+  turnHeading: {
+    color: "#F9FAFB",
+    fontSize: 19,
+    fontWeight: "900",
+  },
+  parentHandText: {
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  waitingText: {
+    color: "#9CA3AF",
+    fontSize: 13,
   },
   primaryButton: {
     backgroundColor: "#D4AF37",
@@ -270,10 +499,40 @@ const styles = StyleSheet.create({
     padding: 12,
     gap: 8,
   },
+  memberCardActive: {
+    borderColor: "#D4AF37",
+  },
+  memberHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
   memberName: {
     color: "#F9FAFB",
     fontSize: 15,
     fontWeight: "700",
+  },
+  badges: {
+    flexDirection: "row",
+    gap: 6,
+  },
+  parentBadge: {
+    backgroundColor: "#7C3AED",
+    color: "#F9FAFB",
+    fontSize: 11,
+    fontWeight: "800",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  turnBadge: {
+    backgroundColor: "#D4AF37",
+    color: "#111827",
+    fontSize: 11,
+    fontWeight: "800",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
   },
   errorText: {
     color: "#F87171",
