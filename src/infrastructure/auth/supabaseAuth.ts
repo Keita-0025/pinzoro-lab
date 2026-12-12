@@ -2,14 +2,22 @@ import type { SupabaseClient, User } from "@supabase/supabase-js";
 import * as AuthSession from "expo-auth-session";
 import * as Crypto from "expo-crypto";
 import * as WebBrowser from "expo-web-browser";
-import { extractAuthParams, normalizeOAuthRedirectUri } from "@/infrastructure/auth/oauthRedirect";
+import {
+  extractAuthParams,
+  hasOAuthCallbackPayload,
+  normalizeOAuthRedirectUri,
+} from "@/infrastructure/auth/oauthRedirect";
 import type { AuthPort } from "@/infrastructure/auth/types";
 import { type AppUserRecord, parseUserRow } from "@/infrastructure/db/mappers";
+import { appLogger } from "@/infrastructure/logger/appLogger";
 import { getSupabaseClient, isSupabaseConfigured } from "@/infrastructure/supabase/client";
 
 WebBrowser.maybeCompleteAuthSession();
 
 const FRIEND_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+let inFlightSignIn = false;
+let lastHandledCode: string | null = null;
 
 function generateFriendCode(length = 8): string {
   const bytes = Crypto.getRandomValues(new Uint8Array(length));
@@ -61,6 +69,47 @@ async function ensureAppUser(client: SupabaseClient, authUser: User): Promise<Ap
   return parseUserRow(inserted.data);
 }
 
+async function finalizeCallbackSession(
+  client: SupabaseClient,
+  callbackUrl: string,
+): Promise<AppUserRecord> {
+  const { code, accessToken, refreshToken, errorDescription } = extractAuthParams(callbackUrl);
+  if (errorDescription) {
+    throw new Error(errorDescription);
+  }
+
+  if (code) {
+    if (code === lastHandledCode) {
+      const { data, error } = await client.auth.getUser();
+      if (error || !data.user) {
+        throw new Error(error?.message ?? "認証済みユーザーの取得に失敗しました");
+      }
+      return ensureAppUser(client, data.user);
+    }
+
+    lastHandledCode = code;
+    const exchanged = await client.auth.exchangeCodeForSession(code);
+    if (exchanged.error || !exchanged.data.user) {
+      lastHandledCode = null;
+      throw new Error(exchanged.error?.message ?? "セッション交換に失敗しました");
+    }
+    return ensureAppUser(client, exchanged.data.user);
+  }
+
+  if (accessToken && refreshToken) {
+    const restored = await client.auth.setSession({
+      access_token: accessToken,
+      refresh_token: refreshToken,
+    });
+    if (restored.error || !restored.data.user) {
+      throw new Error(restored.error?.message ?? "セッション設定に失敗しました");
+    }
+    return ensureAppUser(client, restored.data.user);
+  }
+
+  throw new Error("認証コールバックからトークンを取得できませんでした");
+}
+
 export const supabaseAuthPort: AuthPort = {
   isConfigured: isSupabaseConfigured,
 
@@ -78,46 +127,42 @@ export const supabaseAuthPort: AuthPort = {
       throw new Error("Supabase の環境変数が設定されていません");
     }
 
-    const redirectTo = normalizeOAuthRedirectUri(
-      AuthSession.makeRedirectUri({ path: "auth/callback", preferLocalhost: true }),
-    );
-    const { data, error } = await client.auth.signInWithOAuth({
-      provider: "google",
-      options: {
-        redirectTo,
-        skipBrowserRedirect: true,
-      },
-    });
-    if (error || !data.url) {
-      throw new Error(error?.message ?? "GoogleログインURLの生成に失敗しました");
-    }
+    inFlightSignIn = true;
+    try {
+      const redirectTo = normalizeOAuthRedirectUri(
+        AuthSession.makeRedirectUri({ path: "auth/callback", preferLocalhost: true }),
+      );
+      const { data, error } = await client.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo,
+          skipBrowserRedirect: true,
+        },
+      });
+      if (error || !data.url) {
+        throw new Error(error?.message ?? "GoogleログインURLの生成に失敗しました");
+      }
 
-    const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
-    if (result.type !== "success") {
+      const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+      if (result.type !== "success") {
+        return null;
+      }
+
+      return await finalizeCallbackSession(client, result.url);
+    } finally {
+      inFlightSignIn = false;
+    }
+  },
+
+  async completeOAuthCallbackUrl(callbackUrl: string) {
+    if (inFlightSignIn || !hasOAuthCallbackPayload(callbackUrl)) {
       return null;
     }
-
-    const { code, accessToken, refreshToken } = extractAuthParams(result.url);
-    if (code) {
-      const exchanged = await client.auth.exchangeCodeForSession(code);
-      if (exchanged.error || !exchanged.data.user) {
-        throw new Error(exchanged.error?.message ?? "セッション交換に失敗しました");
-      }
-      return ensureAppUser(client, exchanged.data.user);
+    const client = getSupabaseClient();
+    if (!client) {
+      throw new Error("Supabase の環境変数が設定されていません");
     }
-
-    if (accessToken && refreshToken) {
-      const restored = await client.auth.setSession({
-        access_token: accessToken,
-        refresh_token: refreshToken,
-      });
-      if (restored.error || !restored.data.user) {
-        throw new Error(restored.error?.message ?? "セッション設定に失敗しました");
-      }
-      return ensureAppUser(client, restored.data.user);
-    }
-
-    throw new Error("認証コールバックからトークンを取得できませんでした");
+    return finalizeCallbackSession(client, callbackUrl);
   },
 
   async updateDisplayName(displayName: string) {
@@ -167,7 +212,10 @@ export const supabaseAuthPort: AuthPort = {
       }
       void ensureAppUser(client, session.user)
         .then(listener)
-        .catch(() => listener(null));
+        .catch((err: unknown) => {
+          appLogger.error("認証状態変更時のユーザー同期に失敗しました", err);
+          listener(null);
+        });
     });
     return () => data.subscription.unsubscribe();
   },
