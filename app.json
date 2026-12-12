@@ -2,15 +2,24 @@
   "expo": {
     "name": "ピンゾロ研究所",
     "slug": "pinzoro-lab",
+    "owner": "ku74n1",
     "scheme": "pinzoro-lab",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
+    "runtimeVersion": {
+      "policy": "sdkVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/da331907-4066-4c10-815c-41cb9b596211"
+    },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.ku74n1.pinzorolab"
     },
     "android": {
+      "package": "com.ku74n1.pinzorolab",
       "adaptiveIcon": {
         "backgroundColor": "#14141F",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -35,6 +44,11 @@
           "cameraPermission": "オンラインルームの招待QRコードを読み取るためにカメラを使用します。"
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "da331907-4066-4c10-815c-41cb9b596211"
+      }
+    }
   }
 }

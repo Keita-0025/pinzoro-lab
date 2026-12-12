@@ -16,6 +16,7 @@
     "expo-router": "~58.0.35",
     "expo-secure-store": "~58.0.4",
     "expo-status-bar": "~58.0.6",
+    "expo-updates": "~58.0.23",
     "expo-web-browser": "~58.1.0",
     "react": "19.3.1",
     "react-native": "0.88.2",
@@ -53,6 +54,8 @@
     "db:migrate": "atlas migrate apply --env remote",
     "db:migrate:local": "atlas migrate apply --env local",
     "db:down:local": "atlas migrate down 1 --env local",
-    "db:policies": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f db/supabase_policies.sql"
+    "db:policies": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f db/supabase_policies.sql",
+    "update:preview": "npx --yes eas-cli update --channel preview --environment preview",
+    "build:android:preview": "npx --yes eas-cli build --platform android --profile preview"
   }
 }
