@@ -47,6 +47,10 @@
     "verify": "node scripts/verify.mjs --changed",
     "verify:all": "node scripts/verify.mjs --all",
     "health:deadcode": "knip",
-    "health:filesize": "node scripts/check-file-size.mjs"
+    "health:filesize": "node scripts/check-file-size.mjs",
+    "db:diff": "atlas migrate diff --env local",
+    "db:validate": "atlas migrate validate --env local",
+    "db:migrate": "atlas migrate apply --env remote",
+    "db:policies": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f db/supabase_policies.sql"
   }
 }

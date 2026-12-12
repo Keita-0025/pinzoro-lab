@@ -63,10 +63,14 @@ src/
 
 ---
 
-## 3. DBスキーマ設計（過度な正規化なし・移行前提）
+## 3. DBスキーマ & マイグレーション設計（過度な正規化なし・Go移行前提）
 
-PostgreSQL 標準機能のみで構成し、DB固有トリガーや複雑なRPCにビジネスロジックを持たせない。
+PostgreSQL 標準機能のみで構成し、DB固有トリガーや複雑なRPCにコアのゲームロジックを持たせない。
 認証シークレット（パスワード等）は自前DBに一切持たず、認証基盤へ完全委譲する。
+
+- **スキーマと仮門番（RLS）の2層分離**：
+  - `db/schema.sql`：純粋な PostgreSQL テーブル・制約・インデックス定義（SSOT）。**Atlas OSS（`atlas.hcl`）** により `db/migrations/*.sql` へ宣言的に差分マイグレーションを生成・適用する。将来 Go バックエンド（`sqlc` / `pgx`）へ移行した際もそのまま正本として継続利用する。
+  - `db/supabase_policies.sql`：バックエンドサーバーが無い期間のみ利用する Supabase 直結用の RLS ポリシーおよび最小限の `security definer` RPC（べき等 SQL）。Go バックエンド新設時にファイルごと廃止できる境界に隔離している。
 
 - **`users`**：`id (uuid)`, `auth_provider`, `auth_subject (unique)`, `display_name`, `friend_code (unique)`, `avatar_url`, `created_at`
   - 全テーブルの外部キーはアプリ独自 `users.id` を参照し、IDaaS乗り換えから戦績を保護する。

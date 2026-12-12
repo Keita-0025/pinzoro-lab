@@ -21,6 +21,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      - uses: ariga/setup-atlas@v0
+      - run: atlas migrate validate --dir file://db/migrations
 
   typecheck:
     name: Typecheck

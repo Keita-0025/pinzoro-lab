@@ -1,47 +1,65 @@
-# Supabase セットアップ手順
+# DB（Atlas）& Supabase セットアップ手順
 
-`pinzoro-lab` で認証（Googleログイン）・履歴保存・オンライン対戦を動かすための初期設定ガイド。
+`pinzoro-lab` の DB スキーマは、将来の Go バックエンド移行（`sqlc` / `pgx`）を見据えて以下の2層に分離して管理する：
 
-## 1. Supabase プロジェクト作成
+1. **`db/schema.sql`（正本・テーブル構造）**：純粋な PostgreSQL 定義（Supabase 固有コードなし）。**Atlas OSS（無料・ログイン不要）** で `db/migrations/*.sql` の差分マイグレーションを自動生成・適用する。
+2. **`db/supabase_policies.sql`（仮の門番・RLS & RPC）**：自前バックエンドサーバーが無い期間だけ使う Supabase 用の行レベル権限ポリシーと RPC 関数（何度流しても安全なべき等 SQL）。将来 Go サーバーを追加した際はこのファイルを削除するだけで移行できる。
 
-1. https://supabase.com/dashboard で新規プロジェクトを作成（リージョンは `Northeast Asia (Tokyo)` 推奨）。
-2. **Project Settings → API** から以下を取得し、リポジトリ直下に `.env`（Git管理外）を作成する：
+---
+
+## 1. 事前準備
 
 ```bash
-cp .env.example .env
+brew install ariga/tap/atlas libpq
 ```
+
+Supabase ダッシュボードでプロジェクト（`Northeast Asia (Tokyo)` 推奨）を作成し、リポジトリ直下の `.env`（Git管理外）に以下を設定する：
 
 ```env
 EXPO_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
 EXPO_PUBLIC_SUPABASE_ANON_KEY=<anon-public-key>
+EXPO_PUBLIC_SENTRY_DSN=<sentry-dsn>
+DATABASE_URL=postgresql://postgres.<project-ref>:<db-password>@aws-0-ap-northeast-1.pooler.supabase.com:5432/postgres
 ```
 
-## 2. マイグレーション適用
+> `DATABASE_URL` は `EXPO_PUBLIC_` プレフィックスを付けないこと（マイグレーション CLI 専用・アプリ本体にはバンドルされない）。
 
-### 方法A：Supabase SQL Editor（最速・CLI不要）
+---
 
-1. ダッシュボードの **SQL Editor** を開く。
-2. `supabase/migrations/20261212000001_initial_schema.sql` の中身を貼り付けて実行。
+## 2. テーブル変更・マイグレーション運用（普段の開発）
 
-### 方法B：Supabase CLI（ローカル開発＆マイグレーション管理）
+1. **`db/schema.sql` に「理想の最終形」を書く**（手書きで `ALTER TABLE` を書く必要はない）。
+2. Docker を起動した状態で差分マイグレーションを自動生成する：
 
 ```bash
-supabase login
-supabase link --project-ref <project-ref>
-supabase db push
+pnpm db:diff <変更名>
+pnpm db:validate
 ```
 
-## 3. Google ログイン設定（Expo Go 対応）
+3. 本番・開発 DB（`DATABASE_URL`）へ適用する：
 
-1. Google Cloud Console で OAuth 2.0 クライアント ID（種別：**ウェブ アプリケーション**）を作成。
-2. 承認済みリダイレクト URI に以下を登録：
-   - `https://<project-ref>.supabase.co/auth/v1/callback`
-3. Supabase ダッシュボードの **Authentication → Providers → Google** を有効化し、Client ID / Client Secret を設定。
-4. **Authentication → URL Configuration → Redirect URLs** にアプリのリダイレクトURIを追加：
+```bash
+set -a && source .env && set +a
+pnpm db:migrate
+```
+
+> すでに初期テーブル作成済みの既存 DB に初めて Atlas を繋ぐ場合のみ、初回だけベースライン指定を付ける：
+> `atlas migrate apply --env remote --baseline <初期マイグレーション番号>`
+
+4. 仮門番（RLS ポリシー・RPC 関数）を更新した場合は以下で反映する（何度実行しても安全）：
+
+```bash
+set -a && source .env && set +a
+pnpm db:policies
+```
+
+---
+
+## 3. Google ログイン & Realtime 設定
+
+1. Google Cloud Console で OAuth 2.0 クライアント ID（種別：**ウェブ アプリケーション**）を作成し、承認済みリダイレクト URI に `https://<project-ref>.supabase.co/auth/v1/callback` を登録。
+2. Supabase の **Authentication → Providers → Google** に Client ID / Secret を設定。
+3. **Authentication → URL Configuration → Redirect URLs** に以下を追加：
    - `pinzoro-lab://auth/callback`
-   - `exp://**`（Expo Go での手元検証用）
-
-## 4. Realtime 有効化
-
-- Broadcast は標準で有効。
-- `sessions` / `session_participants` / `session_rounds` の DB変更通知を使う場合は、**Database → Publications → `supabase_realtime`** で該当3テーブルを有効化する。
+   - `exp://**`
+4. **Database → Publications → `supabase_realtime`** で `sessions` / `session_participants` / `session_rounds` の3テーブルを有効化。
