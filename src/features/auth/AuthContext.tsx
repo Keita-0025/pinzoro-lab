@@ -9,6 +9,7 @@ import {
 } from "react";
 import { supabaseAuthPort } from "@/infrastructure/auth/supabaseAuth";
 import type { AppUserRecord } from "@/infrastructure/db/mappers";
+import { appLogger } from "@/infrastructure/logger/appLogger";
 
 interface AuthContextValue {
   readonly configured: boolean;
@@ -16,6 +17,7 @@ interface AuthContextValue {
   readonly user: AppUserRecord | null;
   readonly error: string | null;
   signInWithGoogle(): Promise<void>;
+  completeOAuthCallbackUrl(callbackUrl: string): Promise<void>;
   updateDisplayName(displayName: string): Promise<boolean>;
   signOut(): Promise<void>;
 }
@@ -38,6 +40,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
         if (active) setUser(current);
       })
       .catch((err: unknown) => {
+        appLogger.error("認証状態の初期取得に失敗しました", err);
         if (active) setError(err instanceof Error ? err.message : "認証状態の取得に失敗しました");
       })
       .finally(() => {
@@ -61,7 +64,24 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       const signedIn = await supabaseAuthPort.signInWithGoogle();
       if (signedIn) setUser(signedIn);
     } catch (err: unknown) {
+      appLogger.error("Googleログインに失敗しました", err);
       setError(err instanceof Error ? err.message : "ログインに失敗しました");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const completeOAuthCallbackUrl = useCallback(async (callbackUrl: string) => {
+    setLoading(true);
+    try {
+      const signedIn = await supabaseAuthPort.completeOAuthCallbackUrl(callbackUrl);
+      if (signedIn) {
+        setError(null);
+        setUser(signedIn);
+      }
+    } catch (err: unknown) {
+      appLogger.error("認証コールバックの完了処理に失敗しました", err);
+      setError(err instanceof Error ? err.message : "認証コールバックの処理に失敗しました");
     } finally {
       setLoading(false);
     }
@@ -75,6 +95,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       setUser(updated);
       return true;
     } catch (err: unknown) {
+      appLogger.error("表示名の更新に失敗しました", err);
       setError(err instanceof Error ? err.message : "表示名の更新に失敗しました");
       return false;
     } finally {
@@ -89,6 +110,7 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       await supabaseAuthPort.signOut();
       setUser(null);
     } catch (err: unknown) {
+      appLogger.error("ログアウトに失敗しました", err);
       setError(err instanceof Error ? err.message : "ログアウトに失敗しました");
     } finally {
       setLoading(false);
@@ -102,10 +124,20 @@ export function AuthProvider({ children }: { readonly children: ReactNode }) {
       user,
       error,
       signInWithGoogle,
+      completeOAuthCallbackUrl,
       updateDisplayName,
       signOut,
     }),
-    [configured, loading, user, error, signInWithGoogle, updateDisplayName, signOut],
+    [
+      configured,
+      loading,
+      user,
+      error,
+      signInWithGoogle,
+      completeOAuthCallbackUrl,
+      updateDisplayName,
+      signOut,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

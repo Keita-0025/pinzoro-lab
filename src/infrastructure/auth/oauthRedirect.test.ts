@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { extractAuthParams, normalizeOAuthRedirectUri } from "@/infrastructure/auth/oauthRedirect";
+import {
+  extractAuthParams,
+  hasOAuthCallbackPayload,
+  normalizeOAuthRedirectUri,
+} from "@/infrastructure/auth/oauthRedirect";
 
 describe("normalizeOAuthRedirectUri", () => {
   it("Supabase GoTrue が拒否する LAN 生IPv4 の Expo Go URI を localhost へ正規化する", () => {
@@ -24,6 +28,7 @@ describe("extractAuthParams", () => {
       code: "pkce_123",
       accessToken: null,
       refreshToken: null,
+      errorDescription: null,
     });
   });
 
@@ -36,6 +41,32 @@ describe("extractAuthParams", () => {
       code: null,
       accessToken: "acc_1",
       refreshToken: "ref_2",
+      errorDescription: null,
     });
+  });
+
+  it("OAuth エラー付きコールバック URL からエラー内容を抽出する", () => {
+    expect(
+      extractAuthParams(
+        "pinzoro-lab://auth/callback?error=access_denied&error_description=User+cancelled",
+      ),
+    ).toEqual({
+      code: null,
+      accessToken: null,
+      refreshToken: null,
+      errorDescription: "User cancelled",
+    });
+  });
+});
+
+describe("hasOAuthCallbackPayload", () => {
+  it("カスタムスキームと Expo Go の両方について認証ペイロード有無を判定する", () => {
+    expect(hasOAuthCallbackPayload("pinzoro-lab://auth/callback?code=pkce_123")).toBe(true);
+    expect(hasOAuthCallbackPayload("exp://localhost:8081/--/auth/callback?code=pkce_123")).toBe(
+      true,
+    );
+    expect(hasOAuthCallbackPayload("pinzoro-lab://auth/callback")).toBe(false);
+    expect(hasOAuthCallbackPayload("pinzoro-lab://online?code=ABC123")).toBe(false);
+    expect(hasOAuthCallbackPayload("not-a-valid-url")).toBe(false);
   });
 });
