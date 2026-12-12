@@ -53,6 +53,8 @@
     "db:migrate": "atlas migrate apply --env remote",
     "db:migrate:local": "atlas migrate apply --env local",
     "db:down:local": "atlas migrate down 1 --env local",
-    "db:policies": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f db/supabase_policies.sql"
+    "db:policies": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f db/supabase_policies.sql",
+    "update:preview": "npx --yes eas-cli update --channel preview --environment preview",
+    "build:android:preview": "npx --yes eas-cli build --platform android --profile preview"
   }
 }
