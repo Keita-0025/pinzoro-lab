@@ -57,7 +57,23 @@ pnpm format          # Biome 自動整形
 3. TypeScript の型チェックがすでに保証していることの重複テスト
 4. 実時間待ち（`sleep` / 実タイマー）や外部ネットワーク通信をするテスト（タイマーは必ず `vi.useFakeTimers()`）
 
-## 6. ブランチ・PR・コミットルール
+## 6. DB・マイグレーションルール（Atlas 宣言型管理）
+
+将来の Go バックエンド移行（`sqlc` / `golang-migrate`）を見据え、DB 定義は純粋な PostgreSQL スキーマと Supabase 直結用の一時ポリシーに分離して管理する。
+
+1. **マイグレーションは `up / down` ペア自動生成（手書き・過去改変禁止）**：
+   - `db/migrations/` 配下のファイルを人間や AI が手書き・直接編集してはならない。`main` マージ済みマイグレーションの変更・削除も厳禁。
+   - スキーマ変更時は必ず正本 [db/schema.sql](./db/schema.sql)（理想の最終形）を編集し、`pnpm db:diff <変更名>` で `.up.sql` / `.down.sql` ペアと `atlas.sum` を自動生成する（CI の `atlas migrate validate` で強制）。
+2. **本番 DB への `down` 実行は禁止**：
+   - `.down.sql`（`DROP` ロールバック）の実行はローカル開発・検証環境専用とする。
+   - 本番・共有 DB（`DATABASE_URL`）を戻す・削除する場合は `down` を流さず、必ず `db/schema.sql` を更新して **新しい前進マイグレーション（`up`）** として積む。
+3. **テーブル正本と仮門番（RLS / RPC）の分離厳守**：
+   - `db/schema.sql` には純粋な PostgreSQL テーブル・制約・インデックスのみを記述し、Supabase 固有の記述（`auth.uid()`・RLS・RPC）を一切混ぜない。
+   - バックエンド新設までの仮門番（RLS ポリシー・`security definer` 関数）は [db/supabase_policies.sql](./db/supabase_policies.sql) にべき等 SQL（`drop policy if exists` / `create or replace function`）で隔離する。
+4. **破壊的変更（既存テーブル・カラムの `DROP` / 型変更）は事前確認必須**：
+   - 既存データが消失する変更を含むマイグレーションは AI の独断で自動マージまで進めず、必ず事前にユーザーへ影響範囲を確認する。
+
+## 7. ブランチ・PR・コミットルール
 
 - **ブランチ**：常に `main` から作業ブランチを切って PR を出す。
 - **PR 粒度**：1PR＝1機能・1トピック。人間がサッと読めるサイズ（目安 200〜300行以内）に分割し、複数機能を1PRに混ぜない。

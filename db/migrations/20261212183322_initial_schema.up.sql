@@ -1,4 +1,4 @@
--- Create "users" table
+-- create "users" table
 CREATE TABLE "users" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid(),
   "auth_provider" text NOT NULL DEFAULT 'supabase',
@@ -11,7 +11,7 @@ CREATE TABLE "users" (
   CONSTRAINT "users_auth_subject_key" UNIQUE ("auth_subject"),
   CONSTRAINT "users_friend_code_key" UNIQUE ("friend_code")
 );
--- Create "friendships" table
+-- create "friendships" table
 CREATE TABLE "friendships" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid(),
   "requester_id" uuid NOT NULL,
@@ -25,13 +25,13 @@ CREATE TABLE "friendships" (
   CONSTRAINT "friendships_no_self" CHECK (requester_id <> addressee_id),
   CONSTRAINT "friendships_status_check" CHECK (status = ANY (ARRAY['pending'::text, 'accepted'::text]))
 );
--- Create index "idx_friendships_addressee" to table: "friendships"
+-- create index "idx_friendships_addressee" to table: "friendships"
 CREATE INDEX "idx_friendships_addressee" ON "friendships" ("addressee_id");
--- Create index "idx_friendships_canonical_pair" to table: "friendships"
+-- create index "idx_friendships_canonical_pair" to table: "friendships"
 CREATE UNIQUE INDEX "idx_friendships_canonical_pair" ON "friendships" ((LEAST(requester_id, addressee_id)), (GREATEST(requester_id, addressee_id)));
--- Create index "idx_friendships_requester" to table: "friendships"
+-- create index "idx_friendships_requester" to table: "friendships"
 CREATE INDEX "idx_friendships_requester" ON "friendships" ("requester_id");
--- Create "sessions" table
+-- create "sessions" table
 CREATE TABLE "sessions" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid(),
   "mode" text NOT NULL,
@@ -47,9 +47,9 @@ CREATE TABLE "sessions" (
   CONSTRAINT "sessions_mode_check" CHECK (mode = ANY (ARRAY['local'::text, 'online'::text])),
   CONSTRAINT "sessions_status_check" CHECK (status = ANY (ARRAY['waiting'::text, 'playing'::text, 'finished'::text]))
 );
--- Create index "idx_sessions_host" to table: "sessions"
+-- create index "idx_sessions_host" to table: "sessions"
 CREATE INDEX "idx_sessions_host" ON "sessions" ("host_user_id");
--- Create "session_participants" table
+-- create "session_participants" table
 CREATE TABLE "session_participants" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid(),
   "session_id" uuid NOT NULL,
@@ -67,11 +67,11 @@ CREATE TABLE "session_participants" (
   CONSTRAINT "session_participants_initial_chips_check" CHECK (initial_chips >= 0),
   CONSTRAINT "session_participants_seat_order_check" CHECK (seat_order >= 0)
 );
--- Create index "idx_session_participants_session" to table: "session_participants"
+-- create index "idx_session_participants_session" to table: "session_participants"
 CREATE INDEX "idx_session_participants_session" ON "session_participants" ("session_id");
--- Create index "idx_session_participants_user" to table: "session_participants"
+-- create index "idx_session_participants_user" to table: "session_participants"
 CREATE INDEX "idx_session_participants_user" ON "session_participants" ("user_id");
--- Create "session_rounds" table
+-- create "session_rounds" table
 CREATE TABLE "session_rounds" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid(),
   "session_id" uuid NOT NULL,
@@ -88,5 +88,5 @@ CREATE TABLE "session_rounds" (
   CONSTRAINT "session_rounds_cycle_no_check" CHECK (cycle_no >= 1),
   CONSTRAINT "session_rounds_round_no_check" CHECK (round_no >= 1)
 );
--- Create index "idx_session_rounds_session" to table: "session_rounds"
+-- create index "idx_session_rounds_session" to table: "session_rounds"
 CREATE INDEX "idx_session_rounds_session" ON "session_rounds" ("session_id", "round_no");
