@@ -61,5 +61,5 @@ pnpm db:policies
 2. Supabase の **Authentication → Providers → Google** に Client ID / Secret を設定。
 3. **Authentication → URL Configuration → Redirect URLs** に以下を追加：
    - `pinzoro-lab://auth/callback`
-   - `exp://**`
+   - `exp://**/**`
 4. **Database → Publications → `supabase_realtime`** で `sessions` / `session_participants` / `session_rounds` の3テーブルを有効化。

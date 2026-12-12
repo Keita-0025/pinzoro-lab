@@ -2,6 +2,7 @@ import type { SupabaseClient, User } from "@supabase/supabase-js";
 import * as AuthSession from "expo-auth-session";
 import * as Crypto from "expo-crypto";
 import * as WebBrowser from "expo-web-browser";
+import { extractAuthParams, normalizeOAuthRedirectUri } from "@/infrastructure/auth/oauthRedirect";
 import type { AuthPort } from "@/infrastructure/auth/types";
 import { type AppUserRecord, parseUserRow } from "@/infrastructure/db/mappers";
 import { getSupabaseClient, isSupabaseConfigured } from "@/infrastructure/supabase/client";
@@ -60,20 +61,6 @@ async function ensureAppUser(client: SupabaseClient, authUser: User): Promise<Ap
   return parseUserRow(inserted.data);
 }
 
-function extractAuthParams(callbackUrl: string): {
-  readonly code: string | null;
-  readonly accessToken: string | null;
-  readonly refreshToken: string | null;
-} {
-  const parsed = new URL(callbackUrl);
-  const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ""));
-  return {
-    code: parsed.searchParams.get("code"),
-    accessToken: hashParams.get("access_token"),
-    refreshToken: hashParams.get("refresh_token"),
-  };
-}
-
 export const supabaseAuthPort: AuthPort = {
   isConfigured: isSupabaseConfigured,
 
@@ -91,7 +78,9 @@ export const supabaseAuthPort: AuthPort = {
       throw new Error("Supabase の環境変数が設定されていません");
     }
 
-    const redirectTo = AuthSession.makeRedirectUri({ path: "auth/callback" });
+    const redirectTo = normalizeOAuthRedirectUri(
+      AuthSession.makeRedirectUri({ path: "auth/callback", preferLocalhost: true }),
+    );
     const { data, error } = await client.auth.signInWithOAuth({
       provider: "google",
       options: {
