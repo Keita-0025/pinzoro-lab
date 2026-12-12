@@ -2,7 +2,7 @@
 
 `pinzoro-lab` の DB スキーマは、将来の Go バックエンド移行（`sqlc` / `pgx`）を見据えて以下の2層に分離して管理する：
 
-1. **`db/schema.sql`（正本・テーブル構造）**：純粋な PostgreSQL 定義（Supabase 固有コードなし）。**Atlas OSS（無料・ログイン不要）** で `db/migrations/*.sql` の差分マイグレーションを自動生成・適用する。
+1. **`db/schema.sql`（正本・テーブル構造）**：純粋な PostgreSQL 定義（Supabase 固有コードなし）。**Atlas OSS（無料・ログイン不要・`golang-migrate` 形式）** で `db/migrations/*.{up,down}.sql` の差分マイグレーションをペア自動生成する。
 2. **`db/supabase_policies.sql`（仮の門番・RLS & RPC）**：自前バックエンドサーバーが無い期間だけ使う Supabase 用の行レベル権限ポリシーと RPC 関数（何度流しても安全なべき等 SQL）。将来 Go サーバーを追加した際はこのファイルを削除するだけで移行できる。
 
 ---

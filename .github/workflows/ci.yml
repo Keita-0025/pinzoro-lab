@@ -22,7 +22,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - uses: ariga/setup-atlas@v0
-      - run: atlas migrate validate --dir file://db/migrations
+      - run: atlas migrate validate --dir "file://db/migrations?format=golang-migrate"
 
   typecheck:
     name: Typecheck

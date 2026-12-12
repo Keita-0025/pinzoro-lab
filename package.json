@@ -51,6 +51,8 @@
     "db:diff": "atlas migrate diff --env local",
     "db:validate": "atlas migrate validate --env local",
     "db:migrate": "atlas migrate apply --env remote",
+    "db:migrate:local": "atlas migrate apply --env local",
+    "db:down:local": "atlas migrate down 1 --env local",
     "db:policies": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f db/supabase_policies.sql"
   }
 }
