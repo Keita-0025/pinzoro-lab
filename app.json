@@ -3,7 +3,7 @@
     "name": "ピンゾロ研究所",
     "slug": "pinzoro-lab",
     "owner": "ku74n1",
-    "scheme": "pinzoro-lab",
+    "scheme": "pinzoro-lab-ci-test",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
