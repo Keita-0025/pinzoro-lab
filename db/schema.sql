@@ -61,3 +61,5 @@ create index idx_sessions_host on public.sessions(host_user_id);
 create index idx_session_participants_session on public.session_participants(session_id);
 create index idx_session_participants_user on public.session_participants(user_id);
 create index idx_session_rounds_session on public.session_rounds(session_id, round_no);
+
+-- ci smoke test
