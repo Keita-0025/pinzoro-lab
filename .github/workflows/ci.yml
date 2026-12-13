@@ -131,6 +131,13 @@ jobs:
           CI=1 npx expo export --platform ios --platform android --output-dir .expo-ci-export
           rm -rf .expo-ci-export
 
+      - name: Clear stale native rebuild label
+        if: steps.changes.outputs.native_check == 'false' && contains(github.event.pull_request.labels.*.name, 'native-rebuild-required') && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: gh pr edit "$PR_NUMBER" --remove-label "native-rebuild-required"
+
       - name: Detect native fingerprint change
         if: steps.changes.outputs.native_check == 'true' && github.event.pull_request.head.repo.full_name == github.repository
         env:
