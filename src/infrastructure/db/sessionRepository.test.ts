@@ -80,3 +80,33 @@ it("1台回しは保存した増減を復元し、旧履歴は内訳を推測し
   );
   expect(result.map((item) => item.rounds)).toEqual([replay, []]);
 });
+
+it("ページの境界で進行中の対戦に局が増えても、終了済みの最終局を残す", async () => {
+  const rows = [id, other].flatMap((session_id) =>
+    Array.from({ length: 500 }, (_, i) => ({ ...round, session_id, round_no: i + 1 })),
+  );
+  request.mockImplementation(async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/sessions"))
+      return Response.json([
+        { ...session, status: "playing" },
+        { ...session, id: other },
+      ]);
+    if (url.pathname.endsWith("/session_participants"))
+      return Response.json([
+        ...participants,
+        ...participants.map((p) => ({ ...p, session_id: other })),
+      ]);
+    const offset = Number(url.searchParams.get("offset"));
+    if (offset === 500 && rows.length === 1000) rows.splice(500, 0, { ...round, round_no: 501 });
+    const page = rows.slice(offset, offset + Number(url.searchParams.get("limit")));
+    const total = new Headers(init?.headers).get("prefer")?.includes("count=exact")
+      ? rows.length
+      : "*";
+    return Response.json(page, {
+      headers: { "Content-Range": `${offset}-${offset + page.length - 1}/${total}` },
+    });
+  });
+  const result = await supabaseSessionRepository.listUserSessionHistory(id);
+  expect(result.map((item) => item.rounds.length)).toEqual([501, 500]);
+});
