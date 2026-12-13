@@ -1,0 +1,76 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":enableVulnerabilityAlerts", ":semanticCommits"],
+  "timezone": "Asia/Tokyo",
+  "dependencyDashboard": {
+    "enabled": true
+  },
+  "minimumReleaseAge": "3 days",
+  "prConcurrentLimit": 5,
+  "platformAutomerge": true,
+  "automergeStrategy": "squash",
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": ["security"],
+    "minimumReleaseAge": null,
+    "dependencyDashboardApproval": false,
+    "automerge": false
+  },
+  "packageRules": [
+    {
+      "description": "GitHub Actionsのminor/patch/digestはまとめて自動マージ",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "github-actions",
+      "automerge": true
+    },
+    {
+      "description": "Expo管理外のdevDependenciesのminor/patchはまとめて自動マージ",
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["devDependencies"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchPackageNames": ["!@types/react", "!typescript"],
+      "groupName": "dev-dependencies",
+      "automerge": true
+    },
+    {
+      "description": "Expo管理外のdependenciesのminor/patchは自動マージ",
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["dependencies"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchPackageNames": [
+        "!expo",
+        "!/^expo-/",
+        "!react",
+        "!react-dom",
+        "!react-native",
+        "!/^react-native-/",
+        "!@shopify/react-native-skia"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "Expo SDK管理パッケージは個別更新で互換性が壊れるためDashboard承認制にする",
+      "matchManagers": ["npm"],
+      "matchPackageNames": [
+        "expo",
+        "/^expo-/",
+        "react",
+        "react-dom",
+        "react-native",
+        "/^react-native-/",
+        "@types/react",
+        "typescript",
+        "@shopify/react-native-skia"
+      ],
+      "groupName": "expo-sdk",
+      "dependencyDashboardApproval": true,
+      "automerge": false
+    },
+    {
+      "description": "メジャーアップデートは自動マージせず手動確認する",
+      "matchUpdateTypes": ["major"],
+      "automerge": false
+    }
+  ]
+}
