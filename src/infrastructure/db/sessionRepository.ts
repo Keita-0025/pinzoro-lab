@@ -57,6 +57,7 @@ function requireClient() {
 async function fetchOnlineSessionRounds(
   client: ReturnType<typeof requireClient>,
   onlineSessionIds: readonly string[],
+  retryOnChange = true,
 ): Promise<readonly unknown[]> {
   if (onlineSessionIds.length === 0) return [];
 
@@ -66,10 +67,7 @@ async function fetchOnlineSessionRounds(
   do {
     const res = await client
       .from("session_rounds")
-      .select(
-        "session_id, game_type, round_no, result_json",
-        rows.length === 0 ? { count: "exact" } : {},
-      )
+      .select("session_id, game_type, round_no, result_json", { count: "exact" })
       .in("session_id", [...onlineSessionIds])
       .order("session_id", { ascending: true })
       .order("round_no", { ascending: true })
@@ -77,6 +75,9 @@ async function fetchOnlineSessionRounds(
 
     if (res.error) return [];
 
+    if (total !== null && res.count !== total) {
+      return retryOnChange ? fetchOnlineSessionRounds(client, onlineSessionIds, false) : [];
+    }
     total ??= res.count;
     if (!res.data?.length) break;
     rows.push(...res.data);
