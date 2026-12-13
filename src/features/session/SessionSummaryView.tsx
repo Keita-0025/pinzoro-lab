@@ -1,21 +1,23 @@
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { ChipStackView } from "@/components/ChipStackView";
+import type { ReplayRound } from "@/domain/session/replay";
 import type { SessionSummaryEntry } from "@/domain/session/session";
 import { useAuth } from "@/features/auth/AuthContext";
 import { supabaseSessionRepository } from "@/infrastructure/db/sessionRepository";
 import { type CaptureViewTarget, saveViewToPhotoLibrary } from "@/infrastructure/device/capture";
 import { appLogger } from "@/infrastructure/logger/appLogger";
+import { SessionReplay } from "./SessionReplay";
 
 interface SessionSummaryViewProps {
-  readonly totalRounds: number;
+  readonly rounds: readonly ReplayRound[];
   readonly settings: Record<string, unknown>;
   readonly summary: readonly SessionSummaryEntry[];
   readonly onFinishAndGoHome: () => void;
 }
 
 export function SessionSummaryView({
-  totalRounds,
+  rounds,
   settings,
   summary,
   onFinishAndGoHome,
@@ -56,7 +58,7 @@ export function SessionSummaryView({
     try {
       await supabaseSessionRepository.saveLocalSessionHistory({
         hostUser: user,
-        settings,
+        settings: { ...settings, replay: rounds },
         participants: summary.map((entry, index) => ({
           displayName: entry.displayName,
           seatOrder: index,
@@ -81,7 +83,7 @@ export function SessionSummaryView({
         <View style={styles.cardHeader}>
           <Text style={styles.badge}>PINZORO LAB — RESULT</Text>
           <Text style={styles.title}>ピンゾロ研究所 実験結果</Text>
-          <Text style={styles.subtitle}>全 {totalRounds} 局の最終収支</Text>
+          <Text style={styles.subtitle}>全 {rounds.length} 局の最終収支</Text>
         </View>
 
         <View style={styles.rankList}>
@@ -122,6 +124,7 @@ export function SessionSummaryView({
             );
           })}
         </View>
+        <SessionReplay rounds={rounds} players={summary} />
       </View>
 
       {saveFeedback && (
