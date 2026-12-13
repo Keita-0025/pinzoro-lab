@@ -45,6 +45,31 @@ const DieValueSchema = z.union([
   z.literal(6),
 ]);
 
+const GameTypeSchema = z.enum(["chinchiro", "blackjack"]);
+
+const CardSuitSchema = z.enum(["spades", "hearts", "diamonds", "clubs"]);
+
+const CardRankSchema = z.union([
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(4),
+  z.literal(5),
+  z.literal(6),
+  z.literal(7),
+  z.literal(8),
+  z.literal(9),
+  z.literal(10),
+  z.literal(11),
+  z.literal(12),
+  z.literal(13),
+]);
+
+const PlayingCardSchema = z.object({
+  suit: CardSuitSchema,
+  rank: CardRankSchema,
+});
+
 const RoomEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("SPIN_STARTED"),
@@ -60,6 +85,21 @@ const RoomEventSchema = z.discriminatedUnion("type", [
     type: z.literal("ROLL_COMPLETED"),
     actorParticipantId: z.string().uuid(),
     dice: z.tuple([DieValueSchema, DieValueSchema, DieValueSchema]),
+  }),
+  z.object({
+    type: z.literal("BLACKJACK_ROUND_STARTED"),
+    roundNo: z.number().int().min(1),
+    cycleNo: z.number().int().min(1),
+    deck: z.array(PlayingCardSchema).min(4),
+  }),
+  z.object({
+    type: z.literal("BLACKJACK_ACTION"),
+    actorParticipantId: z.string().uuid(),
+    action: z.enum(["HIT", "STAND"]),
+  }),
+  z.object({
+    type: z.literal("GAME_CHANGED"),
+    gameType: GameTypeSchema,
   }),
   z.object({
     type: z.literal("ROUND_SETTLED"),

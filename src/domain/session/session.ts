@@ -2,7 +2,7 @@ import { calculateNetProfit } from "@/domain/chips/calculator";
 
 type SessionMode = "local" | "online";
 type SessionStatus = "waiting" | "playing" | "finished";
-export type GameType = "chinchiro";
+export type GameType = "chinchiro" | "blackjack";
 
 interface SessionParticipant {
   readonly id: string;
