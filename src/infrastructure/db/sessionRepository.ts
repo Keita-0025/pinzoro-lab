@@ -1,4 +1,5 @@
 import * as Crypto from "expo-crypto";
+import type { GameType } from "@/domain/session/session";
 import {
   type AppUserRecord,
   type ParticipantRecord,
@@ -6,6 +7,7 @@ import {
   parseSessionRow,
   type SessionRecord,
 } from "@/infrastructure/db/mappers";
+import type { SessionSettings } from "@/infrastructure/db/sessionSettings.schema";
 import { getSupabaseClient } from "@/infrastructure/supabase/client";
 
 const INVITE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -28,6 +30,7 @@ export interface SessionHistoryItem {
 
 export interface CreateOnlineRoomInput {
   readonly hostUser: AppUserRecord;
+  readonly gameType?: GameType;
   readonly initialChips: number;
   readonly baseBet: number;
 }
@@ -53,6 +56,7 @@ export const supabaseSessionRepository = {
         invite_code: inviteCode,
         host_user_id: input.hostUser.id,
         settings_json: {
+          gameType: input.gameType ?? "chinchiro",
           initialChips: input.initialChips,
           baseBet: input.baseBet,
           maxRolls: 3,
@@ -147,8 +151,31 @@ export const supabaseSessionRepository = {
     return parseSessionRow(updated.data);
   },
 
+  async updateSessionGameType(
+    sessionId: string,
+    currentSettings: SessionSettings,
+    gameType: GameType,
+  ): Promise<SessionRecord> {
+    const client = requireClient();
+    const updated = await client
+      .from("sessions")
+      .update({
+        settings_json: {
+          ...currentSettings,
+          gameType,
+        },
+      })
+      .eq("id", sessionId)
+      .select("*")
+      .single();
+
+    if (updated.error) throw new Error(updated.error.message);
+    return parseSessionRow(updated.data);
+  },
+
   async recordOnlineRound(input: {
     readonly sessionId: string;
+    readonly gameType: GameType;
     readonly cycleNo: number;
     readonly roundNo: number;
     readonly parentParticipantId: string;
@@ -159,7 +186,7 @@ export const supabaseSessionRepository = {
 
     const roundInsert = await client.from("session_rounds").insert({
       session_id: input.sessionId,
-      game_type: "chinchiro",
+      game_type: input.gameType,
       cycle_no: input.cycleNo,
       round_no: input.roundNo,
       parent_participant_id: input.parentParticipantId,

@@ -4,6 +4,7 @@ import { parseSessionSettings } from "@/infrastructure/db/sessionSettings.schema
 describe("parseSessionSettings", () => {
   it("空オブジェクトからデフォルト設定を補完する", () => {
     expect(parseSessionSettings({})).toEqual({
+      gameType: "chinchiro",
       initialChips: 1000,
       baseBet: 100,
       maxRolls: 3,
@@ -13,9 +14,14 @@ describe("parseSessionSettings", () => {
     });
   });
 
-  it("不正なベット額や確率値で例外を送出する", () => {
+  it("gameTypeにblackjackを指定してパースできる", () => {
+    expect(parseSessionSettings({ gameType: "blackjack" }).gameType).toBe("blackjack");
+  });
+
+  it("不正なベット額や確率値・未対応ゲーム種別で例外を送出する", () => {
     expect(() => parseSessionSettings({ baseBet: 0 })).toThrow();
     expect(() => parseSessionSettings({ baseBet: "100" })).toThrow();
     expect(() => parseSessionSettings({ vitaTriggerRate: 1.5 })).toThrow();
+    expect(() => parseSessionSettings({ gameType: "poker" })).toThrow();
   });
 });

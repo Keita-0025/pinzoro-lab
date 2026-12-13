@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { InviteQrCard } from "@/components/InviteQrCard";
+import { getActiveRoundParentId } from "@/domain/games/activeRound";
+import { getGameCatalogEntry } from "@/domain/games/catalog.data";
 import { OnlineActiveRoundSection } from "@/features/online/OnlineActiveRoundSection";
 import { OnlineParticipantRoster } from "@/features/online/OnlineParticipantRoster";
 import { useOnlineRoomSession } from "@/features/online/useOnlineRoomSession";
 import { AddChipsModal } from "@/features/session/AddChipsModal";
+import { GameSwitcherModal } from "@/features/session/GameSwitcherModal";
 
 interface OnlineRoomViewProps {
   readonly sessionId: string;
@@ -13,9 +16,11 @@ interface OnlineRoomViewProps {
 
 export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [gameModalOpen, setGameModalOpen] = useState(false);
   const {
     snapshot,
     activeRound,
+    currentGameType,
     lastEventText,
     error,
     isHost,
@@ -26,7 +31,9 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
     cycleNo,
     startGame,
     nextRound,
+    switchGame,
     submitMyRoll,
+    submitBlackjackAction,
     addChips,
     finishGame,
   } = useOnlineRoomSession(sessionId);
@@ -42,12 +49,15 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
     );
   }
 
+  const currentGame = getGameCatalogEntry(currentGameType);
+
   return (
     <ScrollView contentContainerStyle={styles.content}>
       <View style={styles.topBar}>
-        <View>
+        <View style={styles.topInfo}>
           <Text style={styles.badge}>
-            {cycleNo}周目・{snapshot.roundCount + (isSettled ? 0 : 1)}局目 ・{" "}
+            {currentGame.shortLabel} ・ {cycleNo}周目・
+            {snapshot.roundCount + (isSettled ? 0 : 1)}局目 ・{" "}
             {snapshot.session.status.toUpperCase()}
           </Text>
           {snapshot.session.inviteCode && (
@@ -55,6 +65,11 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
           )}
         </View>
         <View style={styles.topActions}>
+          {isHost && snapshot.session.status !== "finished" && (
+            <Pressable style={styles.switchButton} onPress={() => setGameModalOpen(true)}>
+              <Text style={styles.switchText}>ゲーム切替</Text>
+            </Pressable>
+          )}
           {isHost && snapshot.session.status === "playing" && (
             <Pressable style={styles.addChipsButton} onPress={() => setAddModalOpen(true)}>
               <Text style={styles.addChipsText}>＋チップ</Text>
@@ -81,7 +96,9 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
           style={[styles.primaryButton, snapshot.participants.length < 2 && styles.disabled]}
         >
           <Text style={styles.primaryText}>
-            {snapshot.participants.length < 2 ? "2人以上揃うと開始できます" : "ゲームを開始する"}
+            {snapshot.participants.length < 2
+              ? "2人以上揃うと開始できます"
+              : `${currentGame.shortLabel}を開始する`}
           </Text>
         </Pressable>
       )}
@@ -89,20 +106,34 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
       {snapshot.session.status === "playing" && activeRound && (
         <OnlineActiveRoundSection
           activeRound={activeRound}
+          participants={snapshot.participants}
           activePlayer={activePlayer}
           isHost={isHost}
           isSettled={isSettled}
           isMyTurn={isMyTurn}
           onNextRound={() => void nextRound()}
           onRollComplete={submitMyRoll}
+          onBlackjackAction={submitBlackjackAction}
           onFinishGame={() => void finishGame()}
         />
+      )}
+
+      {snapshot.session.status === "playing" && !activeRound && (
+        <View style={styles.eventBanner}>
+          {isHost ? (
+            <Pressable style={styles.primaryButton} onPress={() => void nextRound()}>
+              <Text style={styles.primaryText}>カードを配って開始する</Text>
+            </Pressable>
+          ) : (
+            <Text style={styles.statusText}>ホストがカードを配るのを待機中...</Text>
+          )}
+        </View>
       )}
 
       <OnlineParticipantRoster
         participants={snapshot.participants}
         activePlayerId={activePlayerId}
-        parentId={activeRound?.parentId ?? null}
+        parentId={activeRound ? getActiveRoundParentId(activeRound) : null}
       />
 
       {error && <Text style={styles.errorText}>{error}</Text>}
@@ -114,6 +145,15 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
           void addChips(participantId, amount);
         }}
         onClose={() => setAddModalOpen(false)}
+      />
+
+      <GameSwitcherModal
+        visible={gameModalOpen}
+        currentGameType={currentGameType}
+        onSelectGame={(gameType) => {
+          void switchGame(gameType);
+        }}
+        onClose={() => setGameModalOpen(false)}
       />
     </ScrollView>
   );
@@ -130,6 +170,7 @@ const styles = StyleSheet.create({
   statusText: {
     color: "#D1D5DB",
     fontSize: 14,
+    textAlign: "center",
   },
   content: {
     padding: 16,
@@ -140,10 +181,14 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 8,
+  },
+  topInfo: {
+    flex: 1,
   },
   topActions: {
     flexDirection: "row",
-    gap: 8,
+    gap: 6,
   },
   badge: {
     color: "#D4AF37",
@@ -156,6 +201,19 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: "900",
     letterSpacing: 2,
+  },
+  switchButton: {
+    backgroundColor: "#1F2937",
+    borderWidth: 1,
+    borderColor: "#60A5FA",
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+  },
+  switchText: {
+    color: "#93C5FD",
+    fontSize: 12,
+    fontWeight: "700",
   },
   addChipsButton: {
     backgroundColor: "#262338",
@@ -173,12 +231,12 @@ const styles = StyleSheet.create({
   exitButton: {
     backgroundColor: "#2E2E42",
     paddingVertical: 8,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     borderRadius: 10,
   },
   exitText: {
     color: "#D1D5DB",
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "700",
   },
   eventBanner: {
@@ -187,6 +245,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#2E2E42",
     padding: 12,
+    gap: 8,
   },
   eventText: {
     color: "#FACC15",

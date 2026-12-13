@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 const SessionSettingsSchema = z.object({
+  gameType: z.enum(["chinchiro", "blackjack"]).default("chinchiro"),
   initialChips: z.number().int().positive().default(1000),
   baseBet: z.number().int().positive().default(100),
   maxRolls: z.number().int().min(1).max(5).default(3),

@@ -81,4 +81,28 @@ describe("DB boundary mappers", () => {
       }),
     ).toThrow();
   });
+
+  it("ブラックジャック・ゲーム切替イベントを検証し不正値を拒否する", () => {
+    const bjAction = parseRoomEvent({
+      type: "BLACKJACK_ACTION",
+      actorParticipantId: UUID_1,
+      action: "HIT",
+    });
+    expect(bjAction.type).toBe("BLACKJACK_ACTION");
+
+    const gameChanged = parseRoomEvent({
+      type: "GAME_CHANGED",
+      gameType: "blackjack",
+    });
+    expect(gameChanged.type).toBe("GAME_CHANGED");
+
+    expect(() =>
+      parseRoomEvent({
+        type: "BLACKJACK_ROUND_STARTED",
+        roundNo: 1,
+        cycleNo: 1,
+        deck: [{ suit: "spades", rank: 14 }],
+      }),
+    ).toThrow();
+  });
 });
