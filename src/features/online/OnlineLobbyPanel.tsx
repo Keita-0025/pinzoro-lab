@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { GAME_CATALOG } from "@/domain/games/catalog.data";
+import type { GameType } from "@/domain/session/session";
 import { useAuth } from "@/features/auth/AuthContext";
 import { QrJoinScannerModal } from "@/features/online/QrJoinScannerModal";
 import { supabaseSessionRepository } from "@/infrastructure/db/sessionRepository";
@@ -15,6 +17,7 @@ interface OnlineLobbyPanelProps {
 
 export function OnlineLobbyPanel({ onBack, onOpenProfile, onEnterRoom }: OnlineLobbyPanelProps) {
   const { configured, user } = useAuth();
+  const [gameType, setGameType] = useState<GameType>("chinchiro");
   const [initialChips, setInitialChips] = useState<number>(1000);
   const [baseBet, setBaseBet] = useState<number>(100);
   const [inviteCode, setInviteCode] = useState("");
@@ -29,6 +32,7 @@ export function OnlineLobbyPanel({ onBack, onOpenProfile, onEnterRoom }: OnlineL
     try {
       const session = await supabaseSessionRepository.createOnlineRoom({
         hostUser: user,
+        gameType,
         initialChips,
         baseBet,
       });
@@ -78,7 +82,24 @@ export function OnlineLobbyPanel({ onBack, onOpenProfile, onEnterRoom }: OnlineL
         <>
           <View style={styles.card}>
             <Text style={styles.cardTitle}>ルームを作成する（ホスト）</Text>
-            <Text style={styles.subText}>オンライン対戦時はビタ押し無効・6×6×6完全抽選</Text>
+            <Text style={styles.subText}>
+              セッション途中でゲーム切り替え可能（チンチロはビタ押し無効）
+            </Text>
+
+            <Text style={styles.label}>最初のゲーム</Text>
+            <View style={styles.optionRow}>
+              {GAME_CATALOG.map((game) => (
+                <Pressable
+                  key={game.id}
+                  onPress={() => setGameType(game.id)}
+                  style={[styles.pill, gameType === game.id && styles.pillSelected]}
+                >
+                  <Text style={[styles.pillText, gameType === game.id && styles.pillTextSelected]}>
+                    {game.shortLabel}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
 
             <Text style={styles.label}>初期持ちチップ</Text>
             <View style={styles.optionRow}>

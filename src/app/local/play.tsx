@@ -3,15 +3,26 @@ import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ChipStackView } from "@/components/ChipStackView";
+import {
+  getActiveRoundChipDeltas,
+  getActiveRoundParentId,
+  getActiveRoundTurnPlayerId,
+  isActiveRoundSettled,
+} from "@/domain/games/activeRound";
+import { getGameCatalogEntry } from "@/domain/games/catalog.data";
+import { BlackjackTableView } from "@/features/games/blackjack/BlackjackTableView";
 import { formatHandLabel, getHandAccentColor } from "@/features/games/chinchiro/handLabel";
 import { SlotMachineRenderer } from "@/features/games/chinchiro/renderers/slot/SlotMachineRenderer";
 import { AddChipsModal } from "@/features/session/AddChipsModal";
+import { GameSwitcherModal } from "@/features/session/GameSwitcherModal";
 import { useLocalSession } from "@/features/session/LocalSessionContext";
 
 export default function LocalPlayScreen() {
   const router = useRouter();
   const [addModalOpen, setAddModalOpen] = useState(false);
-  const { state, applyRoll, nextRound, addChips, finishSession } = useLocalSession();
+  const [gameModalOpen, setGameModalOpen] = useState(false);
+  const { state, applyRoll, applyBlackjackAction, switchGame, nextRound, addChips, finishSession } =
+    useLocalSession();
   const { session, activeRound, config } = state;
 
   if (!session || !activeRound) {
@@ -27,32 +38,32 @@ export default function LocalPlayScreen() {
     );
   }
 
-  const parent = session.participants.find((p) => p.id === activeRound.parentId);
-  const activePlayerId =
-    activeRound.phase === "PARENT_TURN"
-      ? activeRound.parentId
-      : activeRound.phase === "CHILD_TURNS"
-        ? activeRound.childIds[activeRound.activeChildIndex]
-        : null;
+  const parentId = getActiveRoundParentId(activeRound);
+  const parent = session.participants.find((p) => p.id === parentId);
+  const activePlayerId = getActiveRoundTurnPlayerId(activeRound);
   const activePlayer = session.participants.find((p) => p.id === activePlayerId);
-  const remainingRolls = activeRound.maxRolls - activeRound.rollsUsed;
-  const isSettled = activeRound.phase === "SETTLED";
+  const isSettled = isActiveRoundSettled(activeRound);
+  const chipDeltas = getActiveRoundChipDeltas(activeRound);
   const displayCycleNo = isSettled
     ? (session.rounds[session.rounds.length - 1]?.cycleNo ?? session.cycleNo)
     : session.cycleNo;
+  const currentGame = getGameCatalogEntry(activeRound.gameType);
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.topBar}>
-          <View>
+          <View style={styles.topInfo}>
             <Text style={styles.meta}>
-              {displayCycleNo}周目・{session.rounds.length + (isSettled ? 0 : 1)}局目 / BET{" "}
-              {config.baseBet}
+              {currentGame.shortLabel} ・ {displayCycleNo}周目・
+              {session.rounds.length + (isSettled ? 0 : 1)}局目 / BET {config.baseBet}
             </Text>
             <Text style={styles.parentLabel}>親：{parent?.displayName ?? "-"}</Text>
           </View>
           <View style={styles.topActions}>
+            <Pressable style={styles.switchButton} onPress={() => setGameModalOpen(true)}>
+              <Text style={styles.switchButtonText}>ゲーム切替</Text>
+            </Pressable>
             <Pressable style={styles.addChipsButton} onPress={() => setAddModalOpen(true)}>
               <Text style={styles.addChipsButtonText}>＋チップ</Text>
             </Pressable>
@@ -74,7 +85,7 @@ export default function LocalPlayScreen() {
               <Text style={styles.turnHeading}>精算完了！</Text>
               <View style={styles.deltaList}>
                 {session.participants.map((p) => {
-                  const delta = activeRound.chipDeltas[p.id] ?? 0;
+                  const delta = chipDeltas[p.id] ?? 0;
                   return (
                     <View key={p.id} style={styles.deltaRow}>
                       <Text style={styles.deltaName}>{p.displayName}</Text>
@@ -95,38 +106,52 @@ export default function LocalPlayScreen() {
                 <Text style={styles.nextRoundText}>次の局へ（親交代）</Text>
               </Pressable>
             </>
-          ) : (
+          ) : activeRound.gameType === "chinchiro" ? (
             <>
               <Text style={styles.turnBadge}>
-                {activeRound.phase === "PARENT_TURN" ? "親のターン" : "子のターン"} ・ 残り
-                {remainingRolls}回
+                {activeRound.state.phase === "PARENT_TURN" ? "親のターン" : "子のターン"} ・ 残り
+                {activeRound.state.maxRolls - activeRound.state.rollsUsed}回
               </Text>
               <Text style={styles.turnHeading}>{activePlayer?.displayName} の番</Text>
-              {activeRound.parentHand && (
+              {activeRound.state.parentHand && (
                 <Text
                   style={[
                     styles.parentHandText,
-                    { color: getHandAccentColor(activeRound.parentHand) },
+                    { color: getHandAccentColor(activeRound.state.parentHand) },
                   ]}
                 >
-                  親の役：{formatHandLabel(activeRound.parentHand)}
+                  親の役：{formatHandLabel(activeRound.state.parentHand)}
                 </Text>
               )}
+            </>
+          ) : (
+            <>
+              <Text style={styles.turnBadge}>ブラックジャック ・ 子のターン</Text>
+              <Text style={styles.turnHeading}>{activePlayer?.displayName} の番</Text>
             </>
           )}
         </View>
 
-        <SlotMachineRenderer
-          disabled={isSettled}
-          allowVita={config.allowVita}
-          vitaTriggerRate={config.vitaTriggerRate}
-          onRollComplete={applyRoll}
-        />
+        {activeRound.gameType === "chinchiro" ? (
+          <SlotMachineRenderer
+            disabled={isSettled}
+            allowVita={config.allowVita}
+            vitaTriggerRate={config.vitaTriggerRate}
+            onRollComplete={applyRoll}
+          />
+        ) : (
+          <BlackjackTableView
+            round={activeRound.state}
+            participants={session.participants}
+            disabled={isSettled}
+            onAction={applyBlackjackAction}
+          />
+        )}
 
         <View style={styles.roster}>
           <Text style={styles.rosterTitle}>参加メンバーの持ちチップ</Text>
           {session.participants.map((participant) => {
-            const isParent = participant.id === activeRound.parentId;
+            const isParent = participant.id === parentId;
             const isTurn = participant.id === activePlayerId;
             return (
               <View
@@ -153,6 +178,13 @@ export default function LocalPlayScreen() {
         onAddChips={addChips}
         onClose={() => setAddModalOpen(false)}
       />
+
+      <GameSwitcherModal
+        visible={gameModalOpen}
+        currentGameType={activeRound.gameType}
+        onSelectGame={switchGame}
+        onClose={() => setGameModalOpen(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -178,6 +210,10 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 8,
+  },
+  topInfo: {
+    flex: 1,
   },
   meta: {
     color: "#D4AF37",
@@ -191,30 +227,43 @@ const styles = StyleSheet.create({
   },
   topActions: {
     flexDirection: "row",
-    gap: 8,
+    gap: 6,
+  },
+  switchButton: {
+    backgroundColor: "#1F2937",
+    borderWidth: 1,
+    borderColor: "#60A5FA",
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+  },
+  switchButtonText: {
+    color: "#93C5FD",
+    fontSize: 12,
+    fontWeight: "700",
   },
   addChipsButton: {
     backgroundColor: "#262338",
     borderWidth: 1,
     borderColor: "#D4AF37",
     paddingVertical: 8,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     borderRadius: 10,
   },
   addChipsButtonText: {
     color: "#FACC15",
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "700",
   },
   endButton: {
     backgroundColor: "#2E2E42",
     paddingVertical: 8,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     borderRadius: 10,
   },
   endButtonText: {
     color: "#F87171",
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "700",
   },
   turnCard: {

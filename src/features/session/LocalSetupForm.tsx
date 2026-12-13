@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { ChipStackView } from "@/components/ChipStackView";
+import { GAME_CATALOG, getGameCatalogEntry } from "@/domain/games/catalog.data";
+import type { GameType } from "@/domain/session/session";
 import type { LocalSessionConfig } from "@/features/session/localSessionReducer";
 
 const INITIAL_CHIP_OPTIONS = [500, 1000, 2000, 5000] as const;
@@ -31,6 +33,7 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
     { id: "draft-2", name: "プレイヤー2" },
     { id: "draft-3", name: "プレイヤー3" },
   ]);
+  const [gameType, setGameType] = useState<GameType>(defaultConfig.gameType);
   const [initialChips, setInitialChips] = useState<number>(defaultConfig.initialChips);
   const [baseBet, setBaseBet] = useState<number>(defaultConfig.baseBet);
   const [allowVita, setAllowVita] = useState<boolean>(defaultConfig.allowVita);
@@ -54,6 +57,7 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
     onStart(
       players.map((p) => p.name),
       {
+        gameType,
         initialChips,
         baseBet,
         maxRolls: defaultConfig.maxRolls,
@@ -63,6 +67,8 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
     );
   };
 
+  const selectedGame = getGameCatalogEntry(gameType);
+
   return (
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <View style={styles.headerRow}>
@@ -70,6 +76,24 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
           <Text style={styles.backText}>← 戻る</Text>
         </Pressable>
         <Text style={styles.heading}>1台回しセットアップ</Text>
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>最初のゲーム（途中切替OK）</Text>
+        <View style={styles.optionRow}>
+          {GAME_CATALOG.map((game) => (
+            <Pressable
+              key={game.id}
+              onPress={() => setGameType(game.id)}
+              style={[styles.optionPill, gameType === game.id && styles.optionPillSelected]}
+            >
+              <Text style={[styles.optionText, gameType === game.id && styles.optionTextSelected]}>
+                {game.shortLabel}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+        <Text style={styles.helperText}>{selectedGame.description}</Text>
       </View>
 
       <View style={styles.section}>
@@ -137,49 +161,51 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
         </View>
       </View>
 
-      <View style={styles.section}>
-        <View style={styles.switchRow}>
-          <View style={styles.switchLabels}>
-            <Text style={styles.sectionTitle}>リーチ時ビタ押しチャンス</Text>
-            <Text style={styles.helperText}>1・2リールでリーチ時、まれにビタ押しが発動</Text>
+      {gameType === "chinchiro" && (
+        <View style={styles.section}>
+          <View style={styles.switchRow}>
+            <View style={styles.switchLabels}>
+              <Text style={styles.sectionTitle}>リーチ時ビタ押しチャンス</Text>
+              <Text style={styles.helperText}>1・2リールでリーチ時、まれにビタ押しが発動</Text>
+            </View>
+            <Switch
+              value={allowVita}
+              onValueChange={setAllowVita}
+              trackColor={{ false: "#374151", true: "#D4AF37" }}
+              thumbColor="#F9FAFB"
+            />
           </View>
-          <Switch
-            value={allowVita}
-            onValueChange={setAllowVita}
-            trackColor={{ false: "#374151", true: "#D4AF37" }}
-            thumbColor="#F9FAFB"
-          />
-        </View>
-        {allowVita && (
-          <View style={styles.optionRow}>
-            {VITA_RATE_OPTIONS.map((item) => (
-              <Pressable
-                key={item.label}
-                onPress={() => setVitaTriggerRate(item.value)}
-                style={[
-                  styles.optionPill,
-                  vitaTriggerRate === item.value && styles.optionPillSelected,
-                ]}
-              >
-                <Text
+          {allowVita && (
+            <View style={styles.optionRow}>
+              {VITA_RATE_OPTIONS.map((item) => (
+                <Pressable
+                  key={item.label}
+                  onPress={() => setVitaTriggerRate(item.value)}
                   style={[
-                    styles.optionText,
-                    vitaTriggerRate === item.value && styles.optionTextSelected,
+                    styles.optionPill,
+                    vitaTriggerRate === item.value && styles.optionPillSelected,
                   ]}
                 >
-                  {item.label}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        )}
-      </View>
+                  <Text
+                    style={[
+                      styles.optionText,
+                      vitaTriggerRate === item.value && styles.optionTextSelected,
+                    ]}
+                  >
+                    {item.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+        </View>
+      )}
 
       <Pressable
         onPress={handleStart}
         style={({ pressed }) => [styles.startButton, pressed && styles.startButtonPressed]}
       >
-        <Text style={styles.startButtonText}>実験開始（チンチロへ）</Text>
+        <Text style={styles.startButtonText}>実験開始（{selectedGame.shortLabel}へ）</Text>
       </Pressable>
     </ScrollView>
   );

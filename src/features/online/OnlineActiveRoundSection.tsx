@@ -1,29 +1,35 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import type { ChinchiroRoundState } from "@/domain/games/chinchiro/roundState";
+import type { ActiveRound } from "@/domain/games/activeRound";
+import type { BlackjackAction } from "@/domain/games/blackjack/roundState";
 import type { DiceRoll } from "@/domain/games/chinchiro/rules";
+import { BlackjackTableView } from "@/features/games/blackjack/BlackjackTableView";
 import { formatHandLabel, getHandAccentColor } from "@/features/games/chinchiro/handLabel";
 import { SlotMachineRenderer } from "@/features/games/chinchiro/renderers/slot/SlotMachineRenderer";
 import type { ParticipantRecord } from "@/infrastructure/db/mappers";
 
 interface OnlineActiveRoundSectionProps {
-  readonly activeRound: ChinchiroRoundState;
+  readonly activeRound: ActiveRound;
+  readonly participants: readonly ParticipantRecord[];
   readonly activePlayer: ParticipantRecord | undefined;
   readonly isHost: boolean;
   readonly isSettled: boolean;
   readonly isMyTurn: boolean;
   readonly onNextRound: () => void;
   readonly onRollComplete: (dice: DiceRoll) => void;
+  readonly onBlackjackAction: (action: BlackjackAction) => void;
   readonly onFinishGame: () => void;
 }
 
 export function OnlineActiveRoundSection({
   activeRound,
+  participants,
   activePlayer,
   isHost,
   isSettled,
   isMyTurn,
   onNextRound,
   onRollComplete,
+  onBlackjackAction,
   onFinishGame,
 }: OnlineActiveRoundSectionProps) {
   return (
@@ -40,35 +46,51 @@ export function OnlineActiveRoundSection({
               <Text style={styles.waitingText}>ホストが次の局を開始するのを待機中...</Text>
             )}
           </>
-        ) : (
+        ) : activeRound.gameType === "chinchiro" ? (
           <>
             <Text style={styles.badge}>
-              {activeRound.phase === "PARENT_TURN" ? "親のターン" : "子のターン"} ・ 残り
-              {activeRound.maxRolls - activeRound.rollsUsed}回
+              {activeRound.state.phase === "PARENT_TURN" ? "親のターン" : "子のターン"} ・ 残り
+              {activeRound.state.maxRolls - activeRound.state.rollsUsed}回
             </Text>
             <Text style={styles.turnHeading}>
               {activePlayer?.displayName ?? "-"} の番{isMyTurn ? "（あなた！）" : ""}
             </Text>
-            {activeRound.parentHand && (
+            {activeRound.state.parentHand && (
               <Text
                 style={[
                   styles.parentHandText,
-                  { color: getHandAccentColor(activeRound.parentHand) },
+                  { color: getHandAccentColor(activeRound.state.parentHand) },
                 ]}
               >
-                親の役：{formatHandLabel(activeRound.parentHand)}
+                親の役：{formatHandLabel(activeRound.state.parentHand)}
               </Text>
             )}
+          </>
+        ) : (
+          <>
+            <Text style={styles.badge}>ブラックジャック ・ 子のターン</Text>
+            <Text style={styles.turnHeading}>
+              {activePlayer?.displayName ?? "-"} の番{isMyTurn ? "（あなた！）" : ""}
+            </Text>
           </>
         )}
       </View>
 
-      <SlotMachineRenderer
-        disabled={!isMyTurn}
-        allowVita={false}
-        vitaTriggerRate={0}
-        onRollComplete={onRollComplete}
-      />
+      {activeRound.gameType === "chinchiro" ? (
+        <SlotMachineRenderer
+          disabled={!isMyTurn}
+          allowVita={false}
+          vitaTriggerRate={0}
+          onRollComplete={onRollComplete}
+        />
+      ) : (
+        <BlackjackTableView
+          round={activeRound.state}
+          participants={participants}
+          disabled={!isMyTurn}
+          onAction={onBlackjackAction}
+        />
+      )}
 
       {isHost && (
         <Pressable style={styles.finishButton} onPress={onFinishGame}>

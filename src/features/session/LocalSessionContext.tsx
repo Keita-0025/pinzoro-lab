@@ -1,5 +1,7 @@
 import { createContext, type ReactNode, useContext, useMemo, useReducer } from "react";
+import type { BlackjackAction } from "@/domain/games/blackjack/roundState";
 import type { DiceRoll } from "@/domain/games/chinchiro/rules";
+import type { GameType } from "@/domain/session/session";
 import {
   INITIAL_LOCAL_SESSION_STATE,
   type LocalSessionConfig,
@@ -11,6 +13,8 @@ interface LocalSessionContextValue {
   readonly state: LocalSessionStoreState;
   startSession(playerNames: readonly string[], config: LocalSessionConfig): void;
   applyRoll(dice: DiceRoll): void;
+  applyBlackjackAction(action: BlackjackAction): void;
+  switchGame(gameType: GameType): void;
   nextRound(): void;
   addChips(participantId: string, amount: number): void;
   finishSession(): void;
@@ -28,6 +32,8 @@ export function LocalSessionProvider({ children }: { readonly children: ReactNod
       startSession: (playerNames, config) =>
         dispatch({ type: "START_SESSION", playerNames, config }),
       applyRoll: (dice) => dispatch({ type: "APPLY_ROLL", dice }),
+      applyBlackjackAction: (action) => dispatch({ type: "APPLY_BLACKJACK_ACTION", action }),
+      switchGame: (gameType) => dispatch({ type: "SWITCH_GAME", gameType }),
       nextRound: () => dispatch({ type: "NEXT_ROUND" }),
       addChips: (participantId, amount) => dispatch({ type: "ADD_CHIPS", participantId, amount }),
       finishSession: () => dispatch({ type: "FINISH_SESSION" }),
