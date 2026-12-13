@@ -4,63 +4,161 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: write
+  pull-requests: write
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  lint:
-    name: Lint & Format
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
-      - uses: ariga/setup-atlas@v0
-      - run: atlas migrate validate --dir "file://db/migrations?format=golang-migrate"
-
-  typecheck:
-    name: Typecheck
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-
-  deps-check:
-    name: Architecture Boundary
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm deps:check
-
-  test-changed:
-    name: Changed Tests
+  ci:
+    name: CI
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v4
+
+      - name: Detect changed scopes
+        id: changes
+        run: |
+          set -euo pipefail
+          BASE_REF="origin/${{ github.base_ref }}"
+          CHANGED_FILES=$(git diff --name-only "$BASE_REF...HEAD")
+
+          actions=false
+          db=false
+          deps=false
+          app_code=false
+
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              .github/workflows/*)
+                actions=true
+                ;;
+              db/*|atlas.hcl)
+                db=true
+                ;;
+              package.json|pnpm-lock.yaml|app.json|eas.json|babel.config.*|metro.config.*)
+                deps=true
+                ;;
+              docs/*|*.md|.gitignore|LICENSE|.github/*)
+                ;;
+              *)
+                app_code=true
+                ;;
+            esac
+          done <<< "$CHANGED_FILES"
+
+          needs_node=false
+          if [ "$app_code" = "true" ] || [ "$deps" = "true" ]; then
+            needs_node=true
+          fi
+
+          {
+            echo "actions=$actions"
+            echo "db=$db"
+            echo "deps=$deps"
+            echo "app_code=$app_code"
+            echo "needs_node=$needs_node"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### CI Scope Detection"
+            echo "| Scope | Run |"
+            echo "|---|---|"
+            echo "| Basic Verify (Lint / Typecheck / Boundary / All Tests) | \`$needs_node\` |"
+            echo "| Dependency & Expo Checks (Compat / Bundle / Security / Fingerprint) | \`$deps\` |"
+            echo "| DB Migration Validation (Atlas + Postgres) | \`$db\` |"
+            echo "| Workflow Lint (actionlint) | \`$actions\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Lint GitHub Actions workflows
+        if: steps.changes.outputs.actions == 'true'
+        run: |
+          set -euo pipefail
+          if ! command -v actionlint >/dev/null 2>&1; then
+            bash <(curl -sSf https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash) 1.7.7 /tmp
+            export PATH="/tmp:$PATH"
+          fi
+          actionlint
+
+      - name: Setup pnpm
+        if: steps.changes.outputs.needs_node == 'true'
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        if: steps.changes.outputs.needs_node == 'true'
+        uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm test:changed
+
+      - name: Install dependencies
+        if: steps.changes.outputs.needs_node == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Run basic checks (lint, typecheck, deps:check, all tests)
+        if: steps.changes.outputs.needs_node == 'true'
+        run: pnpm verify:all
+
+      - name: Dependency review
+        if: steps.changes.outputs.deps == 'true'
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
+
+      - name: Check Expo SDK compatibility
+        if: steps.changes.outputs.deps == 'true'
+        run: CI=1 npx expo install --check
+
+      - name: Verify iOS and Android bundles
+        if: steps.changes.outputs.deps == 'true'
+        run: |
+          set -euo pipefail
+          CI=1 npx expo export --platform ios --platform android --output-dir .expo-ci-export
+          rm -rf .expo-ci-export
+
+      - name: Detect native fingerprint change
+        if: steps.changes.outputs.deps == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: origin/${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          HEAD_HASH=$(node -e 'require("@expo/fingerprint").createFingerprintAsync(process.cwd()).then(r => console.log(r.hash))')
+
+          git worktree add --detach /tmp/ci-base "$BASE_REF" >/dev/null
+          trap 'git worktree remove --force /tmp/ci-base >/dev/null 2>&1 || true' EXIT
+
+          (cd /tmp/ci-base && pnpm install --frozen-lockfile --prefer-offline >/dev/null)
+          BASE_HASH=$(node -e 'require("@expo/fingerprint").createFingerprintAsync("/tmp/ci-base").then(r => console.log(r.hash))')
+
+          echo "Base fingerprint: $BASE_HASH"
+          echo "Head fingerprint: $HEAD_HASH"
+
+          if [ "$HEAD_HASH" != "$BASE_HASH" ]; then
+            echo "Native fingerprint changed; disabling auto-merge."
+            gh pr merge --disable-auto "$PR_NUMBER" || true
+            MARKER="<!-- native-fingerprint-warning -->"
+            BODY=$(printf "%s\n⚠️ **ネイティブ構成の変更を検知しました（EAS再ビルドが必要）**\n\n- Base fingerprint: \`%s\`\n- Head fingerprint: \`%s\`\n\n安全のため自動マージを解除しました。確認のうえ手動マージしてください。" "$MARKER" "$BASE_HASH" "$HEAD_HASH")
+            EXISTING_ID=$(gh api "repos/${{ github.repository }}/issues/$PR_NUMBER/comments" --jq ".[] | select(.body | contains(\"$MARKER\")) | .id" | head -n 1 || true)
+            if [ -n "$EXISTING_ID" ]; then
+              gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$EXISTING_ID" -f body="$BODY" >/dev/null
+            else
+              gh pr comment "$PR_NUMBER" --body "$BODY" >/dev/null
+            fi
+          fi
+
+      - name: Setup Atlas
+        if: steps.changes.outputs.db == 'true'
+        uses: ariga/setup-atlas@v0
+
+      - name: Validate DB migrations with Postgres
+        if: steps.changes.outputs.db == 'true'
+        run: atlas migrate validate --env local
