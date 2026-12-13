@@ -1,7 +1,10 @@
 import { z } from "zod";
+import type { ReplayRound } from "@/domain/session/replay";
+import type { GameType } from "@/domain/session/session";
 import {
   parseSessionSettings,
   type SessionSettings,
+  safeParseSessionSettings,
 } from "@/infrastructure/db/sessionSettings.schema";
 
 const UserRowSchema = z.object({
@@ -46,6 +49,24 @@ const DieValueSchema = z.union([
 ]);
 
 const GameTypeSchema = z.enum(["chinchiro", "blackjack"]);
+
+const ReplayRoundSchema = z.object({
+  gameType: GameTypeSchema,
+  deltas: z.array(z.number().int()),
+});
+
+const SettingsReplaySchema = z.object({
+  replay: z.array(ReplayRoundSchema),
+});
+
+const SessionRoundRowSchema = z.object({
+  session_id: z.string().uuid(),
+  game_type: GameTypeSchema,
+  round_no: z.number().int().min(1),
+  result_json: z.object({
+    chipDeltas: z.record(z.string(), z.number().int()),
+  }),
+});
 
 const CardSuitSchema = z.enum(["spades", "hearts", "diamonds", "clubs"]);
 
@@ -151,6 +172,18 @@ export interface ParticipantRecord {
   readonly currentChips: number;
 }
 
+export interface ParsedSessionHistoryRow {
+  readonly session: SessionRecord;
+  readonly rawSettingsJson: unknown;
+}
+
+export interface SessionRoundRecord {
+  readonly sessionId: string;
+  readonly gameType: GameType;
+  readonly roundNo: number;
+  readonly chipDeltas: Readonly<Record<string, number>>;
+}
+
 export type RoomEvent = z.infer<typeof RoomEventSchema>;
 
 export function parseUserRow(raw: unknown): AppUserRecord {
@@ -168,20 +201,30 @@ export function parseUserRow(raw: unknown): AppUserRecord {
 
 export function parseSessionRow(raw: unknown): SessionRecord {
   const row = SessionRowSchema.parse(raw);
+  return mapSession(row, parseSessionSettings(row.settings_json ?? {}));
+}
+
+function mapSession(
+  row: z.infer<typeof SessionRowSchema>,
+  settings: SessionSettings,
+): SessionRecord {
   return {
     id: row.id,
     mode: row.mode,
     status: row.status,
     inviteCode: row.invite_code,
     hostUserId: row.host_user_id,
-    settings: parseSessionSettings(row.settings_json ?? {}),
+    settings,
     createdAt: row.created_at,
     endedAt: row.ended_at,
   };
 }
 
 export function parseParticipantRow(raw: unknown): ParticipantRecord {
-  const row = ParticipantRowSchema.parse(raw);
+  return mapParticipant(ParticipantRowSchema.parse(raw));
+}
+
+function mapParticipant(row: z.infer<typeof ParticipantRowSchema>): ParticipantRecord {
   return {
     id: row.id,
     sessionId: row.session_id,
@@ -196,4 +239,57 @@ export function parseParticipantRow(raw: unknown): ParticipantRecord {
 
 export function parseRoomEvent(raw: unknown): RoomEvent {
   return RoomEventSchema.parse(raw);
+}
+
+export function safeParseSessionHistoryRow(raw: unknown): ParsedSessionHistoryRow | null {
+  const parsedRow = SessionRowSchema.safeParse(raw);
+  if (!parsedRow.success) return null;
+  const row = parsedRow.data;
+  return {
+    session: mapSession(row, safeParseSessionSettings(row.settings_json)),
+    rawSettingsJson: row.settings_json,
+  };
+}
+
+export function safeParseParticipantRow(raw: unknown): ParticipantRecord | null {
+  const parsed = ParticipantRowSchema.safeParse(raw);
+  return parsed.success ? mapParticipant(parsed.data) : null;
+}
+
+export function parseSettingsReplay(
+  rawSettingsJson: unknown,
+  participantCount: number,
+): readonly ReplayRound[] {
+  const parsed = SettingsReplaySchema.safeParse(rawSettingsJson);
+  if (!parsed.success) return [];
+  const rounds = parsed.data.replay;
+  if (participantCount <= 0 || rounds.some((round) => round.deltas.length !== participantCount)) {
+    return [];
+  }
+  return rounds;
+}
+
+export function safeParseSessionRoundRow(raw: unknown): SessionRoundRecord | null {
+  const parsed = SessionRoundRowSchema.safeParse(raw);
+  if (!parsed.success) return null;
+  const row = parsed.data;
+  return {
+    sessionId: row.session_id,
+    gameType: row.game_type,
+    roundNo: row.round_no,
+    chipDeltas: row.result_json.chipDeltas,
+  };
+}
+
+export function toOnlineReplayRounds(
+  rounds: readonly SessionRoundRecord[],
+  participants: readonly ParticipantRecord[],
+): readonly ReplayRound[] {
+  if (participants.length === 0 || rounds.length === 0) return [];
+  const ordered = [...rounds].sort((a, b) => a.roundNo - b.roundNo);
+  if (ordered.some((round, i) => round.roundNo !== i + 1)) return [];
+  return ordered.map((round) => ({
+    gameType: round.gameType,
+    deltas: participants.map((participant) => round.chipDeltas[participant.id] ?? 0),
+  }));
 }

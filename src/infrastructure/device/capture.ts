@@ -16,17 +16,17 @@ export async function saveViewToPhotoLibrary(
     return { ok: false, reason: "capture_failed" };
   }
 
-  const permission = await MediaLibrary.requestPermissionsAsync(true);
-  if (!permission.granted) {
-    return { ok: false, reason: "permission_denied" };
-  }
-
   try {
+    const permission = await MediaLibrary.requestPermissionsAsync(true);
+    if (!permission.granted) {
+      return { ok: false, reason: "permission_denied" };
+    }
+
     const uri = await captureRef(viewRef, {
       format: "png",
       quality: 1,
     });
-    await MediaLibrary.saveToLibraryAsync(uri);
+    await MediaLibrary.Asset.create(uri);
     return { ok: true };
   } catch {
     return { ok: false, reason: "capture_failed" };

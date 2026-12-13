@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { calculateNetProfit } from "@/domain/chips/calculator";
 import { useAuth } from "@/features/auth/AuthContext";
+import { SessionReplay } from "@/features/session/SessionReplay";
 import {
   type SessionHistoryItem,
   supabaseSessionRepository,
@@ -63,7 +64,7 @@ export function SessionHistoryView({ onBack, onOpenProfile }: SessionHistoryView
           <Text style={styles.emptyText}>まだ参加履歴がありません。</Text>
         </View>
       ) : (
-        items.map(({ session, participants }) => {
+        items.map(({ session, participants, rounds }, index) => {
           const dateLabel = new Date(session.createdAt).toLocaleDateString("ja-JP");
           return (
             <View key={session.id} style={styles.card}>
@@ -90,6 +91,9 @@ export function SessionHistoryView({ onBack, onOpenProfile }: SessionHistoryView
                   </View>
                 );
               })}
+              {rounds.length > 0 && (
+                <HistoryReplay item={{ session, participants, rounds }} initialOpen={index === 0} />
+              )}
             </View>
           );
         })
@@ -100,7 +104,33 @@ export function SessionHistoryView({ onBack, onOpenProfile }: SessionHistoryView
   );
 }
 
+function HistoryReplay({ item, initialOpen }: { item: SessionHistoryItem; initialOpen: boolean }) {
+  const [open, setOpen] = useState(initialOpen);
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        style={styles.replayToggle}
+        onPress={() => setOpen(!open)}
+      >
+        <Text style={styles.backText}>全{item.rounds.length}局を振り返る</Text>
+        <Text style={styles.dateText}>{open ? "閉じる" : "開く"}</Text>
+      </Pressable>
+      {open && <SessionReplay interactive rounds={item.rounds} players={item.participants} />}
+    </>
+  );
+}
+
 const styles = StyleSheet.create({
+  replayToggle: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    minHeight: 44,
+    borderTopWidth: 1,
+    borderColor: "#39394D",
+  },
   content: {
     padding: 20,
     gap: 14,

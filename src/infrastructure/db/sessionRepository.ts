@@ -1,16 +1,26 @@
 import * as Crypto from "expo-crypto";
+import type { ReplayRound } from "@/domain/session/replay";
 import type { GameType } from "@/domain/session/session";
 import {
   type AppUserRecord,
+  type ParsedSessionHistoryRow,
   type ParticipantRecord,
   parseParticipantRow,
   parseSessionRow,
+  parseSettingsReplay,
   type SessionRecord,
+  type SessionRoundRecord,
+  safeParseParticipantRow,
+  safeParseSessionHistoryRow,
+  safeParseSessionRoundRow,
+  toOnlineReplayRounds,
 } from "@/infrastructure/db/mappers";
 import type { SessionSettings } from "@/infrastructure/db/sessionSettings.schema";
 import { getSupabaseClient } from "@/infrastructure/supabase/client";
 
 const INVITE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const HISTORY_SESSION_LIMIT = 30;
+const ROUNDS_PAGE_SIZE = 500;
 
 function generateInviteCode(length = 6): string {
   const bytes = Crypto.getRandomValues(new Uint8Array(length));
@@ -26,6 +36,7 @@ export interface RoomSnapshot {
 export interface SessionHistoryItem {
   readonly session: SessionRecord;
   readonly participants: readonly ParticipantRecord[];
+  readonly rounds: readonly ReplayRound[];
 }
 
 export interface CreateOnlineRoomInput {
@@ -41,6 +52,36 @@ function requireClient() {
     throw new Error("Supabase の環境変数が設定されていません");
   }
   return client;
+}
+
+async function fetchOnlineSessionRounds(
+  client: ReturnType<typeof requireClient>,
+  onlineSessionIds: readonly string[],
+): Promise<readonly unknown[]> {
+  if (onlineSessionIds.length === 0) return [];
+
+  const rows: unknown[] = [];
+  let total: number | null = null;
+
+  do {
+    const res = await client
+      .from("session_rounds")
+      .select(
+        "session_id, game_type, round_no, result_json",
+        rows.length === 0 ? { count: "exact" } : {},
+      )
+      .in("session_id", [...onlineSessionIds])
+      .order("session_id", { ascending: true })
+      .order("round_no", { ascending: true })
+      .range(rows.length, rows.length + ROUNDS_PAGE_SIZE - 1);
+
+    if (res.error) return [];
+
+    total ??= res.count;
+    if (!res.data?.length) break;
+    rows.push(...res.data);
+  } while (total === null || rows.length < total);
+  return total !== null && rows.length !== total ? [] : rows;
 }
 
 export const supabaseSessionRepository = {
@@ -286,36 +327,78 @@ export const supabaseSessionRepository = {
     );
     if (sessionIds.length === 0) return [];
 
-    const [sessionsRes, participantsRes] = await Promise.all([
-      client
-        .from("sessions")
-        .select("*")
-        .in("id", sessionIds)
-        .order("created_at", { ascending: false })
-        .limit(30),
+    const sessionsRes = await client
+      .from("sessions")
+      .select("*")
+      .in("id", sessionIds)
+      .order("created_at", { ascending: false })
+      .limit(HISTORY_SESSION_LIMIT);
+    if (sessionsRes.error) throw new Error(sessionsRes.error.message);
+
+    const parsedSessions: ParsedSessionHistoryRow[] = [];
+    for (const raw of sessionsRes.data ?? []) {
+      const parsed = safeParseSessionHistoryRow(raw);
+      if (parsed) parsedSessions.push(parsed);
+    }
+    if (parsedSessions.length === 0) return [];
+
+    const targetSessionIds = parsedSessions.map(({ session }) => session.id);
+    const onlineSessionIds = parsedSessions
+      .filter(({ session }) => session.mode === "online")
+      .map(({ session }) => session.id);
+
+    const [participantsRes, rawRoundRows] = await Promise.all([
       client
         .from("session_participants")
         .select("*")
-        .in("session_id", sessionIds)
+        .in("session_id", targetSessionIds)
         .order("seat_order", { ascending: true }),
+      fetchOnlineSessionRounds(client, onlineSessionIds),
     ]);
 
-    if (sessionsRes.error) throw new Error(sessionsRes.error.message);
     if (participantsRes.error) throw new Error(participantsRes.error.message);
 
     const participantsBySession = new Map<string, ParticipantRecord[]>();
     for (const raw of participantsRes.data ?? []) {
-      const parsed = parseParticipantRow(raw);
+      const parsed = safeParseParticipantRow(raw);
+      if (!parsed) continue;
       const list = participantsBySession.get(parsed.sessionId) ?? [];
       list.push(parsed);
       participantsBySession.set(parsed.sessionId, list);
     }
 
-    return (sessionsRes.data ?? []).map((raw) => {
-      const session = parseSessionRow(raw);
+    const roundsBySession = new Map<string, SessionRoundRecord[]>();
+    const incomplete = new Set<string>();
+    for (const raw of rawRoundRows) {
+      const parsed = safeParseSessionRoundRow(raw);
+      if (!parsed) {
+        if (
+          raw &&
+          typeof raw === "object" &&
+          "session_id" in raw &&
+          typeof raw.session_id === "string"
+        )
+          incomplete.add(raw.session_id);
+        continue;
+      }
+      const list = roundsBySession.get(parsed.sessionId) ?? [];
+      list.push(parsed);
+      roundsBySession.set(parsed.sessionId, list);
+    }
+
+    return parsedSessions.map(({ session, rawSettingsJson }) => {
+      const participants = participantsBySession.get(session.id) ?? [];
+      const rounds =
+        session.mode === "online"
+          ? toOnlineReplayRounds(
+              incomplete.has(session.id) ? [] : (roundsBySession.get(session.id) ?? []),
+              participants,
+            )
+          : parseSettingsReplay(rawSettingsJson, participants.length);
       return {
         session,
-        participants: participantsBySession.get(session.id) ?? [],
+        participants,
+        rounds,
       };
     });
   },

@@ -2,6 +2,7 @@ import { useRouter } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSession } from "@/features/session/LocalSessionContext";
+import { toReplayRounds } from "@/features/session/replayWindow";
 import { SessionSummaryView } from "@/features/session/SessionSummaryView";
 
 export default function LocalSummaryScreen() {
@@ -24,7 +25,7 @@ export default function LocalSummaryScreen() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <SessionSummaryView
-        totalRounds={state.session.rounds.length}
+        rounds={toReplayRounds(state.session.rounds, state.summary)}
         settings={{ ...state.config }}
         summary={state.summary}
         onFinishAndGoHome={() => {

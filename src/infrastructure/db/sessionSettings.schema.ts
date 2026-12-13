@@ -15,3 +15,8 @@ export type SessionSettings = z.infer<typeof SessionSettingsSchema>;
 export function parseSessionSettings(raw: unknown): SessionSettings {
   return SessionSettingsSchema.parse(raw);
 }
+
+export function safeParseSessionSettings(raw: unknown): SessionSettings {
+  const parsed = SessionSettingsSchema.safeParse(raw);
+  return parsed.success ? parsed.data : SessionSettingsSchema.parse({});
+}

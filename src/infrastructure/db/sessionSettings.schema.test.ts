@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { parseSessionSettings } from "@/infrastructure/db/sessionSettings.schema";
+import {
+  parseSessionSettings,
+  safeParseSessionSettings,
+} from "@/infrastructure/db/sessionSettings.schema";
 
 describe("parseSessionSettings", () => {
   it("空オブジェクトからデフォルト設定を補完する", () => {
@@ -23,5 +26,12 @@ describe("parseSessionSettings", () => {
     expect(() => parseSessionSettings({ baseBet: "100" })).toThrow();
     expect(() => parseSessionSettings({ vitaTriggerRate: 1.5 })).toThrow();
     expect(() => parseSessionSettings({ gameType: "poker" })).toThrow();
+  });
+
+  it("safeParseSessionSettingsは壊れた設定でも例外を出さずデフォルトへフォールバックする", () => {
+    expect(safeParseSessionSettings({ baseBet: 250 }).baseBet).toBe(250);
+    expect(safeParseSessionSettings({ baseBet: 0 })).toEqual(parseSessionSettings({}));
+    expect(safeParseSessionSettings("broken")).toEqual(parseSessionSettings({}));
+    expect(safeParseSessionSettings(null)).toEqual(parseSessionSettings({}));
   });
 });

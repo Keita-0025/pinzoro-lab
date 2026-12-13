@@ -1,13 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
+  type ParticipantRecord,
   parseParticipantRow,
   parseRoomEvent,
   parseSessionRow,
+  parseSettingsReplay,
   parseUserRow,
+  safeParseParticipantRow,
+  safeParseSessionHistoryRow,
+  safeParseSessionRoundRow,
+  toOnlineReplayRounds,
 } from "@/infrastructure/db/mappers";
 
 const UUID_1 = "11111111-1111-4111-8111-111111111111";
 const UUID_2 = "22222222-2222-4222-8222-222222222222";
+const UUID_3 = "33333333-3333-4333-8333-333333333333";
 
 describe("DB boundary mappers", () => {
   it("ユーザー行をIDaaS疎結合なドメイン型へ変換する", () => {
@@ -104,5 +111,147 @@ describe("DB boundary mappers", () => {
         deck: [{ suit: "spades", rank: 14 }],
       }),
     ).toThrow();
+  });
+
+  it("raw settings_jsonからローカル履歴のreplayをZod検証して復元し不正データは空配列にする", () => {
+    expect(
+      parseSettingsReplay(
+        {
+          baseBet: 100,
+          replay: [
+            { gameType: "chinchiro", deltas: [200, -200] },
+            { gameType: "blackjack", deltas: [-100, 100] },
+          ],
+        },
+        2,
+      ),
+    ).toEqual([
+      { gameType: "chinchiro", deltas: [200, -200] },
+      { gameType: "blackjack", deltas: [-100, 100] },
+    ]);
+
+    expect(parseSettingsReplay({ baseBet: 100 }, 2)).toEqual([]);
+    expect(parseSettingsReplay(null, 2)).toEqual([]);
+    expect(parseSettingsReplay({ replay: "broken" }, 2)).toEqual([]);
+    expect(
+      parseSettingsReplay({ replay: [{ gameType: "poker", deltas: [100, -100] }] }, 2),
+    ).toEqual([]);
+    expect(
+      parseSettingsReplay({ replay: [{ gameType: "chinchiro", deltas: [100, 1.5] }] }, 2),
+    ).toEqual([]);
+    expect(
+      parseSettingsReplay({ replay: [{ gameType: "chinchiro", deltas: [100, -100] }] }, 3),
+    ).toEqual([]);
+    expect(
+      parseSettingsReplay({ replay: [{ gameType: "chinchiro", deltas: [100, -100] }] }, 0),
+    ).toEqual([]);
+  });
+
+  it("session_rounds行を安全に検証し、round_no昇順・参加者順のReplayRoundへ変換する", () => {
+    const r2 = safeParseSessionRoundRow({
+      session_id: UUID_1,
+      game_type: "blackjack",
+      round_no: 2,
+      result_json: { chipDeltas: { [UUID_3]: -150, [UUID_2]: 150 }, extra: "ignored" },
+    });
+    const r1 = safeParseSessionRoundRow({
+      session_id: UUID_1,
+      game_type: "chinchiro",
+      round_no: 1,
+      result_json: { chipDeltas: { [UUID_2]: -200, "unknown-id": 999 } },
+    });
+
+    expect(r1).not.toBeNull();
+    expect(r2).not.toBeNull();
+    expect(
+      safeParseSessionRoundRow({
+        session_id: UUID_1,
+        game_type: "poker",
+        round_no: 3,
+        result_json: { chipDeltas: {} },
+      }),
+    ).toBeNull();
+    expect(
+      safeParseSessionRoundRow({
+        session_id: UUID_1,
+        game_type: "chinchiro",
+        round_no: 0,
+        result_json: { chipDeltas: {} },
+      }),
+    ).toBeNull();
+    expect(
+      safeParseSessionRoundRow({
+        session_id: UUID_1,
+        game_type: "chinchiro",
+        round_no: 1,
+        result_json: {},
+      }),
+    ).toBeNull();
+    expect(
+      safeParseSessionRoundRow({
+        session_id: UUID_1,
+        game_type: "chinchiro",
+        round_no: 1,
+        result_json: { chipDeltas: { [UUID_2]: "bad" } },
+      }),
+    ).toBeNull();
+
+    const participants: readonly ParticipantRecord[] = [
+      {
+        id: UUID_2,
+        sessionId: UUID_1,
+        userId: UUID_1,
+        displayName: "ケイタ",
+        seatOrder: 0,
+        initialChips: 1000,
+        addedChips: 0,
+        currentChips: 950,
+      },
+      {
+        id: UUID_3,
+        sessionId: UUID_1,
+        userId: null,
+        displayName: "タロウ",
+        seatOrder: 1,
+        initialChips: 1000,
+        addedChips: 0,
+        currentChips: 850,
+      },
+    ];
+
+    const rounds = toOnlineReplayRounds(
+      [r2, r1].filter((row) => row !== null),
+      participants,
+    );
+    expect(rounds).toEqual([
+      { gameType: "chinchiro", deltas: [-200, 0] },
+      { gameType: "blackjack", deltas: [150, -150] },
+    ]);
+    expect(
+      toOnlineReplayRounds(
+        [r1].filter((row) => row !== null),
+        [],
+      ),
+    ).toEqual([]);
+  });
+
+  it("履歴用の安全パーサーは壊れたsettings_jsonを補完し不正行はnullを返す", () => {
+    const recovered = safeParseSessionHistoryRow({
+      id: UUID_1,
+      mode: "local",
+      status: "finished",
+      invite_code: null,
+      host_user_id: UUID_2,
+      settings_json: { baseBet: 0, replay: [{ gameType: "chinchiro", deltas: [100, -100] }] },
+      created_at: "2026-12-12T00:00:00Z",
+      ended_at: "2026-12-12T01:00:00Z",
+    });
+
+    expect(recovered?.session.settings.baseBet).toBe(100);
+    expect(parseSettingsReplay(recovered?.rawSettingsJson, 2)).toEqual([
+      { gameType: "chinchiro", deltas: [100, -100] },
+    ]);
+    expect(safeParseSessionHistoryRow({ id: "bad-uuid" })).toBeNull();
+    expect(safeParseParticipantRow({ id: "bad-uuid" })).toBeNull();
   });
 });
