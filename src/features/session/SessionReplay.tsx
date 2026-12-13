@@ -17,7 +17,11 @@ const colors = [
 ];
 const playerColor = (i: number) => colors[i] ?? `hsl(${(i * 137.5) % 360},75%,75%)`;
 const signed = (v: number) => (v > 0 ? "+" : "") + v.toLocaleString();
-const tint = (v: number) => ({ color: v > 0 ? "#75E3BD" : v < 0 ? "#FF958B" : "#B9BCD0" });
+const tint = (value: number) => {
+  if (value > 0) return { color: "#75E3BD" };
+  if (value < 0) return { color: "#FF958B" };
+  return { color: "#B9BCD0" };
+};
 type Props = {
   rounds: readonly ReplayRound[];
   players: readonly { displayName: string }[];

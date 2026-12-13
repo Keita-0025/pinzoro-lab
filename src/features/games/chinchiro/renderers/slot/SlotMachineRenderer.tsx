@@ -77,9 +77,37 @@ export function SlotMachineRenderer({
     setSpinning(true);
   };
 
+  const handleReachCheck = (firstDie: DieValue, secondDie: DieValue) => {
+    const detected = detectReach(firstDie, secondDie);
+    setReach(detected);
+    if (detected === "NONE") return;
+    const triggerVita = shouldTriggerVitaChance(detected, { allowVita, vitaTriggerRate });
+    setVitaActive(triggerVita);
+    setCueBanner(formatReachBanner(detected, triggerVita));
+  };
+
+  const finalizeSpin = (finalDice: DiceRoll) => {
+    const hand = evaluateHand(finalDice);
+    const cues = buildPresentationPlan(finalDice, hand, {
+      triggerVita: vitaActive,
+      triggerFreeze: hand.kind === "PINZORO",
+    });
+    const hasFreeze = cues.some((cue) => cue.type === "FREEZE");
+    setSpinning(false);
+    setVitaActive(false);
+    setLastHand(hand);
+    setCueBanner(hasFreeze ? "⚡ FREEZE! ピンゾロ降臨 ⚡" : null);
+    onRollComplete(finalDice);
+  };
+
+  const canStopReel = (index: 0 | 1 | 2): boolean => {
+    if (!spinning || lockedRef.current[index]) return false;
+    if (index === 2 && (!lockedRef.current[0] || !lockedRef.current[1])) return false;
+    return true;
+  };
+
   const stopReel = (index: 0 | 1 | 2) => {
-    if (!spinning || lockedRef.current[index]) return;
-    if (index === 2 && (!lockedRef.current[0] || !lockedRef.current[1])) return;
+    if (!canStopReel(index)) return;
 
     const chosen: DieValue = index === 2 && vitaActive ? displayedRef.current[2] : rollDie();
 
@@ -94,54 +122,45 @@ export function SlotMachineRenderer({
     setLocked(nextLocked);
 
     if (nextLocked[0] && nextLocked[1] && !nextLocked[2]) {
-      const detected = detectReach(nextDisplayed[0], nextDisplayed[1]);
-      setReach(detected);
-      if (detected !== "NONE") {
-        const triggerVita = shouldTriggerVitaChance(detected, { allowVita, vitaTriggerRate });
-        setVitaActive(triggerVita);
-        setCueBanner(formatReachBanner(detected, triggerVita));
-      }
+      handleReachCheck(nextDisplayed[0], nextDisplayed[1]);
       return;
     }
 
     if (nextLocked[0] && nextLocked[1] && nextLocked[2]) {
-      const finalDice: DiceRoll = [nextDisplayed[0], nextDisplayed[1], nextDisplayed[2]];
-      const hand = evaluateHand(finalDice);
-      const cues = buildPresentationPlan(finalDice, hand, {
-        triggerVita: vitaActive,
-        triggerFreeze: hand.kind === "PINZORO",
-      });
-      const hasFreeze = cues.some((cue) => cue.type === "FREEZE");
-      setSpinning(false);
-      setVitaActive(false);
-      setLastHand(hand);
-      setCueBanner(hasFreeze ? "⚡ FREEZE! ピンゾロ降臨 ⚡" : null);
-      onRollComplete(finalDice);
+      finalizeSpin([nextDisplayed[0], nextDisplayed[1], nextDisplayed[2]]);
     }
   };
 
   const firstTwoStopped = locked[0] && locked[1];
   const isDanger = reach === "HIFUMI";
 
+  const renderBanner = () => {
+    if (cueBanner) {
+      return (
+        <Text style={[styles.bannerText, isDanger ? styles.bannerDanger : styles.bannerHot]}>
+          {cueBanner}
+        </Text>
+      );
+    }
+    if (lastHand) {
+      return (
+        <Text style={[styles.handText, { color: getHandAccentColor(lastHand) }]}>
+          {formatHandLabel(lastHand)}
+        </Text>
+      );
+    }
+    return (
+      <Text style={styles.idleBanner}>
+        {spinning ? "1・2ボタンでストップ！" : "レバーを押してスタート"}
+      </Text>
+    );
+  };
+
   return (
     <View
       style={[styles.cabinet, vitaActive && (isDanger ? styles.cabinetDanger : styles.cabinetVita)]}
     >
-      <View style={styles.bannerArea}>
-        {cueBanner ? (
-          <Text style={[styles.bannerText, isDanger ? styles.bannerDanger : styles.bannerHot]}>
-            {cueBanner}
-          </Text>
-        ) : lastHand ? (
-          <Text style={[styles.handText, { color: getHandAccentColor(lastHand) }]}>
-            {formatHandLabel(lastHand)}
-          </Text>
-        ) : (
-          <Text style={styles.idleBanner}>
-            {spinning ? "1・2ボタンでストップ！" : "レバーを押してスタート"}
-          </Text>
-        )}
-      </View>
+      <View style={styles.bannerArea}>{renderBanner()}</View>
 
       <View style={styles.reelsRow}>
         {([0, 1, 2] as const).map((index) => {

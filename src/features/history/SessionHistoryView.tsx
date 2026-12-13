@@ -48,23 +48,30 @@ export function SessionHistoryView({ onBack, onOpenProfile }: SessionHistoryView
         <Text style={styles.heading}>対戦履歴</Text>
       </View>
 
-      {!configured || !user ? (
-        <View style={styles.card}>
-          <Text style={styles.emptyText}>
-            ログインすると参加した飲み会セッションの履歴が見れます。
-          </Text>
-          <Pressable style={styles.primaryButton} onPress={onOpenProfile}>
-            <Text style={styles.primaryText}>アカウント設定を開く</Text>
-          </Pressable>
-        </View>
-      ) : loading ? (
-        <Text style={styles.emptyText}>読み込み中...</Text>
-      ) : items.length === 0 ? (
-        <View style={styles.card}>
-          <Text style={styles.emptyText}>まだ参加履歴がありません。</Text>
-        </View>
-      ) : (
-        items.map(({ session, participants, rounds }, index) => {
+      {(() => {
+        if (!configured || !user) {
+          return (
+            <View style={styles.card}>
+              <Text style={styles.emptyText}>
+                ログインすると参加した飲み会セッションの履歴が見れます。
+              </Text>
+              <Pressable style={styles.primaryButton} onPress={onOpenProfile}>
+                <Text style={styles.primaryText}>アカウント設定を開く</Text>
+              </Pressable>
+            </View>
+          );
+        }
+        if (loading) {
+          return <Text style={styles.emptyText}>読み込み中...</Text>;
+        }
+        if (items.length === 0) {
+          return (
+            <View style={styles.card}>
+              <Text style={styles.emptyText}>まだ参加履歴がありません。</Text>
+            </View>
+          );
+        }
+        return items.map(({ session, participants, rounds }, index) => {
           const dateLabel = new Date(session.createdAt).toLocaleDateString("ja-JP");
           return (
             <View key={session.id} style={styles.card}>
@@ -96,8 +103,8 @@ export function SessionHistoryView({ onBack, onOpenProfile }: SessionHistoryView
               )}
             </View>
           );
-        })
-      )}
+        });
+      })()}
 
       {error && <Text style={styles.errorText}>{error}</Text>}
     </ScrollView>

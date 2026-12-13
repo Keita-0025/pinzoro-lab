@@ -31,6 +31,11 @@ jobs:
         continue-on-error: true
         run: pnpm health:deadcode > deadcode.log 2>&1
 
+      - name: Run duplicate code scan
+        id: duplicate
+        continue-on-error: true
+        run: npx --yes jscpd src --min-lines 15 --min-tokens 70 --threshold 5 --silent > duplicate.log 2>&1
+
       - name: Run file size check
         id: filesize
         run: node scripts/check-file-size.mjs --json > filesize.json
@@ -42,10 +47,11 @@ jobs:
             const fs = require("node:fs");
             const fullTestFailed = "${{ steps.full_test.outcome }}" !== "success";
             const deadcodeFailed = "${{ steps.deadcode.outcome }}" !== "success";
+            const duplicateFailed = "${{ steps.duplicate.outcome }}" !== "success";
             const fileSize = JSON.parse(fs.readFileSync("filesize.json", "utf8"));
             const hasFileSizeIssues = fileSize.exceeded.length > 0 || fileSize.warnings.length > 0;
 
-            if (!fullTestFailed && !deadcodeFailed && !hasFileSizeIssues) {
+            if (!fullTestFailed && !deadcodeFailed && !duplicateFailed && !hasFileSizeIssues) {
               core.info("All weekly health checks passed.");
               return;
             }
@@ -58,6 +64,10 @@ jobs:
             if (deadcodeFailed) {
               const log = fs.readFileSync("deadcode.log", "utf8").slice(-2500);
               sections.push(`## デッドコード検出 (knip)\n\`\`\`\n${log}\n\`\`\``);
+            }
+            if (duplicateFailed) {
+              const log = fs.readFileSync("duplicate.log", "utf8").slice(-2500);
+              sections.push(`## 重複コード検出 (jscpd)\n\`\`\`\n${log}\n\`\`\``);
             }
             if (fileSize.exceeded.length > 0) {
               const rows = fileSize.exceeded.map((i) => `- \`${i.file}\` (${i.lines}行)`).join("\n");

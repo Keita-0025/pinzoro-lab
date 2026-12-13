@@ -18,18 +18,51 @@
     "enabled": true,
     "rules": {
       "preset": "recommended",
-      "suspicious": {
-        "noExplicitAny": "error"
+      "complexity": {
+        "noExcessiveCognitiveComplexity": {
+          "level": "error",
+          "options": {
+            "maxAllowedComplexity": 15
+          }
+        },
+        "noExcessiveNestedTestSuites": "error"
+      },
+      "correctness": {
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error",
+        "useExhaustiveDependencies": "error",
+        "useHookAtTopLevel": "error"
+      },
+      "nursery": {
+        "noFloatingPromises": "error"
       },
       "performance": {
         "noBarrelFile": "error"
       },
-      "correctness": {
-        "noUnusedImports": "error",
-        "noUnusedVariables": "error"
+      "style": {
+        "noNestedTernary": "error",
+        "noNonNullAssertion": "error",
+        "useCollapsedElseIf": "error"
+      },
+      "suspicious": {
+        "noConsole": "error",
+        "noEmptyBlockStatements": "error",
+        "noExplicitAny": "error"
       }
     }
   },
+  "overrides": [
+    {
+      "includes": ["scripts/**", "src/infrastructure/logger/appLogger.ts"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noConsole": "off"
+          }
+        }
+      }
+    }
+  ],
   "javascript": {
     "formatter": {
       "quoteStyle": "double",

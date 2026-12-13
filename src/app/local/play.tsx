@@ -80,56 +80,65 @@ export default function LocalPlayScreen() {
         </View>
 
         <View style={styles.turnCard}>
-          {isSettled ? (
-            <>
-              <Text style={styles.turnHeading}>精算完了！</Text>
-              <View style={styles.deltaList}>
-                {session.participants.map((p) => {
-                  const delta = chipDeltas[p.id] ?? 0;
-                  return (
-                    <View key={p.id} style={styles.deltaRow}>
-                      <Text style={styles.deltaName}>{p.displayName}</Text>
-                      <Text
-                        style={[
-                          styles.deltaValue,
-                          delta > 0 && styles.deltaPlus,
-                          delta < 0 && styles.deltaMinus,
-                        ]}
-                      >
-                        {delta > 0 ? `+${delta}` : delta}
-                      </Text>
-                    </View>
-                  );
-                })}
-              </View>
-              <Pressable style={styles.nextRoundButton} onPress={nextRound}>
-                <Text style={styles.nextRoundText}>次の局へ（親交代）</Text>
-              </Pressable>
-            </>
-          ) : activeRound.gameType === "chinchiro" ? (
-            <>
-              <Text style={styles.turnBadge}>
-                {activeRound.state.phase === "PARENT_TURN" ? "親のターン" : "子のターン"} ・ 残り
-                {activeRound.state.maxRolls - activeRound.state.rollsUsed}回
-              </Text>
-              <Text style={styles.turnHeading}>{activePlayer?.displayName} の番</Text>
-              {activeRound.state.parentHand && (
-                <Text
-                  style={[
-                    styles.parentHandText,
-                    { color: getHandAccentColor(activeRound.state.parentHand) },
-                  ]}
-                >
-                  親の役：{formatHandLabel(activeRound.state.parentHand)}
-                </Text>
-              )}
-            </>
-          ) : (
-            <>
-              <Text style={styles.turnBadge}>ブラックジャック ・ 子のターン</Text>
-              <Text style={styles.turnHeading}>{activePlayer?.displayName} の番</Text>
-            </>
-          )}
+          {(() => {
+            if (isSettled) {
+              return (
+                <>
+                  <Text style={styles.turnHeading}>精算完了！</Text>
+                  <View style={styles.deltaList}>
+                    {session.participants.map((p) => {
+                      const delta = chipDeltas[p.id] ?? 0;
+                      return (
+                        <View key={p.id} style={styles.deltaRow}>
+                          <Text style={styles.deltaName}>{p.displayName}</Text>
+                          <Text
+                            style={[
+                              styles.deltaValue,
+                              delta > 0 && styles.deltaPlus,
+                              delta < 0 && styles.deltaMinus,
+                            ]}
+                          >
+                            {delta > 0 ? `+${delta}` : delta}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                  <Pressable style={styles.nextRoundButton} onPress={nextRound}>
+                    <Text style={styles.nextRoundText}>次の局へ（親交代）</Text>
+                  </Pressable>
+                </>
+              );
+            }
+            if (activeRound.gameType === "chinchiro") {
+              return (
+                <>
+                  <Text style={styles.turnBadge}>
+                    {activeRound.state.phase === "PARENT_TURN" ? "親のターン" : "子のターン"} ・
+                    残り
+                    {activeRound.state.maxRolls - activeRound.state.rollsUsed}回
+                  </Text>
+                  <Text style={styles.turnHeading}>{activePlayer?.displayName} の番</Text>
+                  {activeRound.state.parentHand && (
+                    <Text
+                      style={[
+                        styles.parentHandText,
+                        { color: getHandAccentColor(activeRound.state.parentHand) },
+                      ]}
+                    >
+                      親の役：{formatHandLabel(activeRound.state.parentHand)}
+                    </Text>
+                  )}
+                </>
+              );
+            }
+            return (
+              <>
+                <Text style={styles.turnBadge}>ブラックジャック ・ 子のターン</Text>
+                <Text style={styles.turnHeading}>{activePlayer?.displayName} の番</Text>
+              </>
+            );
+          })()}
         </View>
 
         {activeRound.gameType === "chinchiro" ? (
