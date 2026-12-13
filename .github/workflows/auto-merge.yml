@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   enable-auto-merge:
-    if: github.event.pull_request.draft == false && github.event.pull_request.user.login != 'renovate[bot]'
+    if: github.event.pull_request.draft == false && github.event.pull_request.user.login != 'renovate[bot]' && !contains(github.event.pull_request.labels.*.name, 'native-rebuild-required')
     runs-on: ubuntu-latest
     steps:
       - name: Enable squash auto-merge

@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
   pull-requests: write
 
 concurrency:
@@ -26,14 +27,14 @@ jobs:
         run: |
           set -euo pipefail
           BASE_REF="origin/${{ github.base_ref }}"
-          CHANGED_FILES=$(git diff --name-only "$BASE_REF...HEAD")
 
           actions=false
           db=false
           deps=false
+          native_check=false
           app_code=false
 
-          while IFS= read -r file; do
+          while IFS= read -r -d '' file; do
             [ -z "$file" ] && continue
             case "$file" in
               .github/workflows/*)
@@ -44,6 +45,11 @@ jobs:
                 ;;
               package.json|pnpm-lock.yaml|app.json|eas.json|babel.config.*|metro.config.*)
                 deps=true
+                native_check=true
+                ;;
+              assets/*)
+                native_check=true
+                app_code=true
                 ;;
               docs/*|*.md|.gitignore|LICENSE|.github/*)
                 ;;
@@ -51,10 +57,10 @@ jobs:
                 app_code=true
                 ;;
             esac
-          done <<< "$CHANGED_FILES"
+          done < <(git diff --name-only -z "$BASE_REF...HEAD")
 
           needs_node=false
-          if [ "$app_code" = "true" ] || [ "$deps" = "true" ]; then
+          if [ "$app_code" = "true" ] || [ "$deps" = "true" ] || [ "$native_check" = "true" ]; then
             needs_node=true
           fi
 
@@ -62,6 +68,7 @@ jobs:
             echo "actions=$actions"
             echo "db=$db"
             echo "deps=$deps"
+            echo "native_check=$native_check"
             echo "app_code=$app_code"
             echo "needs_node=$needs_node"
           } >> "$GITHUB_OUTPUT"
@@ -71,7 +78,8 @@ jobs:
             echo "| Scope | Run |"
             echo "|---|---|"
             echo "| Basic Verify (Lint / Typecheck / Boundary / All Tests) | \`$needs_node\` |"
-            echo "| Dependency & Expo Checks (Compat / Bundle / Security / Fingerprint) | \`$deps\` |"
+            echo "| Dependency & Expo Checks (Compat / Bundle / Security) | \`$deps\` |"
+            echo "| Native Fingerprint Check | \`$native_check\` |"
             echo "| DB Migration Validation (Atlas + Postgres) | \`$db\` |"
             echo "| Workflow Lint (actionlint) | \`$actions\` |"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -124,13 +132,14 @@ jobs:
           rm -rf .expo-ci-export
 
       - name: Detect native fingerprint change
-        if: steps.changes.outputs.deps == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        if: steps.changes.outputs.native_check == 'true' && github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_REF: origin/${{ github.base_ref }}
         run: |
           set -euo pipefail
+          LABEL="native-rebuild-required"
           HEAD_HASH=$(node -e 'require("@expo/fingerprint").createFingerprintAsync(process.cwd()).then(r => console.log(r.hash))')
 
           git worktree add --detach /tmp/ci-base "$BASE_REF" >/dev/null
@@ -143,15 +152,27 @@ jobs:
           echo "Head fingerprint: $HEAD_HASH"
 
           if [ "$HEAD_HASH" != "$BASE_HASH" ]; then
-            echo "Native fingerprint changed; disabling auto-merge."
-            gh pr merge --disable-auto "$PR_NUMBER" || true
+            echo "Native fingerprint changed; applying label and ensuring auto-merge is disabled."
+            gh label create "$LABEL" --color "D93F0B" --description "ネイティブ構成変更あり（EAS再ビルド要確認）" --force >/dev/null
+            gh pr edit "$PR_NUMBER" --add-label "$LABEL" >/dev/null
+
+            AUTO_MERGE_ENABLED=$(gh pr view "$PR_NUMBER" --json autoMergeRequest --jq '.autoMergeRequest != null')
+            if [ "$AUTO_MERGE_ENABLED" = "true" ]; then
+              gh pr merge --disable-auto "$PR_NUMBER"
+            fi
+
             MARKER="<!-- native-fingerprint-warning -->"
-            BODY=$(printf "%s\n⚠️ **ネイティブ構成の変更を検知しました（EAS再ビルドが必要）**\n\n- Base fingerprint: \`%s\`\n- Head fingerprint: \`%s\`\n\n安全のため自動マージを解除しました。確認のうえ手動マージしてください。" "$MARKER" "$BASE_HASH" "$HEAD_HASH")
+            BODY=$(printf "%s\n⚠️ **ネイティブ構成の変更を検知しました（EAS再ビルドが必要）**\n\n- Base fingerprint: \`%s\`\n- Head fingerprint: \`%s\`\n\n\`%s\` ラベルを付与し、自動マージを無効化しました。確認のうえ手動マージしてください。" "$MARKER" "$BASE_HASH" "$HEAD_HASH" "$LABEL")
             EXISTING_ID=$(gh api "repos/${{ github.repository }}/issues/$PR_NUMBER/comments" --jq ".[] | select(.body | contains(\"$MARKER\")) | .id" | head -n 1 || true)
             if [ -n "$EXISTING_ID" ]; then
               gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$EXISTING_ID" -f body="$BODY" >/dev/null
             else
               gh pr comment "$PR_NUMBER" --body "$BODY" >/dev/null
+            fi
+          else
+            HAS_LABEL=$(gh pr view "$PR_NUMBER" --json labels --jq ".labels | map(.name) | index(\"$LABEL\") != null")
+            if [ "$HAS_LABEL" = "true" ]; then
+              gh pr edit "$PR_NUMBER" --remove-label "$LABEL" >/dev/null
             fi
           fi
 
