@@ -34,6 +34,7 @@ jobs:
           native_check=false
           app_code=false
 
+          git diff --name-only -z "$BASE_REF...HEAD" > /tmp/changed-files.bin
           while IFS= read -r -d '' file; do
             [ -z "$file" ] && continue
             case "$file" in
@@ -57,7 +58,7 @@ jobs:
                 app_code=true
                 ;;
             esac
-          done < <(git diff --name-only -z "$BASE_REF...HEAD")
+          done < /tmp/changed-files.bin
 
           needs_node=false
           if [ "$app_code" = "true" ] || [ "$deps" = "true" ] || [ "$native_check" = "true" ]; then
