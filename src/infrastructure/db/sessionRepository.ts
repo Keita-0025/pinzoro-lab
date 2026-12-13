@@ -359,33 +359,8 @@ export const supabaseSessionRepository = {
 
     if (participantsRes.error) throw new Error(participantsRes.error.message);
 
-    const participantsBySession = new Map<string, ParticipantRecord[]>();
-    for (const raw of participantsRes.data ?? []) {
-      const parsed = safeParseParticipantRow(raw);
-      if (!parsed) continue;
-      const list = participantsBySession.get(parsed.sessionId) ?? [];
-      list.push(parsed);
-      participantsBySession.set(parsed.sessionId, list);
-    }
-
-    const roundsBySession = new Map<string, SessionRoundRecord[]>();
-    const incomplete = new Set<string>();
-    for (const raw of rawRoundRows) {
-      const parsed = safeParseSessionRoundRow(raw);
-      if (!parsed) {
-        if (
-          raw &&
-          typeof raw === "object" &&
-          "session_id" in raw &&
-          typeof raw.session_id === "string"
-        )
-          incomplete.add(raw.session_id);
-        continue;
-      }
-      const list = roundsBySession.get(parsed.sessionId) ?? [];
-      list.push(parsed);
-      roundsBySession.set(parsed.sessionId, list);
-    }
+    const participantsBySession = groupParticipantsBySession(participantsRes.data ?? []);
+    const { roundsBySession, incomplete } = groupRoundsBySession(rawRoundRows);
 
     return parsedSessions.map(({ session, rawSettingsJson }) => {
       const participants = participantsBySession.get(session.id) ?? [];
@@ -404,3 +379,41 @@ export const supabaseSessionRepository = {
     });
   },
 };
+
+function groupParticipantsBySession(rawRows: readonly unknown[]): Map<string, ParticipantRecord[]> {
+  const grouped = new Map<string, ParticipantRecord[]>();
+  for (const raw of rawRows) {
+    const parsed = safeParseParticipantRow(raw);
+    if (!parsed) continue;
+    const list = grouped.get(parsed.sessionId) ?? [];
+    list.push(parsed);
+    grouped.set(parsed.sessionId, list);
+  }
+  return grouped;
+}
+
+function groupRoundsBySession(rawRows: readonly unknown[]): {
+  roundsBySession: Map<string, SessionRoundRecord[]>;
+  incomplete: Set<string>;
+} {
+  const roundsBySession = new Map<string, SessionRoundRecord[]>();
+  const incomplete = new Set<string>();
+  for (const raw of rawRows) {
+    const parsed = safeParseSessionRoundRow(raw);
+    if (!parsed) {
+      if (
+        raw &&
+        typeof raw === "object" &&
+        "session_id" in raw &&
+        typeof raw.session_id === "string"
+      ) {
+        incomplete.add(raw.session_id);
+      }
+      continue;
+    }
+    const list = roundsBySession.get(parsed.sessionId) ?? [];
+    list.push(parsed);
+    roundsBySession.set(parsed.sessionId, list);
+  }
+  return { roundsBySession, incomplete };
+}

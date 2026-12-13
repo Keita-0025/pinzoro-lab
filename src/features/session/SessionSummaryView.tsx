@@ -154,11 +154,11 @@ export function SessionSummaryView({
             ]}
           >
             <Text style={styles.historyButtonText}>
-              {historySaved
-                ? "アカウント履歴に保存済み"
-                : savingHistory
-                  ? "保存中..."
-                  : "自分の履歴にも保存"}
+              {(() => {
+                if (historySaved) return "アカウント履歴に保存済み";
+                if (savingHistory) return "保存中...";
+                return "自分の履歴にも保存";
+              })()}
             </Text>
           </Pressable>
         )}

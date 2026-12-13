@@ -32,12 +32,16 @@ export function createSentryLogSink(dsn: string | undefined): LogSink {
     write(entry: LogEntry) {
       if (entry.level === "info") return;
 
-      const errorDetail =
-        entry.error instanceof Error
-          ? { name: entry.error.name, message: entry.error.message, stack: entry.error.stack }
-          : entry.error !== undefined
-            ? { raw: String(entry.error) }
-            : undefined;
+      let errorDetail: Record<string, unknown> | undefined;
+      if (entry.error instanceof Error) {
+        errorDetail = {
+          name: entry.error.name,
+          message: entry.error.message,
+          stack: entry.error.stack,
+        };
+      } else if (entry.error !== undefined) {
+        errorDetail = { raw: String(entry.error) };
+      }
 
       void fetch(parsed.storeUrl, {
         method: "POST",

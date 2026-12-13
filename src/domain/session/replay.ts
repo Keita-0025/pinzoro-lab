@@ -18,6 +18,28 @@ type ReplaySummary = {
   readonly loss: ReplayHighlight | null;
 };
 
+function normalizeDelta(rawDelta: number | undefined): number {
+  return typeof rawDelta === "number" && Number.isFinite(rawDelta) ? rawDelta : 0;
+}
+
+function selectMaxWin(
+  current: ReplayHighlight | null,
+  candidate: ReplayHighlight,
+): ReplayHighlight | null {
+  if (candidate.delta <= 0) return current;
+  if (current === null || candidate.delta > current.delta) return candidate;
+  return current;
+}
+
+function selectMaxLoss(
+  current: ReplayHighlight | null,
+  candidate: ReplayHighlight,
+): ReplayHighlight | null {
+  if (candidate.delta >= 0) return current;
+  if (current === null || candidate.delta < current.delta) return candidate;
+  return current;
+}
+
 export function buildReplay(rounds: readonly ReplayRound[]): ReplaySummary {
   const counts: Partial<Record<GameType, number>> = {};
   const playerCount = rounds.reduce((max, round) => Math.max(max, round.deltas.length), 0);
@@ -33,16 +55,12 @@ export function buildReplay(rounds: readonly ReplayRound[]): ReplaySummary {
     counts[round.gameType] = (counts[round.gameType] ?? 0) + 1;
 
     for (let player = 0; player < playerCount; player++) {
-      const rawDelta = round.deltas[player];
-      const delta = typeof rawDelta === "number" && Number.isFinite(rawDelta) ? rawDelta : 0;
+      const delta = normalizeDelta(round.deltas[player]);
       running[player] = (running[player] ?? 0) + delta;
 
-      if (delta > 0 && (win === null || delta > win.delta)) {
-        win = { index, player, delta };
-      }
-      if (delta < 0 && (loss === null || delta < loss.delta)) {
-        loss = { index, player, delta };
-      }
+      const candidate: ReplayHighlight = { index, player, delta };
+      win = selectMaxWin(win, candidate);
+      loss = selectMaxLoss(loss, candidate);
     }
 
     totals.push([...running]);

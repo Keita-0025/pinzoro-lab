@@ -86,13 +86,16 @@ export function BlackjackTableView({
 
   const visibleDealerCards = isSettled ? round.dealerCards : round.dealerCards.slice(0, 1);
   const dealerEval = evaluateBlackjackHand(visibleDealerCards);
-  const dealerScoreText = isSettled
-    ? dealerEval.isBlackjack
-      ? "BJ (21)"
-      : dealerEval.isBust
-        ? `BUST (${dealerEval.total})`
-        : `${dealerEval.total}`
-    : `${dealerEval.total} + ?`;
+  let dealerScoreText = `${dealerEval.total} + ?`;
+  if (isSettled) {
+    if (dealerEval.isBlackjack) {
+      dealerScoreText = "BJ (21)";
+    } else if (dealerEval.isBust) {
+      dealerScoreText = `BUST (${dealerEval.total})`;
+    } else {
+      dealerScoreText = `${dealerEval.total}`;
+    }
+  }
 
   return (
     <View style={styles.table}>

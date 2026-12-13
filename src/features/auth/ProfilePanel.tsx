@@ -22,16 +22,9 @@ export function ProfilePanel({ onBack }: ProfilePanelProps) {
     if (ok) setSavedNotice(true);
   };
 
-  return (
-    <View style={styles.container}>
-      <View style={styles.headerRow}>
-        <Pressable onPress={onBack} style={styles.backButton}>
-          <Text style={styles.backText}>← 戻る</Text>
-        </Pressable>
-        <Text style={styles.heading}>アカウント設定</Text>
-      </View>
-
-      {!configured ? (
+  const renderAccountCard = () => {
+    if (!configured) {
+      return (
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Supabase 未設定</Text>
           <Text style={styles.bodyText}>
@@ -40,7 +33,11 @@ export function ProfilePanel({ onBack }: ProfilePanelProps) {
           </Text>
           <Text style={styles.subText}>※1台回しモードは未設定のままオフラインで遊べます</Text>
         </View>
-      ) : user ? (
+      );
+    }
+
+    if (user) {
+      return (
         <View style={styles.card}>
           <Text style={styles.label}>フレンドコード</Text>
           <Text style={styles.friendCode}>{user.friendCode}</Text>
@@ -75,21 +72,36 @@ export function ProfilePanel({ onBack }: ProfilePanelProps) {
             <Text style={styles.signOutText}>ログアウト</Text>
           </Pressable>
         </View>
-      ) : (
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Googleアカウントでログイン</Text>
-          <Text style={styles.bodyText}>
-            ログインするとフレンドコードが発行され、オンラインルーム対戦や戦績履歴の保存が使えます。
-          </Text>
-          <Pressable
-            disabled={loading}
-            onPress={signInWithGoogle}
-            style={[styles.primaryButton, loading && styles.disabled]}
-          >
-            <Text style={styles.primaryText}>{loading ? "処理中..." : "Googleでログイン"}</Text>
-          </Pressable>
-        </View>
-      )}
+      );
+    }
+
+    return (
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Googleアカウントでログイン</Text>
+        <Text style={styles.bodyText}>
+          ログインするとフレンドコードが発行され、オンラインルーム対戦や戦績履歴の保存が使えます。
+        </Text>
+        <Pressable
+          disabled={loading}
+          onPress={signInWithGoogle}
+          style={[styles.primaryButton, loading && styles.disabled]}
+        >
+          <Text style={styles.primaryText}>{loading ? "処理中..." : "Googleでログイン"}</Text>
+        </Pressable>
+      </View>
+    );
+  };
+
+  return (
+    <View style={styles.container}>
+      <View style={styles.headerRow}>
+        <Pressable onPress={onBack} style={styles.backButton}>
+          <Text style={styles.backText}>← 戻る</Text>
+        </Pressable>
+        <Text style={styles.heading}>アカウント設定</Text>
+      </View>
+
+      {renderAccountCard()}
 
       {error && <Text style={styles.errorText}>{error}</Text>}
     </View>

@@ -20,6 +20,65 @@ interface OnlineActiveRoundSectionProps {
   readonly onFinishGame: () => void;
 }
 
+function TurnCardContent({
+  activeRound,
+  activePlayer,
+  isHost,
+  isSettled,
+  isMyTurn,
+  onNextRound,
+}: Pick<
+  OnlineActiveRoundSectionProps,
+  "activeRound" | "activePlayer" | "isHost" | "isSettled" | "isMyTurn" | "onNextRound"
+>) {
+  if (isSettled) {
+    return (
+      <>
+        <Text style={styles.turnHeading}>精算完了！</Text>
+        {isHost ? (
+          <Pressable style={styles.primaryButton} onPress={onNextRound}>
+            <Text style={styles.primaryText}>次の局へ（親交代）</Text>
+          </Pressable>
+        ) : (
+          <Text style={styles.waitingText}>ホストが次の局を開始するのを待機中...</Text>
+        )}
+      </>
+    );
+  }
+
+  const turnOwnerText = `${activePlayer?.displayName ?? "-"} の番${isMyTurn ? "（あなた！）" : ""}`;
+
+  if (activeRound.gameType === "chinchiro") {
+    const turnPhaseLabel = activeRound.state.phase === "PARENT_TURN" ? "親のターン" : "子のターン";
+    const remainingRolls = activeRound.state.maxRolls - activeRound.state.rollsUsed;
+    return (
+      <>
+        <Text style={styles.badge}>
+          {turnPhaseLabel} ・ 残り{remainingRolls}回
+        </Text>
+        <Text style={styles.turnHeading}>{turnOwnerText}</Text>
+        {activeRound.state.parentHand && (
+          <Text
+            style={[
+              styles.parentHandText,
+              { color: getHandAccentColor(activeRound.state.parentHand) },
+            ]}
+          >
+            親の役：{formatHandLabel(activeRound.state.parentHand)}
+          </Text>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Text style={styles.badge}>ブラックジャック ・ 子のターン</Text>
+      <Text style={styles.turnHeading}>{turnOwnerText}</Text>
+    </>
+  );
+}
+
 export function OnlineActiveRoundSection({
   activeRound,
   participants,
@@ -35,45 +94,14 @@ export function OnlineActiveRoundSection({
   return (
     <>
       <View style={styles.turnCard}>
-        {isSettled ? (
-          <>
-            <Text style={styles.turnHeading}>精算完了！</Text>
-            {isHost ? (
-              <Pressable style={styles.primaryButton} onPress={onNextRound}>
-                <Text style={styles.primaryText}>次の局へ（親交代）</Text>
-              </Pressable>
-            ) : (
-              <Text style={styles.waitingText}>ホストが次の局を開始するのを待機中...</Text>
-            )}
-          </>
-        ) : activeRound.gameType === "chinchiro" ? (
-          <>
-            <Text style={styles.badge}>
-              {activeRound.state.phase === "PARENT_TURN" ? "親のターン" : "子のターン"} ・ 残り
-              {activeRound.state.maxRolls - activeRound.state.rollsUsed}回
-            </Text>
-            <Text style={styles.turnHeading}>
-              {activePlayer?.displayName ?? "-"} の番{isMyTurn ? "（あなた！）" : ""}
-            </Text>
-            {activeRound.state.parentHand && (
-              <Text
-                style={[
-                  styles.parentHandText,
-                  { color: getHandAccentColor(activeRound.state.parentHand) },
-                ]}
-              >
-                親の役：{formatHandLabel(activeRound.state.parentHand)}
-              </Text>
-            )}
-          </>
-        ) : (
-          <>
-            <Text style={styles.badge}>ブラックジャック ・ 子のターン</Text>
-            <Text style={styles.turnHeading}>
-              {activePlayer?.displayName ?? "-"} の番{isMyTurn ? "（あなた！）" : ""}
-            </Text>
-          </>
-        )}
+        <TurnCardContent
+          activeRound={activeRound}
+          activePlayer={activePlayer}
+          isHost={isHost}
+          isSettled={isSettled}
+          isMyTurn={isMyTurn}
+          onNextRound={onNextRound}
+        />
       </View>
 
       {activeRound.gameType === "chinchiro" ? (

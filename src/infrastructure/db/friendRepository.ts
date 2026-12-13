@@ -72,12 +72,12 @@ export const supabaseFriendRepository = {
     return rows.map((row) => {
       const peerUserId = row.requester_id === currentUserId ? row.addressee_id : row.requester_id;
       const profile = profileMap.get(peerUserId);
-      const direction: FriendItem["direction"] =
-        row.status === "accepted"
-          ? "accepted"
-          : row.addressee_id === currentUserId
-            ? "incoming"
-            : "outgoing";
+      let direction: FriendItem["direction"] = "outgoing";
+      if (row.status === "accepted") {
+        direction = "accepted";
+      } else if (row.addressee_id === currentUserId) {
+        direction = "incoming";
+      }
 
       return {
         friendshipId: row.id,

@@ -207,43 +207,58 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
     [settleIfHost],
   );
 
+  const handleBlackjackRoundStarted = useCallback(
+    (event: Extract<RoomEvent, { type: "BLACKJACK_ROUND_STARTED" }>) => {
+      setLastEventText(`${event.cycleNo}周目・${event.roundNo}局目 ブラックジャック配札完了！`);
+      const applyFromSnapshot = (snap: RoomSnapshot | null) => {
+        if (!snap) return;
+        const round = buildBlackjackRoundFromSnapshot(snap, event.deck);
+        if (round) setActiveRound(round);
+      };
+      if (snapshotRef.current) {
+        applyFromSnapshot(snapshotRef.current);
+        return;
+      }
+      void refresh().then(applyFromSnapshot);
+    },
+    [refresh],
+  );
+
   useEffect(() => {
     void refresh();
     if (!sessionId) return;
     const channel = subscribeOnlineRoom(sessionId, {
       onEvent(event: RoomEvent) {
-        if (event.type === "ROLL_COMPLETED") {
-          applySyncedRoll(event.dice, event.actorParticipantId);
-        } else if (event.type === "BLACKJACK_ACTION") {
-          applySyncedBlackjackAction(event.action, event.actorParticipantId);
-        } else if (event.type === "BLACKJACK_ROUND_STARTED") {
-          setLastEventText(`${event.cycleNo}周目・${event.roundNo}局目 ブラックジャック配札完了！`);
-          const currentSnap = snapshotRef.current;
-          if (currentSnap) {
-            const round = buildBlackjackRoundFromSnapshot(currentSnap, event.deck);
-            if (round) setActiveRound(round);
-          } else {
-            void refresh().then((fresh) => {
-              if (!fresh) return;
-              const round = buildBlackjackRoundFromSnapshot(fresh, event.deck);
-              if (round) setActiveRound(round);
-            });
+        switch (event.type) {
+          case "ROLL_COMPLETED":
+            applySyncedRoll(event.dice, event.actorParticipantId);
+            return;
+          case "BLACKJACK_ACTION":
+            applySyncedBlackjackAction(event.action, event.actorParticipantId);
+            return;
+          case "BLACKJACK_ROUND_STARTED":
+            handleBlackjackRoundStarted(event);
+            return;
+          case "GAME_CHANGED": {
+            const entry = getGameCatalogEntry(event.gameType);
+            setLastEventText(`ゲームを「${entry.shortLabel}」に切り替えました`);
+            setActiveRound(null);
+            void refresh();
+            return;
           }
-        } else if (event.type === "GAME_CHANGED") {
-          const entry = getGameCatalogEntry(event.gameType);
-          setLastEventText(`ゲームを「${entry.shortLabel}」に切り替えました`);
-          setActiveRound(null);
-          void refresh();
-        } else if (event.type === "ROUND_SETTLED") {
-          setLastEventText(`${event.cycleNo}周目・${event.roundNo}局目が精算されました`);
-          void refresh();
-        } else if (event.type === "NEXT_ROUND_STARTED") {
-          setLastEventText(`${event.cycleNo}周目・${event.roundNo}局目 スタート！`);
-          setActiveRound(null);
-          void refresh();
-        } else if (event.type === "CHIPS_ADDED") {
-          setLastEventText(`+${event.amount} チップ追加`);
-          void refresh();
+          case "ROUND_SETTLED":
+            setLastEventText(`${event.cycleNo}周目・${event.roundNo}局目が精算されました`);
+            void refresh();
+            return;
+          case "NEXT_ROUND_STARTED":
+            setLastEventText(`${event.cycleNo}周目・${event.roundNo}局目 スタート！`);
+            setActiveRound(null);
+            void refresh();
+            return;
+          case "CHIPS_ADDED":
+            setLastEventText(`+${event.amount} チップ追加`);
+            void refresh();
+            return;
         }
       },
       onDatabaseChange() {
@@ -255,7 +270,13 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
       channel.unsubscribe();
       channelRef.current = null;
     };
-  }, [sessionId, refresh, applySyncedRoll, applySyncedBlackjackAction]);
+  }, [
+    sessionId,
+    refresh,
+    applySyncedRoll,
+    applySyncedBlackjackAction,
+    handleBlackjackRoundStarted,
+  ]);
 
   const isHost = Boolean(user && snapshot && user.id === snapshot.session.hostUserId);
   const currentGameType: GameType =

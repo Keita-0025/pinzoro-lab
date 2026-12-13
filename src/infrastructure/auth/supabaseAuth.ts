@@ -69,6 +69,24 @@ async function ensureAppUser(client: SupabaseClient, authUser: User): Promise<Ap
   return parseUserRow(inserted.data);
 }
 
+async function exchangeCallbackCode(client: SupabaseClient, code: string): Promise<AppUserRecord> {
+  if (code === lastHandledCode) {
+    const { data, error } = await client.auth.getUser();
+    if (error || !data.user) {
+      throw new Error(error?.message ?? "認証済みユーザーの取得に失敗しました");
+    }
+    return ensureAppUser(client, data.user);
+  }
+
+  lastHandledCode = code;
+  const exchanged = await client.auth.exchangeCodeForSession(code);
+  if (exchanged.error || !exchanged.data.user) {
+    lastHandledCode = null;
+    throw new Error(exchanged.error?.message ?? "セッション交換に失敗しました");
+  }
+  return ensureAppUser(client, exchanged.data.user);
+}
+
 async function finalizeCallbackSession(
   client: SupabaseClient,
   callbackUrl: string,
@@ -79,21 +97,7 @@ async function finalizeCallbackSession(
   }
 
   if (code) {
-    if (code === lastHandledCode) {
-      const { data, error } = await client.auth.getUser();
-      if (error || !data.user) {
-        throw new Error(error?.message ?? "認証済みユーザーの取得に失敗しました");
-      }
-      return ensureAppUser(client, data.user);
-    }
-
-    lastHandledCode = code;
-    const exchanged = await client.auth.exchangeCodeForSession(code);
-    if (exchanged.error || !exchanged.data.user) {
-      lastHandledCode = null;
-      throw new Error(exchanged.error?.message ?? "セッション交換に失敗しました");
-    }
-    return ensureAppUser(client, exchanged.data.user);
+    return exchangeCallbackCode(client, code);
   }
 
   if (accessToken && refreshToken) {

@@ -101,6 +101,62 @@ function startRoundForSession(
   };
 }
 
+function reduceApplyRoll(
+  state: LocalSessionStoreState,
+  dice: Extract<LocalSessionAction, { type: "APPLY_ROLL" }>["dice"],
+): LocalSessionStoreState {
+  if (
+    !state.session ||
+    !state.activeRound ||
+    state.activeRound.gameType !== "chinchiro" ||
+    state.activeRound.state.phase === "SETTLED"
+  ) {
+    return state;
+  }
+  const nextState = applyRollToRound(state.activeRound.state, dice);
+  const nextRound: ActiveRound = { gameType: "chinchiro", state: nextState };
+  if (nextState.phase !== "SETTLED") {
+    return { ...state, activeRound: nextRound };
+  }
+  const updatedSession = recordRoundAndAdvanceParent(state.session, {
+    gameType: "chinchiro",
+    chipDeltas: nextState.chipDeltas,
+  });
+  return {
+    ...state,
+    session: updatedSession,
+    activeRound: nextRound,
+  };
+}
+
+function reduceApplyBlackjackAction(
+  state: LocalSessionStoreState,
+  blackjackAction: Extract<LocalSessionAction, { type: "APPLY_BLACKJACK_ACTION" }>["action"],
+): LocalSessionStoreState {
+  if (
+    !state.session ||
+    !state.activeRound ||
+    state.activeRound.gameType !== "blackjack" ||
+    state.activeRound.state.phase === "SETTLED"
+  ) {
+    return state;
+  }
+  const nextState = applyBlackjackAction(state.activeRound.state, blackjackAction);
+  const nextRound: ActiveRound = { gameType: "blackjack", state: nextState };
+  if (nextState.phase !== "SETTLED") {
+    return { ...state, activeRound: nextRound };
+  }
+  const updatedSession = recordRoundAndAdvanceParent(state.session, {
+    gameType: "blackjack",
+    chipDeltas: nextState.chipDeltas,
+  });
+  return {
+    ...state,
+    session: updatedSession,
+    activeRound: nextRound,
+  };
+}
+
 export function localSessionReducer(
   state: LocalSessionStoreState,
   action: LocalSessionAction,
@@ -127,55 +183,11 @@ export function localSessionReducer(
       };
     }
 
-    case "APPLY_ROLL": {
-      if (
-        !state.session ||
-        !state.activeRound ||
-        state.activeRound.gameType !== "chinchiro" ||
-        state.activeRound.state.phase === "SETTLED"
-      ) {
-        return state;
-      }
-      const nextState = applyRollToRound(state.activeRound.state, action.dice);
-      const nextRound: ActiveRound = { gameType: "chinchiro", state: nextState };
-      if (nextState.phase !== "SETTLED") {
-        return { ...state, activeRound: nextRound };
-      }
-      const updatedSession = recordRoundAndAdvanceParent(state.session, {
-        gameType: "chinchiro",
-        chipDeltas: nextState.chipDeltas,
-      });
-      return {
-        ...state,
-        session: updatedSession,
-        activeRound: nextRound,
-      };
-    }
+    case "APPLY_ROLL":
+      return reduceApplyRoll(state, action.dice);
 
-    case "APPLY_BLACKJACK_ACTION": {
-      if (
-        !state.session ||
-        !state.activeRound ||
-        state.activeRound.gameType !== "blackjack" ||
-        state.activeRound.state.phase === "SETTLED"
-      ) {
-        return state;
-      }
-      const nextState = applyBlackjackAction(state.activeRound.state, action.action);
-      const nextRound: ActiveRound = { gameType: "blackjack", state: nextState };
-      if (nextState.phase !== "SETTLED") {
-        return { ...state, activeRound: nextRound };
-      }
-      const updatedSession = recordRoundAndAdvanceParent(state.session, {
-        gameType: "blackjack",
-        chipDeltas: nextState.chipDeltas,
-      });
-      return {
-        ...state,
-        session: updatedSession,
-        activeRound: nextRound,
-      };
-    }
+    case "APPLY_BLACKJACK_ACTION":
+      return reduceApplyBlackjackAction(state, action.action);
 
     case "SWITCH_GAME": {
       const nextConfig: LocalSessionConfig = {
