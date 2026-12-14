@@ -417,5 +417,44 @@ describe("slotSession REEL_RESPIN extension point", () => {
       expect(evaluateVitaMissed(dangerTarget, 4)).toBe(false);
       expect(evaluateVitaMissed(dangerTarget, 3)).toBe(true);
     }
+
+    expect(resolveVitaTarget([5, 3], 5, ["black"])).toBeNull();
+    expect(resolveVitaTarget([1, 4], 4, ["gray"])).toBeNull();
+    expect(resolveVitaTarget([2, 5], 2, ["blue", "blood"])).toBeNull();
+  });
+
+  it("REEL_RESPINのpreserve_stoppedは既停止リールを除外し全停止済みならnoOpにする", () => {
+    const rng = createSeededRng(42);
+    const config: SlotSpinConfig = { allowVita: false, vitaTriggerRate: 0 };
+    const started = transitionSlotSpin(
+      createInitialSlotSpinState(),
+      { type: "SPIN_START" },
+      config,
+      rng,
+    );
+    const afterFirst = transitionSlotSpin(
+      started.state,
+      { type: "REEL_STOP", reelIndex: 0 },
+      config,
+      rng,
+    );
+    const partialRespin = transitionSlotSpin(
+      afterFirst.state,
+      { type: "REEL_RESPIN", reelIndices: [0, 1], reason: "upgrade", mode: "preserve_stopped" },
+      config,
+      rng,
+    );
+    expect(partialRespin.state.stoppedReels[0]).toBe(afterFirst.state.stoppedReels[0]);
+    expect(partialRespin.emittedCues).toHaveLength(1);
+    expect(partialRespin.emittedCues[0]).toMatchObject({ type: "REEL_RESPIN", reelIndices: [1] });
+
+    const onlyStoppedRespin = transitionSlotSpin(
+      afterFirst.state,
+      { type: "REEL_RESPIN", reelIndices: [0], reason: "upgrade", mode: "preserve_stopped" },
+      config,
+      rng,
+    );
+    expect(onlyStoppedRespin.state).toBe(afterFirst.state);
+    expect(onlyStoppedRespin.emittedCues).toEqual([]);
   });
 });

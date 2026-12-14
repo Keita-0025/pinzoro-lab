@@ -314,7 +314,7 @@ export const CUTIN_BASE_PROBABILITIES: Readonly<
     vip_cleavage: 0,
     vip_mpose: 0,
     gray: 0.012,
-    black: 0.006,
+    black: 0.0072,
     blood: 0.002,
   },
   HIFUMI: {
@@ -326,8 +326,8 @@ export const CUTIN_BASE_PROBABILITIES: Readonly<
     vip_hip: 0.07,
     vip_cleavage: 0.07,
     vip_mpose: 0.08,
-    gray: 0.18,
-    black: 0.18,
+    gray: 0.145,
+    black: 0.135,
     blood: 0.24,
   },
 };

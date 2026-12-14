@@ -38,10 +38,11 @@ export function satisfiesCutinPromise(hand: ChinchiroHand, kind: CutinKind): boo
     case "blue":
     case "green":
     case "yellow":
+      return true;
     case "gray":
     case "black":
     case "blood":
-      return true;
+      return hand.rank <= 0;
     case "red":
       return hand.rank >= 11;
     case "rainbow":
@@ -200,4 +201,37 @@ export function resolveVitaSpinMsPerFace(kind: CutinKind | null, rng: Rng = Math
   const span = speed.maxMsPerFace - speed.minMsPerFace + 1;
   const offset = Math.min(span - 1, Math.max(0, Math.floor(rng() * span)));
   return speed.minMsPerFace + offset;
+}
+
+function computeRollCutinLikelihood(roll: DiceRoll, activeCutins: readonly CutinKind[]): number {
+  const hand = evaluateHand(roll);
+  let weight = 1;
+  for (const kind of activeCutins) {
+    weight *= getCutinBaseProbabilityForHand(hand, kind);
+  }
+  return weight;
+}
+
+export function pickBayesianCompatibleRoll(
+  pool: readonly DiceRoll[],
+  activeCutins: readonly CutinKind[],
+  rng: Rng = Math.random,
+): DiceRoll {
+  if (activeCutins.length > 0) {
+    const weights = pool.map((roll) => computeRollCutinLikelihood(roll, activeCutins));
+    const totalWeight = weights.reduce((acc, w) => acc + w, 0);
+    if (totalWeight > 0) {
+      const target = rng() * totalWeight;
+      let cumulative = 0;
+      for (let i = 0; i < pool.length; i += 1) {
+        cumulative += weights[i] ?? 0;
+        if (target < cumulative) {
+          return pool[i] ?? [1, 1, 1];
+        }
+      }
+      return pool[pool.length - 1] ?? [1, 1, 1];
+    }
+  }
+  const idx = Math.min(pool.length - 1, Math.max(0, Math.floor(rng() * pool.length)));
+  return pool[idx] ?? [1, 1, 1];
 }

@@ -1,12 +1,14 @@
 import {
   type CutinTrigger,
   enumeratePossibleRolls,
+  pickBayesianCompatibleRoll,
   resolveVitaSpinMsPerFace,
   rollCutinForTiming,
   type StoppedReels,
   satisfiesAllCutinPromises,
 } from "@/domain/games/chinchiro/cutin";
 import {
+  CUTIN_DEFINITIONS,
   type CutinKind,
   type CutinTiming,
   DEFAULT_VITA_MS_PER_FACE,
@@ -165,8 +167,7 @@ function rerollInternalDice(
     satisfiesAllCutinPromises(evaluateHand(roll), activeCutins),
   );
   const pool = compatible.length > 0 ? compatible : allCandidates;
-  const idx = Math.min(pool.length - 1, Math.max(0, Math.floor(rng() * pool.length)));
-  return pool[idx] ?? [1, 1, 1];
+  return pickBayesianCompatibleRoll(pool, activeCutins, rng);
 }
 
 export function resolveVitaTarget(
@@ -184,7 +185,11 @@ export function resolveVitaTarget(
   if (reach === "PINZORO") return { mode: "hit", faces: [1], reach };
   if (reach === "ARASHI") return { mode: "hit", faces: [d0], reach };
   if (reach === "SHIGORO") return { mode: "hit", faces: [(15 - d0 - d1) as DieValue], reach };
-  if (activeCutins.length === 0) return null;
+
+  const latestKind = activeCutins[activeCutins.length - 1];
+  if (latestKind === undefined || CUTIN_DEFINITIONS[latestKind].track !== "positive") {
+    return null;
+  }
 
   const faces = ALL_DIE_VALUES.filter((face) => {
     const hand = evaluateHand([d0, d1, face]);
@@ -414,12 +419,18 @@ function handleReelRespin(
   if (state.phase === "idle" || reelIndices.length === 0) return noOp(state);
 
   const uniqueIndices = Array.from(new Set(reelIndices));
-  const unlockSet = new Set<ReelIndex>(uniqueIndices);
+  const effectiveIndices =
+    mode === "override_stopped"
+      ? uniqueIndices
+      : uniqueIndices.filter((idx) => state.stoppedReels[idx] === null);
+  if (effectiveIndices.length === 0) return noOp(state);
+
+  const unlockSet = new Set<ReelIndex>(effectiveIndices);
   let nextStoppedReels = state.stoppedReels;
   let nextStopOrder = state.stopOrder;
 
   if (mode === "override_stopped") {
-    for (const idx of uniqueIndices) {
+    for (const idx of effectiveIndices) {
       nextStoppedReels = setStoppedReel(nextStoppedReels, idx, null);
     }
     nextStopOrder = state.stopOrder.filter((idx) => !unlockSet.has(idx));
@@ -435,7 +446,7 @@ function handleReelRespin(
 
   const isCompleted = nextStopOrder.length === 3;
   const emittedCues: PresentationCue[] = [
-    { type: "REEL_RESPIN", reelIndices: uniqueIndices, reason, nextPlannedDice: nextPlanned },
+    { type: "REEL_RESPIN", reelIndices: effectiveIndices, reason, nextPlannedDice: nextPlanned },
   ];
 
   return {
