@@ -91,6 +91,7 @@ jobs:
       - name: Format and verify changes
         run: |
           set -euo pipefail
+          rm -rf .gemini gemini-artifacts
           pnpm format
           pnpm verify:all
 
