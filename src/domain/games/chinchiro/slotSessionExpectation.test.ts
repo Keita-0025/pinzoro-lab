@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import type { CutinKind } from "@/domain/games/chinchiro/cutin.data";
+import type { Rng } from "@/domain/games/chinchiro/probability";
+import {
+  createInitialSlotSpinState,
+  type SlotSpinConfig,
+  transitionSlotSpin,
+} from "@/domain/games/chinchiro/slotSession";
+
+interface CutinOutcomeCounts {
+  total: number;
+  positive: number;
+  hifumi: number;
+}
+
+function createSeededRng(seed: number): Rng {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+function collectCutinOutcomeStats(spinCount: number): Map<CutinKind, CutinOutcomeCounts> {
+  const config: SlotSpinConfig = { allowVita: false, vitaTriggerRate: 0 };
+  const stats = new Map<CutinKind, CutinOutcomeCounts>();
+
+  for (let seed = 1; seed <= spinCount; seed += 1) {
+    const rng = createSeededRng(seed);
+    let { state } = transitionSlotSpin(
+      createInitialSlotSpinState(),
+      { type: "SPIN_START" },
+      config,
+      rng,
+    );
+    ({ state } = transitionSlotSpin(state, { type: "REEL_STOP", reelIndex: 0 }, config, rng));
+    ({ state } = transitionSlotSpin(state, { type: "REEL_STOP", reelIndex: 1 }, config, rng));
+    ({ state } = transitionSlotSpin(state, { type: "REEL_STOP", reelIndex: 2 }, config, rng));
+    const hand = state.finalHand;
+    if (hand === null) continue;
+    for (const kind of state.activeCutins) {
+      const entry = stats.get(kind) ?? { total: 0, positive: 0, hifumi: 0 };
+      entry.total += 1;
+      if (hand.rank >= 11) entry.positive += 1;
+      if (hand.kind === "HIFUMI") entry.hifumi += 1;
+      stats.set(kind, entry);
+    }
+  }
+  return stats;
+}
+
+function computeStatRate(
+  stats: Map<CutinKind, CutinOutcomeCounts>,
+  kind: CutinKind,
+  key: "positive" | "hifumi",
+): number {
+  const entry = stats.get(kind);
+  return entry && entry.total > 0 ? entry[key] / entry.total : 0;
+}
+
+describe("slotSession real-spin expectations", () => {
+  it("既定の途中再抽選あり実スピンでもガセ系・負の系の期待値と負の系非正役制約が崩れない", () => {
+    const stats = collectCutinOutcomeStats(20000);
+
+    expect(stats.get("gray")?.positive ?? 0).toBe(0);
+    expect(stats.get("black")?.positive ?? 0).toBe(0);
+    expect(stats.get("blood")?.positive ?? 0).toBe(0);
+    expect(computeStatRate(stats, "blue", "positive")).toBeGreaterThanOrEqual(0.46);
+    expect(computeStatRate(stats, "blue", "positive")).toBeLessThanOrEqual(0.56);
+    expect(computeStatRate(stats, "green", "positive")).toBeGreaterThanOrEqual(0.56);
+    expect(computeStatRate(stats, "green", "positive")).toBeLessThanOrEqual(0.66);
+    expect(computeStatRate(stats, "yellow", "positive")).toBeGreaterThanOrEqual(0.66);
+    expect(computeStatRate(stats, "yellow", "positive")).toBeLessThanOrEqual(0.76);
+    expect(computeStatRate(stats, "gray", "hifumi")).toBeGreaterThanOrEqual(0.4);
+    expect(computeStatRate(stats, "gray", "hifumi")).toBeLessThanOrEqual(0.51);
+    expect(computeStatRate(stats, "black", "hifumi")).toBeGreaterThanOrEqual(0.5);
+    expect(computeStatRate(stats, "black", "hifumi")).toBeLessThanOrEqual(0.71);
+    expect(computeStatRate(stats, "blood", "hifumi")).toBeGreaterThanOrEqual(0.8);
+  });
+});
