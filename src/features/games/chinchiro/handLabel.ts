@@ -1,17 +1,4 @@
-import type { ChinchiroHand, DieValue } from "@/domain/games/chinchiro/rules";
-
-const DIE_SYMBOLS: Record<DieValue, string> = {
-  1: "⚀",
-  2: "⚁",
-  3: "⚂",
-  4: "⚃",
-  5: "⚄",
-  6: "⚅",
-};
-
-export function formatDieSymbol(value: DieValue): string {
-  return DIE_SYMBOLS[value];
-}
+import type { ChinchiroHand } from "@/domain/games/chinchiro/rules";
 
 export function formatHandLabel(hand: ChinchiroHand): string {
   switch (hand.kind) {

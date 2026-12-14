@@ -1,0 +1,303 @@
+import { useCallback, useEffect, useMemo } from "react";
+import {
+  type FrameInfo,
+  type SharedValue,
+  useDerivedValue,
+  useFrameCallback,
+  useSharedValue,
+} from "react-native-reanimated";
+import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
+import { NORMAL_REEL_MS_PER_FACE } from "@/domain/games/chinchiro/cutin.data";
+import type { ReelIndex } from "@/domain/games/chinchiro/presentation";
+import {
+  createReelMotion,
+  type ReelMotionState,
+  rebaseReelMotion,
+  sampleReelFaceAt,
+} from "@/domain/games/chinchiro/reelClock";
+import type { DieValue } from "@/domain/games/chinchiro/rules";
+import type { TenpaiPairInfo } from "@/domain/games/chinchiro/slotMotion";
+import {
+  createSlotFramePicture,
+  getSharedSlotSkiaResources,
+  type MarqueeDisplayMode,
+} from "@/features/games/chinchiro/renderers/slot/drawSlotCabinetSkia";
+import type { SlotMarqueePresentation } from "@/features/games/chinchiro/renderers/slot/slotMarqueeViewModel";
+
+const INITIAL_SPIN_FACES: readonly [DieValue, DieValue, DieValue] = [1, 3, 5];
+const MAX_FRAME_DELTA_MS = 50;
+
+function resolveSafeDieFace(value: number): DieValue {
+  "worklet";
+  return value >= 1 && value <= 6 ? (value as DieValue) : 1;
+}
+
+export interface SlotStageSyncInput {
+  readonly disabled: boolean;
+  readonly isSpinning: boolean;
+  readonly canStopReels: boolean;
+  readonly leverDisabled: boolean;
+  readonly isVitaActive: boolean;
+  readonly remainingReel: ReelIndex | null;
+  readonly tenpai: TenpaiPairInfo | null;
+  readonly marquee: SlotMarqueePresentation;
+  readonly topPillText: string;
+  readonly reducedMotion: boolean;
+}
+
+export function useSlotStageMotion(sync: SlotStageSyncInput) {
+  const resources = useMemo(() => getSharedSlotSkiaResources(), []);
+  const { reducedMotion } = sync;
+
+  const clockMsShared = useSharedValue(0);
+  const ambientSecShared = useSharedValue(0);
+  const reelMotion0 = useSharedValue(createReelMotion(1, 0, NORMAL_REEL_MS_PER_FACE));
+  const reelMotion1 = useSharedValue(createReelMotion(3, 0, NORMAL_REEL_MS_PER_FACE));
+  const reelMotion2 = useSharedValue(createReelMotion(5, 0, NORMAL_REEL_MS_PER_FACE));
+  const reelLock0 = useSharedValue<number>(1);
+  const reelLock1 = useSharedValue<number>(3);
+  const reelLock2 = useSharedValue<number>(5);
+  const bounceStart0 = useSharedValue<number>(0);
+  const bounceStart1 = useSharedValue<number>(0);
+  const bounceStart2 = useSharedValue<number>(0);
+  const leverPulledAtShared = useSharedValue<number>(0);
+  const vitaTriggeredAtShared = useSharedValue<number>(0);
+  const pinzoroFreezeAtShared = useSharedValue<number>(0);
+
+  const isSpinningShared = useSharedValue<boolean>(false);
+  const canStopReelsShared = useSharedValue<boolean>(false);
+  const isLeverReadyShared = useSharedValue<boolean>(!sync.leverDisabled);
+  const isVitaActiveShared = useSharedValue<boolean>(false);
+  const vitaTargetIndexShared = useSharedValue<number>(-1);
+  const tenpaiPairAShared = useSharedValue<number>(-1);
+  const tenpaiPairBShared = useSharedValue<number>(-1);
+  const marqueeModeShared = useSharedValue<MarqueeDisplayMode>("signature");
+  const marqueeEyebrowShared = useSharedValue<string>("✦ PULL THE LEVER ✦");
+  const marqueeHeadlineShared = useSharedValue<string>("");
+  const microLabelShared = useSharedValue<string>("◀ LEVER ON");
+  const topPillTextShared = useSharedValue<string>("");
+
+  const reelMotions = useMemo<readonly SharedValue<ReelMotionState>[]>(
+    () => [reelMotion0, reelMotion1, reelMotion2],
+    [reelMotion0, reelMotion1, reelMotion2],
+  );
+  const reelLocks = useMemo<readonly SharedValue<number>[]>(
+    () => [reelLock0, reelLock1, reelLock2],
+    [reelLock0, reelLock1, reelLock2],
+  );
+  const bounceStarts = useMemo<readonly SharedValue<number>[]>(
+    () => [bounceStart0, bounceStart1, bounceStart2],
+    [bounceStart0, bounceStart1, bounceStart2],
+  );
+
+  useEffect(() => {
+    const {
+      isSpinning,
+      canStopReels,
+      leverDisabled,
+      isVitaActive,
+      remainingReel,
+      tenpai,
+      marquee,
+      topPillText,
+    } = sync;
+    const vitaIdx = isVitaActive && remainingReel !== null ? remainingReel : -1;
+    const pairA = tenpai !== null ? tenpai.pairIndices[0] : -1;
+    const pairB = tenpai !== null ? tenpai.pairIndices[1] : -1;
+    const { mode, eyebrow, headline, microLabel } = marquee;
+    scheduleOnUI(() => {
+      isSpinningShared.value = isSpinning;
+      canStopReelsShared.value = canStopReels;
+      isLeverReadyShared.value = !leverDisabled;
+      isVitaActiveShared.value = isVitaActive;
+      vitaTargetIndexShared.value = vitaIdx;
+      tenpaiPairAShared.value = pairA;
+      tenpaiPairBShared.value = pairB;
+      marqueeModeShared.value = mode;
+      marqueeEyebrowShared.value = eyebrow;
+      marqueeHeadlineShared.value = headline;
+      microLabelShared.value = microLabel;
+      topPillTextShared.value = topPillText;
+    });
+  }, [
+    canStopReelsShared,
+    isLeverReadyShared,
+    isSpinningShared,
+    isVitaActiveShared,
+    marqueeEyebrowShared,
+    marqueeHeadlineShared,
+    marqueeModeShared,
+    microLabelShared,
+    sync,
+    tenpaiPairAShared,
+    tenpaiPairBShared,
+    topPillTextShared,
+    vitaTargetIndexShared,
+  ]);
+
+  const handleFrame = useCallback(
+    (frameInfo: FrameInfo) => {
+      "worklet";
+      const rawDelta = frameInfo.timeSincePreviousFrame ?? 16.67;
+      const clampedDelta = Math.min(MAX_FRAME_DELTA_MS, Math.max(0, rawDelta));
+      clockMsShared.value += clampedDelta;
+      if (!reducedMotion) {
+        ambientSecShared.value += clampedDelta * 0.001;
+      }
+    },
+    [ambientSecShared, clockMsShared, reducedMotion],
+  );
+
+  const frameCallback = useFrameCallback(handleFrame, !sync.disabled && !reducedMotion);
+  useEffect(() => {
+    frameCallback.setActive(!sync.disabled && (sync.isSpinning || !reducedMotion));
+  }, [frameCallback, reducedMotion, sync.disabled, sync.isSpinning]);
+
+  const restartReelsOnUI = useCallback(
+    (indices: readonly ReelIndex[], useStaggeredStart = false) => {
+      for (const idx of indices) {
+        const motionShared = reelMotions[idx];
+        const lockShared = reelLocks[idx];
+        const bounceShared = bounceStarts[idx];
+        if (!motionShared || !lockShared || !bounceShared) continue;
+        const staggeredFace = INITIAL_SPIN_FACES[idx];
+        scheduleOnUI(() => {
+          const baseFace = useStaggeredStart ? staggeredFace : resolveSafeDieFace(lockShared.value);
+          motionShared.value = createReelMotion(
+            baseFace,
+            clockMsShared.value,
+            NORMAL_REEL_MS_PER_FACE,
+          );
+          lockShared.value = 0;
+          bounceShared.value = 0;
+        });
+      }
+    },
+    [bounceStarts, clockMsShared, reelLocks, reelMotions],
+  );
+
+  const lockReelOnUI = useCallback(
+    (reelIndex: ReelIndex, value: DieValue) => {
+      const lockShared = reelLocks[reelIndex];
+      const bounceShared = bounceStarts[reelIndex];
+      if (!lockShared || !bounceShared) return;
+      scheduleOnUI(() => {
+        lockShared.value = value;
+        bounceShared.value = clockMsShared.value;
+      });
+    },
+    [bounceStarts, clockMsShared, reelLocks],
+  );
+
+  const rebaseReelOnUI = useCallback(
+    (reelIndex: ReelIndex, msPerFace: number) => {
+      const motionShared = reelMotions[reelIndex];
+      if (!motionShared) return;
+      scheduleOnUI(() => {
+        motionShared.value = rebaseReelMotion(motionShared.value, clockMsShared.value, msPerFace);
+        vitaTriggeredAtShared.value = clockMsShared.value;
+      });
+    },
+    [clockMsShared, reelMotions, vitaTriggeredAtShared],
+  );
+
+  const markLeverPulledOnUI = useCallback(() => {
+    scheduleOnUI(() => {
+      leverPulledAtShared.value = clockMsShared.value;
+      pinzoroFreezeAtShared.value = 0;
+      vitaTriggeredAtShared.value = 0;
+    });
+  }, [clockMsShared, leverPulledAtShared, pinzoroFreezeAtShared, vitaTriggeredAtShared]);
+
+  const markPinzoroFreezeOnUI = useCallback(() => {
+    scheduleOnUI(() => {
+      pinzoroFreezeAtShared.value = clockMsShared.value;
+    });
+  }, [clockMsShared, pinzoroFreezeAtShared]);
+
+  const sampleAndLockVitaReelOnUI = useCallback(
+    (reelIndex: ReelIndex, onSampled: (idx: ReelIndex, face: DieValue) => void) => {
+      const motionShared = reelMotions[reelIndex];
+      const lockShared = reelLocks[reelIndex];
+      const bounceShared = bounceStarts[reelIndex];
+      if (!motionShared || !lockShared || !bounceShared) return;
+
+      scheduleOnUI(() => {
+        if (lockShared.value !== 0) return;
+        const sampled = sampleReelFaceAt(motionShared.value, clockMsShared.value);
+        lockShared.value = sampled.face;
+        bounceShared.value = clockMsShared.value;
+        scheduleOnRN(onSampled, reelIndex, sampled.face);
+      });
+    },
+    [bounceStarts, clockMsShared, reelLocks, reelMotions],
+  );
+
+  const framePicture = useDerivedValue(() => {
+    const locked0 = reelLock0.value >= 1 && reelLock0.value <= 6;
+    const locked1 = reelLock1.value >= 1 && reelLock1.value <= 6;
+    const locked2 = reelLock2.value >= 1 && reelLock2.value <= 6;
+    return createSlotFramePicture(
+      {
+        reelStage: {
+          reels: [
+            {
+              motion: reelMotion0.value,
+              lockedFace: reelLock0.value,
+              stopBounceStartMs: bounceStart0.value,
+            },
+            {
+              motion: reelMotion1.value,
+              lockedFace: reelLock1.value,
+              stopBounceStartMs: bounceStart1.value,
+            },
+            {
+              motion: reelMotion2.value,
+              lockedFace: reelLock2.value,
+              stopBounceStartMs: bounceStart2.value,
+            },
+          ],
+          clockMs: clockMsShared.value,
+          ambientSec: ambientSecShared.value,
+          isVitaActive: isVitaActiveShared.value,
+          vitaTargetIndex: vitaTargetIndexShared.value,
+          vitaTriggeredAtMs: vitaTriggeredAtShared.value,
+          tenpaiPairA: tenpaiPairAShared.value,
+          tenpaiPairB: tenpaiPairBShared.value,
+          reducedMotion,
+        },
+        controls: {
+          isSpinning: isSpinningShared.value,
+          canStopReels: canStopReelsShared.value,
+          isLeverReady: isLeverReadyShared.value,
+          leverPulledAtMs: leverPulledAtShared.value,
+          clockMs: clockMsShared.value,
+          ambientSec: ambientSecShared.value,
+          isVitaActive: isVitaActiveShared.value,
+          vitaTargetIndex: vitaTargetIndexShared.value,
+          tenpaiPairA: tenpaiPairAShared.value,
+          tenpaiPairB: tenpaiPairBShared.value,
+          lockedStates: [locked0, locked1, locked2],
+          microLabel: microLabelShared.value,
+          reducedMotion,
+        },
+        marqueeMode: marqueeModeShared.value,
+        marqueeEyebrow: marqueeEyebrowShared.value,
+        marqueeHeadline: marqueeHeadlineShared.value,
+        topPillText: topPillTextShared.value,
+        pinzoroFreezeStartMs: pinzoroFreezeAtShared.value,
+      },
+      resources,
+    );
+  }, [reducedMotion, resources]);
+
+  return {
+    framePicture,
+    restartReelsOnUI,
+    lockReelOnUI,
+    rebaseReelOnUI,
+    markLeverPulledOnUI,
+    markPinzoroFreezeOnUI,
+    sampleAndLockVitaReelOnUI,
+  };
+}
