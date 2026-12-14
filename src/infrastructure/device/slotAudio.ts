@@ -1,62 +1,49 @@
 import { type AudioPlayer, createAudioPlayer, setAudioModeAsync } from "expo-audio";
+import {
+  resolveSlotSoundSource,
+  type SlotSoundEffect,
+} from "@/infrastructure/device/slotAudioSources.data";
 
-type SlotSoundEffect =
-  | "lever"
-  | "stop"
-  | "tenpai"
-  | "vita_trigger"
-  | "vita_miss"
-  | "pinzoro_freeze"
-  | "win";
+export type { SlotSoundEffect };
 
 export interface SlotSoundBank {
   readonly play: (effect: SlotSoundEffect) => void;
   readonly dispose: () => void;
 }
 
-const SOUND_SOURCES: Readonly<Record<SlotSoundEffect, number>> = {
-  lever: require("../../../assets/sounds/slot/lever.wav"),
-  stop: require("../../../assets/sounds/slot/stop.wav"),
-  tenpai: require("../../../assets/sounds/slot/tenpai.wav"),
-  vita_trigger: require("../../../assets/sounds/slot/vita_trigger.wav"),
-  vita_miss: require("../../../assets/sounds/slot/vita_miss.wav"),
-  pinzoro_freeze: require("../../../assets/sounds/slot/pinzoro_freeze.wav"),
-  win: require("../../../assets/sounds/slot/win.wav"),
-};
-
-const SOUND_KEYS: readonly SlotSoundEffect[] = [
-  "lever",
-  "stop",
-  "tenpai",
-  "vita_trigger",
-  "vita_miss",
-  "pinzoro_freeze",
-  "win",
-];
-
 let audioModeState: "idle" | "pending" | "ready" = "idle";
 
 function configureSlotAudioMode(): void {
   if (audioModeState !== "idle") return;
   audioModeState = "pending";
-  void setAudioModeAsync({
-    playsInSilentMode: true,
-    interruptionMode: "mixWithOthers",
-  })
-    .then(() => {
-      audioModeState = "ready";
-    })
-    .catch(() => {
-      audioModeState = "idle";
-    });
+  try {
+    void Promise.resolve(
+      setAudioModeAsync({
+        playsInSilentMode: true,
+        interruptionMode: "mixWithOthers",
+      }),
+    )
+      .then(() => {
+        audioModeState = "ready";
+      })
+      .catch(() => {
+        audioModeState = "idle";
+      });
+  } catch {
+    audioModeState = "idle";
+  }
 }
 
 function tryCreatePlayer(key: SlotSoundEffect): AudioPlayer | null {
+  let player: AudioPlayer | null = null;
   try {
-    const player = createAudioPlayer(SOUND_SOURCES[key]);
+    player = createAudioPlayer(resolveSlotSoundSource(key));
     player.volume = key === "stop" ? 0.85 : 0.92;
     return player;
   } catch {
+    if (player !== null) {
+      safeRemovePlayer(player);
+    }
     return null;
   }
 }
@@ -78,33 +65,34 @@ function safePlayPlayer(player: AudioPlayer): void {
 }
 
 export function createSlotSoundBank(): SlotSoundBank {
-  configureSlotAudioMode();
   const players = new Map<SlotSoundEffect, AudioPlayer>();
+  const playVersions = new Map<SlotSoundEffect, number>();
   let disposed = false;
-
-  for (const key of SOUND_KEYS) {
-    const player = tryCreatePlayer(key);
-    if (player !== null) {
-      players.set(key, player);
-    }
-  }
 
   return {
     play(effect: SlotSoundEffect): void {
       if (disposed) return;
-      const player = players.get(effect);
-      if (!player) return;
+      configureSlotAudioMode();
+      let player = players.get(effect);
+      if (!player) {
+        const created = tryCreatePlayer(effect);
+        if (created === null) return;
+        players.set(effect, created);
+        player = created;
+      }
+      const nextVersion = (playVersions.get(effect) ?? 0) + 1;
+      playVersions.set(effect, nextVersion);
+      const isCurrent = () => !disposed && playVersions.get(effect) === nextVersion;
       try {
-        void player
-          .seekTo(0)
+        void Promise.resolve(player.seekTo(0))
           .then(() => {
-            if (!disposed) safePlayPlayer(player);
+            if (isCurrent()) safePlayPlayer(player);
           })
           .catch(() => {
-            if (!disposed) safePlayPlayer(player);
+            if (isCurrent()) safePlayPlayer(player);
           });
       } catch {
-        return;
+        if (isCurrent()) safePlayPlayer(player);
       }
     },
     dispose(): void {
@@ -114,6 +102,7 @@ export function createSlotSoundBank(): SlotSoundBank {
         safeRemovePlayer(player);
       }
       players.clear();
+      playVersions.clear();
     },
   };
 }

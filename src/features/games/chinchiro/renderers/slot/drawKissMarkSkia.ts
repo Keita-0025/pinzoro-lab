@@ -1,12 +1,4 @@
-import {
-  BlendMode,
-  ClipOp,
-  createPicture,
-  type SkCanvas,
-  Skia,
-  type SkPath,
-  type SkPicture,
-} from "@shopify/react-native-skia";
+import { BlendMode, ClipOp, type SkCanvas, Skia, type SkPath } from "@shopify/react-native-skia";
 import {
   createLinearShader,
   createRadialShader,
@@ -27,8 +19,13 @@ import {
   UPPER_LIP_SVG_PATH,
 } from "@/features/games/chinchiro/renderers/slot/slotKissMark.data";
 
-let cachedNormalKissPicture: SkPicture | null = null;
-let cachedVitaKissPicture: SkPicture | null = null;
+interface CompiledKissMarkPaths {
+  readonly upperPath: SkPath | null;
+  readonly lowerPath: SkPath | null;
+  readonly wedgePaths: readonly SkPath[];
+}
+
+let cachedKissMarkPaths: CompiledKissMarkPaths | null = null;
 
 function buildWedgePath(spec: KissWedgeSpec): SkPath {
   const dx = spec.x1 - spec.x0;
@@ -58,88 +55,24 @@ function buildWedgePath(spec: KissWedgeSpec): SkPath {
   return builder.detach();
 }
 
-function buildKissMarkPicture(isVita: boolean): SkPicture {
-  const upperPath = parseSvgPathSafe(UPPER_LIP_SVG_PATH);
-  const lowerPath = parseSvgPathSafe(LOWER_LIP_SVG_PATH);
-  const stops = isVita ? KISS_VITA_STOPS : KISS_NORMAL_STOPS;
-  const bounds = Skia.XYWHRect(0, 0, KISS_VIEWBOX_WIDTH, KISS_VIEWBOX_HEIGHT);
-
-  return createPicture(
-    (canvas) => {
-      canvas.saveLayer(undefined, bounds);
-
-      const upperShader = createLinearShader(40, 32, 280, 120, stops);
-      const lowerShader = createLinearShader(50, 124, 265, 200, stops);
-      if (upperPath) {
-        canvas.drawPath(upperPath, makeFillPaint(upperShader));
-      }
-      if (lowerPath) {
-        canvas.drawPath(lowerPath, makeFillPaint(lowerShader));
-      }
-
-      if (upperPath) {
-        canvas.save();
-        canvas.clipPath(upperPath, ClipOp.Intersect, true);
-        const glossLeft = createRadialShader(0, 0, 24, ["#ffffffa8", "#ffd4de42", "#ffffff00"]);
-        canvas.save();
-        canvas.translate(116, 62);
-        canvas.rotate(-14, 0, 0);
-        canvas.scale(1.5, 0.6);
-        canvas.drawCircle(0, 0, 24, makeFillPaint(glossLeft));
-        canvas.restore();
-
-        const glossRight = createRadialShader(0, 0, 24, ["#ffffffa8", "#ffd4de42", "#ffffff00"]);
-        canvas.save();
-        canvas.translate(208, 60);
-        canvas.rotate(14, 0, 0);
-        canvas.scale(1.5, 0.6);
-        canvas.drawCircle(0, 0, 24, makeFillPaint(glossRight));
-        canvas.restore();
-        canvas.restore();
-      }
-
-      if (lowerPath) {
-        canvas.save();
-        canvas.clipPath(lowerPath, ClipOp.Intersect, true);
-        const glossBottom = createRadialShader(0, 0, 28, ["#ffffffb8", "#ffd4de44", "#ffffff00"]);
-        canvas.save();
-        canvas.translate(162, 166);
-        canvas.scale(1.75, 0.56);
-        canvas.drawCircle(0, 0, 28, makeFillPaint(glossBottom));
-        canvas.restore();
-        canvas.restore();
-      }
-
-      const cutoutPaint = makeFillPaint("#000000", 1, BlendMode.DstOut);
-      for (const wedge of KISS_ALL_WEDGES) {
-        canvas.drawPath(buildWedgePath(wedge), cutoutPaint);
-      }
-
-      canvas.restore();
-    },
-    { width: KISS_VIEWBOX_WIDTH, height: KISS_VIEWBOX_HEIGHT },
-  );
-}
-
-export function getSharedKissMarkPicture(isVita: boolean): SkPicture {
-  if (isVita) {
-    if (!cachedVitaKissPicture) {
-      cachedVitaKissPicture = buildKissMarkPicture(true);
-    }
-    return cachedVitaKissPicture;
-  }
-  if (!cachedNormalKissPicture) {
-    cachedNormalKissPicture = buildKissMarkPicture(false);
-  }
-  return cachedNormalKissPicture;
+function getCompiledKissMarkPaths(): CompiledKissMarkPaths {
+  if (cachedKissMarkPaths) return cachedKissMarkPaths;
+  cachedKissMarkPaths = {
+    upperPath: parseSvgPathSafe(UPPER_LIP_SVG_PATH),
+    lowerPath: parseSvgPathSafe(LOWER_LIP_SVG_PATH),
+    wedgePaths: KISS_ALL_WEDGES.map(buildWedgePath),
+  };
+  return cachedKissMarkPaths;
 }
 
 export function drawKissMarkPlacement(
   canvas: SkCanvas,
   placement: KissPlacementSpec,
-  picture: SkPicture,
+  isVita: boolean,
 ): void {
-  "worklet";
+  const { upperPath, lowerPath, wedgePaths } = getCompiledKissMarkPaths();
+  const stops = isVita ? KISS_VITA_STOPS : KISS_NORMAL_STOPS;
+  const bounds = Skia.XYWHRect(0, 0, KISS_VIEWBOX_WIDTH, KISS_VIEWBOX_HEIGHT);
   const layerPaint = Skia.Paint();
   layerPaint.setAlphaf(placement.alpha);
 
@@ -148,8 +81,55 @@ export function drawKissMarkPlacement(
   canvas.rotate(placement.angleDeg, 0, 0);
   canvas.scale(placement.scale, placement.scale);
   canvas.translate(-KISS_CENTER_X, -KISS_CENTER_Y);
-  canvas.saveLayer(layerPaint, Skia.XYWHRect(0, 0, KISS_VIEWBOX_WIDTH, KISS_VIEWBOX_HEIGHT));
-  canvas.drawPicture(picture);
+  canvas.saveLayer(layerPaint, bounds);
+
+  const upperShader = createLinearShader(40, 32, 280, 120, stops);
+  const lowerShader = createLinearShader(50, 124, 265, 200, stops);
+  if (upperPath) {
+    canvas.drawPath(upperPath, makeFillPaint(upperShader));
+  }
+  if (lowerPath) {
+    canvas.drawPath(lowerPath, makeFillPaint(lowerShader));
+  }
+
+  if (upperPath) {
+    canvas.save();
+    canvas.clipPath(upperPath, ClipOp.Intersect, true);
+    const glossLeft = createRadialShader(0, 0, 24, ["#ffffffa8", "#ffd4de42", "#ffffff00"]);
+    canvas.save();
+    canvas.translate(116, 62);
+    canvas.rotate(-14, 0, 0);
+    canvas.scale(1.5, 0.6);
+    canvas.drawCircle(0, 0, 24, makeFillPaint(glossLeft));
+    canvas.restore();
+
+    const glossRight = createRadialShader(0, 0, 24, ["#ffffffa8", "#ffd4de42", "#ffffff00"]);
+    canvas.save();
+    canvas.translate(208, 60);
+    canvas.rotate(14, 0, 0);
+    canvas.scale(1.5, 0.6);
+    canvas.drawCircle(0, 0, 24, makeFillPaint(glossRight));
+    canvas.restore();
+    canvas.restore();
+  }
+
+  if (lowerPath) {
+    canvas.save();
+    canvas.clipPath(lowerPath, ClipOp.Intersect, true);
+    const glossBottom = createRadialShader(0, 0, 28, ["#ffffffb8", "#ffd4de44", "#ffffff00"]);
+    canvas.save();
+    canvas.translate(162, 166);
+    canvas.scale(1.75, 0.56);
+    canvas.drawCircle(0, 0, 28, makeFillPaint(glossBottom));
+    canvas.restore();
+    canvas.restore();
+  }
+
+  const cutoutPaint = makeFillPaint("#000000", 1, BlendMode.DstOut);
+  for (const wedgePath of wedgePaths) {
+    canvas.drawPath(wedgePath, cutoutPaint);
+  }
+
   canvas.restore();
   canvas.restore();
 }
