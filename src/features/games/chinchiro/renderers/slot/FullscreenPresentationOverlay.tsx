@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useRef } from "react";
-import { Modal, Pressable, StyleSheet } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { Modal, Pressable, StyleSheet, View } from "react-native";
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -43,7 +43,9 @@ export function FullscreenPresentationOverlay({
   const onDismissRef = useRef(onDismiss);
   const opacityShared = useSharedValue(0);
 
-  onDismissRef.current = onDismiss;
+  useLayoutEffect(() => {
+    onDismissRef.current = onDismiss;
+  }, [onDismiss]);
 
   const finishOnce = useCallback(() => {
     if (dismissedRef.current) return;
@@ -120,17 +122,26 @@ export function FullscreenPresentationOverlay({
       visible={visible}
     >
       <Animated.View style={[styles.root, containerStyle]}>
-        <Pressable
-          accessibilityHint={
-            effectiveAllowSkip ? "タップすると演出をスキップします" : "演出の終了を待っています"
-          }
-          accessibilityLabel={accessibilityLabel}
-          accessibilityRole="button"
-          onPress={handleSkipRequest}
-          style={styles.pressable}
-        >
-          {children}
-        </Pressable>
+        {effectiveAllowSkip ? (
+          <Pressable
+            accessibilityHint="タップすると演出をスキップします"
+            accessibilityLabel={accessibilityLabel}
+            accessibilityRole="button"
+            onPress={handleSkipRequest}
+            style={styles.content}
+          >
+            {children}
+          </Pressable>
+        ) : (
+          <View
+            accessibilityLabel={accessibilityLabel}
+            accessibilityLiveRegion="polite"
+            accessible
+            style={styles.content}
+          >
+            {children}
+          </View>
+        )}
       </Animated.View>
     </Modal>
   );
@@ -140,7 +151,7 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
-  pressable: {
+  content: {
     flex: 1,
   },
 });

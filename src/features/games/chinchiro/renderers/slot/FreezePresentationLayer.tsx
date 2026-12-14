@@ -15,6 +15,7 @@ export interface ActiveFreezePresentation {
   readonly id: number;
   readonly pattern: FreezePattern;
   readonly durationMs: number;
+  readonly startedAtMs: number;
   readonly targetDice: DiceRoll;
 }
 
@@ -82,6 +83,7 @@ export function FreezePresentationLayer({
           reducedMotion={reducedMotion}
           snapshotImage={snapshotImage}
           stageBounds={stageBounds}
+          startedAtMs={freeze.startedAtMs}
           width={width}
         />
       </View>

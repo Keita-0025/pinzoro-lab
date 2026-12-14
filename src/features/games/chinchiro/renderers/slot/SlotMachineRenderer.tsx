@@ -1,5 +1,13 @@
 import { Canvas, Group, Picture } from "@shopify/react-native-skia";
-import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComponentRef,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AccessibilityInfo,
   type LayoutChangeEvent,
@@ -158,7 +166,10 @@ export function SlotMachineRenderer({
 
   const isFreezeLocked = freezeOrchestrator.isInputLocked;
   const isFreezeLockedRef = useRef<boolean>(isFreezeLocked);
-  isFreezeLockedRef.current = isFreezeLocked;
+
+  useLayoutEffect(() => {
+    isFreezeLockedRef.current = isFreezeLocked;
+  }, [isFreezeLocked]);
 
   const spinConfig = useMemo<SlotSpinConfig>(
     () => ({ allowVita, vitaTriggerRate }),
@@ -213,9 +224,11 @@ export function SlotMachineRenderer({
     reducedMotion,
   });
 
-  startSlowRespinRef.current = (msPerFace: number) => {
-    stageMotion.restartReelsOnUI(REEL_INDICES, true, msPerFace);
-  };
+  useLayoutEffect(() => {
+    startSlowRespinRef.current = (msPerFace: number) => {
+      stageMotion.restartReelsOnUI(REEL_INDICES, true, msPerFace);
+    };
+  }, [stageMotion]);
 
   useEffect(() => {
     if (!disabled) return;
@@ -348,13 +361,15 @@ export function SlotMachineRenderer({
     [applySingleCue, freezeOrchestrator, onRollComplete, playSlotSound, runManagedHaptic],
   );
 
-  autoStopReelRef.current = (reelIndex: ReelIndex) => {
-    if (!mountedRef.current || disabledRef.current) return;
-    const current = spinStateRef.current;
-    if (current.phase !== "spinning" || current.stoppedReels[reelIndex] !== null) return;
-    const result = transitionSlotSpin(current, { type: "REEL_STOP", reelIndex }, spinConfig);
-    commitTransition(result.emittedCues, result.state, false, true);
-  };
+  useLayoutEffect(() => {
+    autoStopReelRef.current = (reelIndex: ReelIndex) => {
+      if (!mountedRef.current || disabledRef.current) return;
+      const current = spinStateRef.current;
+      if (current.phase !== "spinning" || current.stoppedReels[reelIndex] !== null) return;
+      const result = transitionSlotSpin(current, { type: "REEL_STOP", reelIndex }, spinConfig);
+      commitTransition(result.emittedCues, result.state, false, true);
+    };
+  }, [commitTransition, spinConfig]);
 
   const startSpin = useCallback(() => {
     if (

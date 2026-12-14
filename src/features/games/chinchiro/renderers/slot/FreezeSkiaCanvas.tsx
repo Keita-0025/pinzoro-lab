@@ -20,11 +20,10 @@ import {
   getSharedHipFreezeRuntimeEffect,
 } from "@/features/games/chinchiro/renderers/slot/drawFreezeSignatureSkia";
 
-const MAX_FRAME_DELTA_MS = 50;
-
 interface FreezeSkiaCanvasProps {
   readonly pattern: FreezePattern;
   readonly durationMs: number;
+  readonly startedAtMs: number;
   readonly presentationKey: number;
   readonly width: number;
   readonly height: number;
@@ -37,6 +36,7 @@ interface FreezeSkiaCanvasProps {
 export function FreezeSkiaCanvas({
   pattern,
   durationMs,
+  startedAtMs,
   presentationKey,
   width,
   height,
@@ -48,22 +48,57 @@ export function FreezeSkiaCanvas({
   const resources = useMemo(() => getSharedFreezeSkiaResources(), []);
   const hipRuntimeEffect = useMemo(() => getSharedHipFreezeRuntimeEffect(), []);
   const elapsedMsShared = useSharedValue(0);
+  const anchorKeyShared = useSharedValue(-1);
+  const anchorStartedAtShared = useSharedValue(-1);
+  const anchorTimestampShared = useSharedValue(0);
+  const anchorElapsedShared = useSharedValue(0);
 
   useEffect(() => {
-    void presentationKey;
     scheduleOnUI(() => {
-      elapsedMsShared.value = 0;
+      if (
+        anchorKeyShared.value !== presentationKey ||
+        anchorStartedAtShared.value !== startedAtMs
+      ) {
+        anchorKeyShared.value = -1;
+        anchorStartedAtShared.value = -1;
+        elapsedMsShared.value = Math.min(durationMs, Math.max(0, Date.now() - startedAtMs));
+      }
     });
-  }, [elapsedMsShared, presentationKey]);
+  }, [
+    anchorKeyShared,
+    anchorStartedAtShared,
+    durationMs,
+    elapsedMsShared,
+    presentationKey,
+    startedAtMs,
+  ]);
 
   const handleFrame = useCallback(
     (frameInfo: FrameInfo) => {
       "worklet";
-      const rawDelta = frameInfo.timeSincePreviousFrame ?? 16.67;
-      const clampedDelta = Math.min(MAX_FRAME_DELTA_MS, Math.max(0, rawDelta));
-      elapsedMsShared.value = Math.min(durationMs, elapsedMsShared.value + clampedDelta);
+      if (
+        anchorKeyShared.value !== presentationKey ||
+        anchorStartedAtShared.value !== startedAtMs
+      ) {
+        anchorKeyShared.value = presentationKey;
+        anchorStartedAtShared.value = startedAtMs;
+        anchorTimestampShared.value = frameInfo.timestamp;
+        anchorElapsedShared.value = Math.max(0, Date.now() - startedAtMs);
+      }
+      const elapsed =
+        anchorElapsedShared.value + Math.max(0, frameInfo.timestamp - anchorTimestampShared.value);
+      elapsedMsShared.value = Math.min(durationMs, elapsed);
     },
-    [durationMs, elapsedMsShared],
+    [
+      anchorElapsedShared,
+      anchorKeyShared,
+      anchorStartedAtShared,
+      anchorTimestampShared,
+      durationMs,
+      elapsedMsShared,
+      presentationKey,
+      startedAtMs,
+    ],
   );
 
   useFrameCallback(handleFrame);

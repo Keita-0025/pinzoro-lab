@@ -1,5 +1,13 @@
 import { makeImageFromView, type SkImage } from "@shopify/react-native-skia";
-import { type ComponentRef, type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ComponentRef,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { findNodeHandle, type View } from "react-native";
 import {
   type FreezeAutoStopSchedule,
@@ -164,14 +172,17 @@ export function useFreezeOrchestrator({
     onAutoStopReel,
     onFinalComplete,
   });
-  latestRef.current = {
-    disabled,
-    reducedMotion,
-    playSlotSound,
-    onStartSlowRespin,
-    onAutoStopReel,
-    onFinalComplete,
-  };
+
+  useLayoutEffect(() => {
+    latestRef.current = {
+      disabled,
+      reducedMotion,
+      playSlotSound,
+      onStartSlowRespin,
+      onAutoStopReel,
+      onFinalComplete,
+    };
+  }, [disabled, onAutoStopReel, onFinalComplete, onStartSlowRespin, playSlotSound, reducedMotion]);
 
   const clearManagedResources = useCallback(() => {
     for (const timerId of timersRef.current) clearTimeout(timerId);
@@ -248,6 +259,7 @@ export function useFreezeOrchestrator({
       }
 
       const isReduced = latestRef.current.reducedMotion;
+      const startedAtMs = Date.now();
       freezeSeqRef.current += 1;
       setSnapshotImage(captured.image);
       setStageBounds(captured.bounds);
@@ -255,6 +267,7 @@ export function useFreezeOrchestrator({
         id: freezeSeqRef.current,
         pattern: cue.pattern,
         durationMs: schedule.overlayDurationMs,
+        startedAtMs,
         targetDice: cue.targetDice,
       });
 
