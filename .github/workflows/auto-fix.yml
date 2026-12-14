@@ -69,10 +69,16 @@ jobs:
       - name: Run Gemini CLI to fix issue
         uses: google-github-actions/run-gemini-cli@v0
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GEMINI_CLI_TRUST_WORKSPACE: "true"
         with:
+          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          settings: |
+            {
+              "tools": {
+                "autoAccept": true
+              }
+            }
           prompt: |
             `/tmp/autofix-issue.json` に記載された GitHub Issue を解決してください。
             必ずリポジトリの `AGENTS.md` のルールを厳守すること：
