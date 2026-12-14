@@ -272,7 +272,7 @@ export function StartScreenOverlay({
       tapNorm: [state.tapPoint.x, state.tapPoint.y],
       spotCenterNorm: [frame.spotCenterX, frame.spotCenterY],
       spotRadiusNorm: frame.spotRadiusNorm,
-      timeSec: nowMs * 0.001,
+      timeSec: reducedMotion ? 0 : nowMs * 0.001,
       ambientLight: frame.ambientLight,
       crimsonFlash: frame.crimsonFlash,
       teaseBoost: frame.teaseBoost,
@@ -295,8 +295,21 @@ export function StartScreenOverlay({
     opacity: promptOpacityShared.value,
   }));
 
+  const triggerDirectEntry = useCallback(() => {
+    scheduleOnUI(() => {
+      const result = triggerHipEntry(stateShared.value, clockMsShared.value, reducedMotion);
+      if (result.action === "none") return;
+      stateShared.value = result.state;
+      scheduleOnRN(triggerHaptic, result.action);
+    });
+  }, [clockMsShared, reducedMotion, stateShared, triggerHaptic]);
+
   const handlePressIn = useCallback(
     (event: GestureResponderEvent) => {
+      if (!hipImage) {
+        triggerDirectEntry();
+        return;
+      }
       const { locationX, locationY } = event.nativeEvent;
       scheduleOnUI(() => {
         const nowMs = clockMsShared.value;
@@ -313,20 +326,23 @@ export function StartScreenOverlay({
         scheduleOnRN(triggerHaptic, result.action);
       });
     },
-    [clockMsShared, imageRect, reducedMotion, stateShared, triggerHaptic],
+    [
+      clockMsShared,
+      hipImage,
+      imageRect,
+      reducedMotion,
+      stateShared,
+      triggerDirectEntry,
+      triggerHaptic,
+    ],
   );
 
   const handleAccessibilityAction = useCallback(
     (event: AccessibilityActionEvent) => {
       if (event.nativeEvent.actionName !== "activate") return;
-      scheduleOnUI(() => {
-        const result = triggerHipEntry(stateShared.value, clockMsShared.value, reducedMotion);
-        if (result.action === "none") return;
-        stateShared.value = result.state;
-        scheduleOnRN(triggerHaptic, result.action);
-      });
+      triggerDirectEntry();
     },
-    [clockMsShared, reducedMotion, stateShared, triggerHaptic],
+    [triggerDirectEntry],
   );
 
   return (
@@ -383,28 +399,31 @@ export function StartScreenOverlay({
             ))}
           </Group>
         </Canvas>
-
-        <View
-          pointerEvents="none"
-          style={[styles.topBrand, { top: Math.max(insets.top + 18, 48) }]}
-        >
-          <Text style={styles.eyebrow}>PRIVATE SALON</Text>
-        </View>
-
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.bottomPrompt,
-            { bottom: Math.max(insets.bottom + 28, 42) },
-            promptAnimatedStyle,
-          ]}
-        >
-          <View style={styles.promptPill}>
-            <View style={styles.promptDot} />
-            <Text style={styles.promptText}>ENTER THE SALON</Text>
-          </View>
-        </Animated.View>
       </Pressable>
+
+      <View pointerEvents="none" style={[styles.topBrand, { top: Math.max(insets.top + 18, 48) }]}>
+        <Text style={styles.eyebrow}>PRIVATE SALON</Text>
+      </View>
+
+      <Animated.View
+        pointerEvents="box-none"
+        style={[
+          styles.bottomPrompt,
+          { bottom: Math.max(insets.bottom + 28, 42) },
+          promptAnimatedStyle,
+        ]}
+      >
+        <Pressable
+          accessibilityLabel="サロンへ入る"
+          accessibilityRole="button"
+          hitSlop={12}
+          onPress={triggerDirectEntry}
+          style={styles.promptPill}
+        >
+          <View style={styles.promptDot} />
+          <Text style={styles.promptText}>ENTER THE SALON</Text>
+        </Pressable>
+      </Animated.View>
     </Animated.View>
   );
 }

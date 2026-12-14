@@ -56,7 +56,7 @@ half4 main(float2 fragCoord) {
     float tapDist = length(fromTap);
     float tapFalloff = exp(-tapDist * tapDist * 5.2);
 
-    float idleSway = sin(timeSec * 1.35 + uv.y * 3.1) * 0.0024 * hipBand;
+    float idleSway = timeSec > 0.0 ? sin(timeSec * 1.35 + uv.y * 3.1) * 0.0024 * hipBand : 0.0;
     float waveX = sin(jiggleElapsedSec * 29.0 - uv.y * 9.0 - tapDist * 12.0) * jiggleAmp;
     float waveY = cos(jiggleElapsedSec * 24.0 - tapDist * 14.0) * jiggleAmp * 0.48;
     float radialPulse = sin(jiggleElapsedSec * 25.0 - tapDist * 16.0) * jiggleAmp * 0.52 * tapFalloff;
