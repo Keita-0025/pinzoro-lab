@@ -159,6 +159,10 @@ function CutinTypographyStage({
   );
 }
 
+function handleCutinImageError(_error: Error): void {
+  return;
+}
+
 export function CutinPresentationLayer({ cutin, onDismiss }: CutinPresentationLayerProps) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -166,9 +170,9 @@ export function CutinPresentationLayer({ cutin, onDismiss }: CutinPresentationLa
   const [stageSize, setStageSize] = useState<{ readonly w: number; readonly h: number } | null>(
     null,
   );
-  const vipHipImage = useImage(VIP_CUTIN_ASSETS.vip_hip);
-  const vipCleavageImage = useImage(VIP_CUTIN_ASSETS.vip_cleavage);
-  const vipMposeImage = useImage(VIP_CUTIN_ASSETS.vip_mpose);
+  const vipHipImage = useImage(VIP_CUTIN_ASSETS.vip_hip, handleCutinImageError);
+  const vipCleavageImage = useImage(VIP_CUTIN_ASSETS.vip_cleavage, handleCutinImageError);
+  const vipMposeImage = useImage(VIP_CUTIN_ASSETS.vip_mpose, handleCutinImageError);
 
   useEffect(() => {
     if (!cutin) return;
