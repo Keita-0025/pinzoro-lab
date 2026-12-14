@@ -13,9 +13,14 @@ import type { LocalBetPhase } from "@/features/session/localSessionReducer";
 
 type SessionParticipant = SessionState["participants"][number];
 
-function resolveChinchiroTableLabel(activeRound: ActiveRound): string | undefined {
-  if (activeRound.gameType !== "chinchiro") return undefined;
-  return activeRound.state.phase === "PARENT_TURN" ? "親ターン" : "子ターン";
+function resolveChinchiroSlotMeta(activeRound: ActiveRound) {
+  if (activeRound.gameType !== "chinchiro" || activeRound.state.phase === "SETTLED") {
+    return { remainingRolls: undefined, tableLabel: undefined };
+  }
+  return {
+    remainingRolls: activeRound.state.maxRolls - activeRound.state.rollsUsed,
+    tableLabel: activeRound.state.phase === "PARENT_TURN" ? "親ターン" : "子ターン",
+  };
 }
 
 function TurnStatusCard({
@@ -201,11 +206,7 @@ export function ActiveGameStageSection({
     );
   }
   if (!activeRound) return null;
-  const remainingRolls =
-    activeRound.gameType === "chinchiro"
-      ? activeRound.state.maxRolls - activeRound.state.rollsUsed
-      : undefined;
-  const tableLabel = resolveChinchiroTableLabel(activeRound);
+  const { remainingRolls, tableLabel } = resolveChinchiroSlotMeta(activeRound);
 
   return (
     <>

@@ -1,6 +1,14 @@
 import { Canvas, Group, Picture } from "@shopify/react-native-skia";
 import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type LayoutChangeEvent, Pressable, StyleSheet, View } from "react-native";
+import {
+  AccessibilityInfo,
+  type LayoutChangeEvent,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
 import { CUTIN_DEFINITIONS } from "@/domain/games/chinchiro/cutin.data";
 import type { PresentationCue, ReelIndex } from "@/domain/games/chinchiro/presentation";
@@ -18,6 +26,7 @@ import {
   type SlotSpinState,
   transitionSlotSpin,
 } from "@/domain/games/chinchiro/slotSession";
+import { formatHandLabel } from "@/features/games/chinchiro/handLabel";
 import {
   type ActiveCutinPresentation,
   CutinPresentationLayer,
@@ -53,6 +62,20 @@ function toScaledRectStyle(rect: SlotRect, scale: number) {
   };
 }
 
+function announceFinalHandForIos(announcement: string): void {
+  try {
+    if (typeof AccessibilityInfo.announceForAccessibilityWithOptions === "function") {
+      AccessibilityInfo.announceForAccessibilityWithOptions(announcement, { queue: true });
+      return;
+    }
+    if (typeof AccessibilityInfo.announceForAccessibility === "function") {
+      AccessibilityInfo.announceForAccessibility(announcement);
+    }
+  } catch {
+    return;
+  }
+}
+
 export function SlotMachineRenderer({
   disabled,
   allowVita,
@@ -77,6 +100,7 @@ export function SlotMachineRenderer({
   const hapticCleanupsRef = useRef<Set<() => void>>(new Set());
   const startSlowRespinRef = useRef<(msPerFace: number) => void>(() => undefined);
   const autoStopReelRef = useRef<(reelIndex: ReelIndex) => void>(() => undefined);
+  const announcedSpinRef = useRef<SlotSpinState | null>(null);
 
   spinStateRef.current = spinState;
   cutinQueueCountRef.current = cutinQueue.length;
@@ -149,17 +173,33 @@ export function SlotMachineRenderer({
     () => formatSlotTopPillText(playerName, remainingRolls, tableLabel),
     [playerName, remainingRolls, tableLabel],
   );
+  const isVitaPresentationActive = isSpinning && spinState.vita.active;
+  const finalHandAnnouncement =
+    spinState.phase === "completed" && spinState.finalHand !== null
+      ? `確定結果：${formatHandLabel(spinState.finalHand)}`
+      : "";
+
+  useEffect(() => {
+    if (Platform.OS !== "ios" || !mountedRef.current) return;
+    if (finalHandAnnouncement.length === 0) {
+      announcedSpinRef.current = null;
+      return;
+    }
+    if (announcedSpinRef.current === spinState) return;
+    announcedSpinRef.current = spinState;
+    announceFinalHandForIos(finalHandAnnouncement);
+  }, [finalHandAnnouncement, spinState]);
 
   const stageMotion = useSlotStageMotion({
     disabled,
     isSpinning,
     canStopReels,
     leverDisabled,
-    isVitaActive: isSpinning && spinState.vita.active,
+    isVitaActive: isVitaPresentationActive,
     remainingReel,
     tenpai,
     marquee,
-    topPillText,
+    hasTopPill: topPillText.length > 0,
     reducedMotion,
   });
 
@@ -387,6 +427,8 @@ export function SlotMachineRenderer({
   const stageHeight = Math.max(1, Math.round(stageWidth / SLOT_ASPECT_RATIO));
   const canvasScale = stageWidth / SLOT_CANVAS_WIDTH;
   const missOverlayStyle = toScaledRectStyle(SLOT_LAYOUT.reelWindow, canvasScale);
+  const topPillOverlayStyle = toScaledRectStyle(SLOT_LAYOUT.topPill, canvasScale);
+  const topPillFontSize = Math.max(10, Math.round(18 * canvasScale));
 
   return (
     <View
@@ -410,6 +452,32 @@ export function SlotMachineRenderer({
         stopPulses={freezeOrchestrator.stopPulses}
       />
 
+      {topPillText.length > 0 ? (
+        <View pointerEvents="none" style={[styles.topPillOverlay, topPillOverlayStyle]}>
+          <Text
+            adjustsFontSizeToFit
+            minimumFontScale={0.75}
+            numberOfLines={1}
+            style={[
+              styles.topPillText,
+              { fontSize: topPillFontSize },
+              isVitaPresentationActive && styles.topPillTextVita,
+            ]}
+          >
+            {topPillText}
+          </Text>
+        </View>
+      ) : null}
+
+      <View
+        accessibilityLiveRegion="polite"
+        accessible={finalHandAnnouncement.length > 0}
+        pointerEvents="none"
+        style={styles.srOnly}
+      >
+        <Text>{finalHandAnnouncement}</Text>
+      </View>
+
       {spinState.vita.missed ? (
         <View pointerEvents="none" style={[styles.missOverlay, missOverlayStyle]}>
           <VitaMissStamp visible={spinState.vita.missed} />
@@ -431,7 +499,9 @@ export function SlotMachineRenderer({
 
         return (
           <Pressable
-            accessibilityLabel={`リール${index + 1}を停止`}
+            accessibilityLabel={
+              isVitaTarget ? `リール${index + 1}をビタ押し停止` : `リール${index + 1}を停止`
+            }
             accessibilityRole="button"
             disabled={buttonDisabled}
             key={index}
@@ -465,6 +535,28 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     backgroundColor: "#0a0205",
     position: "relative",
+  },
+  topPillOverlay: {
+    position: "absolute",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 14,
+  },
+  topPillText: {
+    color: "#fff5d6",
+    fontWeight: "700",
+    letterSpacing: 0.4,
+    textAlign: "center",
+  },
+  topPillTextVita: {
+    color: "#ffd1ec",
+  },
+  srOnly: {
+    position: "absolute",
+    width: 1,
+    height: 1,
+    opacity: 0,
+    overflow: "hidden",
   },
   hitZone: {
     position: "absolute",

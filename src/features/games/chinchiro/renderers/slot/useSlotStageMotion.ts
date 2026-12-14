@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type FrameInfo,
   type SharedValue,
@@ -16,7 +16,14 @@ import {
   sampleReelFaceAt,
 } from "@/domain/games/chinchiro/reelClock";
 import type { DieValue } from "@/domain/games/chinchiro/rules";
-import type { TenpaiPairInfo } from "@/domain/games/chinchiro/slotMotion";
+import {
+  createIdlePinzoroFreezeClock,
+  type PinzoroFreezeClockState,
+  startPinzoroFreezeClock,
+  stepPinzoroFreezeClock,
+  type TenpaiPairInfo,
+} from "@/domain/games/chinchiro/slotMotion";
+import { PINZORO_FREEZE_DURATION_MS } from "@/domain/games/chinchiro/slotMotion.data";
 import {
   createSlotFramePicture,
   getSharedSlotSkiaResources,
@@ -26,6 +33,7 @@ import type { SlotMarqueePresentation } from "@/features/games/chinchiro/rendere
 
 const INITIAL_SPIN_FACES: readonly [DieValue, DieValue, DieValue] = [1, 3, 5];
 const MAX_FRAME_DELTA_MS = 50;
+const INACTIVE_FREEZE_START_MS = -1;
 
 function resolveSafeDieFace(value: number): DieValue {
   "worklet";
@@ -41,13 +49,23 @@ export interface SlotStageSyncInput {
   readonly remainingReel: ReelIndex | null;
   readonly tenpai: TenpaiPairInfo | null;
   readonly marquee: SlotMarqueePresentation;
-  readonly topPillText: string;
+  readonly hasTopPill: boolean;
   readonly reducedMotion: boolean;
 }
 
 export function useSlotStageMotion(sync: SlotStageSyncInput) {
   const resources = useMemo(() => getSharedSlotSkiaResources(), []);
   const { reducedMotion } = sync;
+  const [freezeAnimActive, setFreezeAnimActive] = useState(false);
+  const mountedRef = useRef(true);
+  const freezeGenerationRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const clockMsShared = useSharedValue(0);
   const ambientSecShared = useSharedValue(0);
@@ -62,7 +80,8 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
   const bounceStart2 = useSharedValue<number>(0);
   const leverPulledAtShared = useSharedValue<number>(0);
   const vitaTriggeredAtShared = useSharedValue<number>(0);
-  const pinzoroFreezeAtShared = useSharedValue<number>(0);
+  const pinzoroFreezeAtShared = useSharedValue<number>(INACTIVE_FREEZE_START_MS);
+  const freezeClockShared = useSharedValue<PinzoroFreezeClockState>(createIdlePinzoroFreezeClock());
 
   const isSpinningShared = useSharedValue<boolean>(false);
   const canStopReelsShared = useSharedValue<boolean>(false);
@@ -75,7 +94,7 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
   const marqueeEyebrowShared = useSharedValue<string>("✦ PULL THE LEVER ✦");
   const marqueeHeadlineShared = useSharedValue<string>("");
   const microLabelShared = useSharedValue<string>("◀ LEVER ON");
-  const topPillTextShared = useSharedValue<string>("");
+  const hasTopPillShared = useSharedValue<boolean>(false);
 
   const reelMotions = useMemo<readonly SharedValue<ReelMotionState>[]>(
     () => [reelMotion0, reelMotion1, reelMotion2],
@@ -91,6 +110,21 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
   );
 
   useEffect(() => {
+    if (!reducedMotion) return;
+    freezeGenerationRef.current += 1;
+    setFreezeAnimActive(false);
+    scheduleOnUI(() => {
+      pinzoroFreezeAtShared.value = INACTIVE_FREEZE_START_MS;
+      freezeClockShared.value = createIdlePinzoroFreezeClock();
+    });
+  }, [freezeClockShared, pinzoroFreezeAtShared, reducedMotion]);
+
+  const completeFreezeOnJS = useCallback((generation: number) => {
+    if (!mountedRef.current || freezeGenerationRef.current !== generation) return;
+    setFreezeAnimActive(false);
+  }, []);
+
+  useEffect(() => {
     const {
       isSpinning,
       canStopReels,
@@ -99,7 +133,7 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
       remainingReel,
       tenpai,
       marquee,
-      topPillText,
+      hasTopPill,
     } = sync;
     const vitaIdx = isVitaActive && remainingReel !== null ? remainingReel : -1;
     const pairA = tenpai !== null ? tenpai.pairIndices[0] : -1;
@@ -117,10 +151,11 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
       marqueeEyebrowShared.value = eyebrow;
       marqueeHeadlineShared.value = headline;
       microLabelShared.value = microLabel;
-      topPillTextShared.value = topPillText;
+      hasTopPillShared.value = hasTopPill;
     });
   }, [
     canStopReelsShared,
+    hasTopPillShared,
     isLeverReadyShared,
     isSpinningShared,
     isVitaActiveShared,
@@ -131,7 +166,6 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
     sync,
     tenpaiPairAShared,
     tenpaiPairBShared,
-    topPillTextShared,
     vitaTargetIndexShared,
   ]);
 
@@ -144,14 +178,34 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
       if (!reducedMotion) {
         ambientSecShared.value += clampedDelta * 0.001;
       }
+      const currentFreeze = freezeClockShared.value;
+      if (currentFreeze.phase !== "idle") {
+        const nextFreeze = stepPinzoroFreezeClock(currentFreeze, clampedDelta);
+        freezeClockShared.value = nextFreeze.state;
+        if (nextFreeze.shouldClearFreezeStart) {
+          pinzoroFreezeAtShared.value = INACTIVE_FREEZE_START_MS;
+        }
+        if (nextFreeze.completedGeneration !== null) {
+          scheduleOnRN(completeFreezeOnJS, nextFreeze.completedGeneration);
+        }
+      }
     },
-    [ambientSecShared, clockMsShared, reducedMotion],
+    [
+      ambientSecShared,
+      clockMsShared,
+      completeFreezeOnJS,
+      freezeClockShared,
+      pinzoroFreezeAtShared,
+      reducedMotion,
+    ],
   );
 
-  const frameCallback = useFrameCallback(handleFrame, !sync.disabled && !reducedMotion);
+  const shouldRunClock =
+    freezeAnimActive || (!sync.disabled && (sync.isSpinning || !reducedMotion));
+  const frameCallback = useFrameCallback(handleFrame, false);
   useEffect(() => {
-    frameCallback.setActive(!sync.disabled && (sync.isSpinning || !reducedMotion));
-  }, [frameCallback, reducedMotion, sync.disabled, sync.isSpinning]);
+    frameCallback.setActive(shouldRunClock);
+  }, [frameCallback, shouldRunClock]);
 
   const restartReelsOnUI = useCallback(
     (
@@ -202,18 +256,40 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
   );
 
   const markLeverPulledOnUI = useCallback(() => {
+    freezeGenerationRef.current += 1;
+    setFreezeAnimActive(false);
     scheduleOnUI(() => {
       leverPulledAtShared.value = clockMsShared.value;
-      pinzoroFreezeAtShared.value = 0;
+      pinzoroFreezeAtShared.value = INACTIVE_FREEZE_START_MS;
+      freezeClockShared.value = createIdlePinzoroFreezeClock();
       vitaTriggeredAtShared.value = 0;
     });
-  }, [clockMsShared, leverPulledAtShared, pinzoroFreezeAtShared, vitaTriggeredAtShared]);
+  }, [
+    clockMsShared,
+    freezeClockShared,
+    leverPulledAtShared,
+    pinzoroFreezeAtShared,
+    vitaTriggeredAtShared,
+  ]);
 
   const markPinzoroFreezeOnUI = useCallback(() => {
+    if (reducedMotion || PINZORO_FREEZE_DURATION_MS <= 0) {
+      freezeGenerationRef.current += 1;
+      setFreezeAnimActive(false);
+      scheduleOnUI(() => {
+        pinzoroFreezeAtShared.value = INACTIVE_FREEZE_START_MS;
+        freezeClockShared.value = createIdlePinzoroFreezeClock();
+      });
+      return;
+    }
+    const nextGeneration = freezeGenerationRef.current + 1;
+    freezeGenerationRef.current = nextGeneration;
+    setFreezeAnimActive(true);
     scheduleOnUI(() => {
       pinzoroFreezeAtShared.value = clockMsShared.value;
+      freezeClockShared.value = startPinzoroFreezeClock(nextGeneration, PINZORO_FREEZE_DURATION_MS);
     });
-  }, [clockMsShared, pinzoroFreezeAtShared]);
+  }, [clockMsShared, freezeClockShared, pinzoroFreezeAtShared, reducedMotion]);
 
   const sampleAndLockVitaReelOnUI = useCallback(
     (reelIndex: ReelIndex, onSampled: (idx: ReelIndex, face: DieValue) => void) => {
@@ -284,7 +360,7 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
         marqueeMode: marqueeModeShared.value,
         marqueeEyebrow: marqueeEyebrowShared.value,
         marqueeHeadline: marqueeHeadlineShared.value,
-        topPillText: topPillTextShared.value,
+        hasTopPill: hasTopPillShared.value,
         pinzoroFreezeStartMs: pinzoroFreezeAtShared.value,
       },
       resources,

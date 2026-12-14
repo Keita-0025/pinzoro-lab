@@ -63,7 +63,6 @@ export interface SlotSkiaResources {
   readonly signaturePaths: readonly CompiledSlotSignaturePath[];
   readonly normalKissPicture: SkPicture;
   readonly vitaKissPicture: SkPicture;
-  readonly pillFont: SkFont;
   readonly marqueeEyebrowFont: SkFont;
   readonly marqueeMultiplierFont: SkFont;
   readonly marqueeSubtitleFont: SkFont;
@@ -78,7 +77,7 @@ export interface SlotFrameSnapshot {
   readonly marqueeMode: MarqueeDisplayMode;
   readonly marqueeEyebrow: string;
   readonly marqueeHeadline: string;
-  readonly topPillText: string;
+  readonly hasTopPill: boolean;
   readonly pinzoroFreezeStartMs: number;
 }
 
@@ -116,7 +115,6 @@ export function getSharedSlotSkiaResources(): SlotSkiaResources {
     signaturePaths,
     normalKissPicture: getSharedKissMarkPicture(false),
     vitaKissPicture: getSharedKissMarkPicture(true),
-    pillFont: matchSlotFontSafe(sansFamily, 18, "700"),
     marqueeEyebrowFont: matchSlotFontSafe(sansFamily, 17, "700"),
     marqueeMultiplierFont: matchSlotFontSafe(serifFamily, 78, "bold"),
     marqueeSubtitleFont: matchSlotFontSafe(serifFamily, 36, "bold"),
@@ -125,9 +123,13 @@ export function getSharedSlotSkiaResources(): SlotSkiaResources {
   return cachedSlotResources;
 }
 
-function drawTopMetaPill(canvas: SkCanvas, text: string, palette: SlotPalette, font: SkFont): void {
+function drawTopMetaPillBackdrop(
+  canvas: SkCanvas,
+  hasTopPill: boolean,
+  palette: SlotPalette,
+): void {
   "worklet";
-  if (text.length === 0) return;
+  if (!hasTopPill) return;
   const pill = SLOT_LAYOUT.topPill;
   const rrect = Skia.RRectXY(
     Skia.XYWHRect(pill.x, pill.y, pill.w, pill.h),
@@ -136,15 +138,6 @@ function drawTopMetaPill(canvas: SkCanvas, text: string, palette: SlotPalette, f
   );
   canvas.drawRRect(rrect, makeFillPaint("#11040a", 0.84));
   canvas.drawRRect(rrect, makeStrokePaint(palette.accentMain, 1.5, 0.56));
-  drawCenteredTextSkia(
-    canvas,
-    text,
-    pill.x + pill.w * 0.5,
-    pill.y + pill.h * 0.5 + 1,
-    font,
-    makeFillPaint(palette.accentBright, 0.94),
-    pill.w - 32,
-  );
 }
 
 function drawCabinetShell(canvas: SkCanvas, palette: SlotPalette): void {
@@ -368,7 +361,7 @@ export function createSlotFramePicture(
         snapshot.reelStage.reducedMotion,
         kissPicture,
       );
-      drawTopMetaPill(canvas, snapshot.topPillText, palette, resources.pillFont);
+      drawTopMetaPillBackdrop(canvas, snapshot.hasTopPill, palette);
       drawCabinetShell(canvas, palette);
       drawMarqueePanel(canvas, snapshot, palette, resources, kissPicture);
       drawReelStageSkia(canvas, snapshot.reelStage, palette);
