@@ -13,6 +13,7 @@ import {
 } from "@/domain/games/chinchiro/freeze.data";
 import type { PresentationCue, ReelIndex } from "@/domain/games/chinchiro/presentation";
 import type { DiceRoll } from "@/domain/games/chinchiro/rules";
+import type { FreezeDrawRect } from "@/features/games/chinchiro/renderers/slot/drawFreezeSignatureSkia";
 import type { ActiveFreezePresentation } from "@/features/games/chinchiro/renderers/slot/FreezePresentationLayer";
 import { playFreezeAutoStopHaptic } from "@/infrastructure/device/haptics";
 import type { SlotSoundBank } from "@/infrastructure/device/slotAudio";
@@ -20,12 +21,18 @@ import type { SlotSoundBank } from "@/infrastructure/device/slotAudio";
 type FreezeCue = Extract<PresentationCue, { readonly type: "FREEZE" }>;
 type FreezeStageViewRef = RefObject<ComponentRef<typeof View> | null>;
 
+interface StageCaptureResult {
+  readonly image: SkImage | null;
+  readonly bounds: FreezeDrawRect | null;
+}
+
 const SNAPSHOT_TIMEOUT_MS = 250;
 const INITIAL_PULSES: readonly [number, number, number] = [0, 0, 0];
 const AUTO_STOP_ORDERS: readonly (0 | 1 | 2)[] = [0, 1, 2];
 
 export interface UseFreezeOrchestratorParams {
   readonly stageViewRef: FreezeStageViewRef;
+  readonly disabled: boolean;
   readonly reducedMotion: boolean;
   readonly soundBankRef: RefObject<SlotSoundBank | null>;
   readonly onStartSlowRespin: (msPerFace: number) => void;
@@ -37,6 +44,7 @@ export interface FreezeOrchestratorHandle {
   readonly isInputLocked: boolean;
   readonly activeFreeze: ActiveFreezePresentation | null;
   readonly snapshotImage: SkImage | null;
+  readonly stageBounds: FreezeDrawRect | null;
   readonly isAuraActive: boolean;
   readonly stopPulses: readonly [number, number, number];
   readonly startFreezeSequence: (cue: FreezeCue) => void;
@@ -50,27 +58,76 @@ function resolveFreezeSoundDelayMs(pattern: FreezePattern, reducedMotion: boolea
   return FREEZE_PATTERN_TIMELINES[pattern].blackoutMs;
 }
 
-async function captureStageSnapshotSafe(stageViewRef: FreezeStageViewRef): Promise<SkImage | null> {
-  if (!stageViewRef.current) return null;
-  const viewTag = findNodeHandle(stageViewRef.current);
-  if (viewTag === null || viewTag === undefined || viewTag === 0) return null;
+function measureStageBoundsSafe(stageViewRef: FreezeStageViewRef): Promise<FreezeDrawRect | null> {
+  const node = stageViewRef.current;
+  if (!node || typeof node.measureInWindow !== "function") {
+    return Promise.resolve(null);
+  }
+  return new Promise<FreezeDrawRect | null>((resolve) => {
+    let settled = false;
+    const timerId = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(null);
+    }, SNAPSHOT_TIMEOUT_MS);
+    try {
+      node.measureInWindow((x, y, width, height) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timerId);
+        resolve(width > 1 && height > 1 ? { x, y, width, height } : null);
+      });
+    } catch {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timerId);
+        resolve(null);
+      }
+    }
+  });
+}
 
+async function captureStageSnapshotSafe(
+  stageViewRef: FreezeStageViewRef,
+): Promise<StageCaptureResult> {
+  const boundsPromise = measureStageBoundsSafe(stageViewRef);
+  if (!stageViewRef.current) {
+    return { image: null, bounds: await boundsPromise };
+  }
+  const viewTag = findNodeHandle(stageViewRef.current);
+  if (viewTag === null || viewTag === undefined || viewTag === 0) {
+    return { image: null, bounds: await boundsPromise };
+  }
+
+  let timedOut = false;
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  let image: SkImage | null = null;
   try {
-    const capturePromise = makeImageFromView({ current: viewTag });
-    const timeoutPromise = new Promise<null>((resolve) => {
-      timeoutId = setTimeout(() => resolve(null), SNAPSHOT_TIMEOUT_MS);
+    const capturePromise = makeImageFromView({ current: viewTag }).then((img) => {
+      if (timedOut) {
+        img?.dispose();
+        return null;
+      }
+      return img;
     });
-    return await Promise.race([capturePromise, timeoutPromise]);
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timeoutId = setTimeout(() => {
+        timedOut = true;
+        resolve(null);
+      }, SNAPSHOT_TIMEOUT_MS);
+    });
+    image = await Promise.race([capturePromise, timeoutPromise]);
   } catch {
-    return null;
+    image = null;
   } finally {
     if (timeoutId !== null) clearTimeout(timeoutId);
   }
+  return { image, bounds: await boundsPromise };
 }
 
 export function useFreezeOrchestrator({
   stageViewRef,
+  disabled,
   reducedMotion,
   soundBankRef,
   onStartSlowRespin,
@@ -80,6 +137,7 @@ export function useFreezeOrchestrator({
   const [isInputLocked, setIsInputLocked] = useState(false);
   const [activeFreeze, setActiveFreeze] = useState<ActiveFreezePresentation | null>(null);
   const [snapshotImage, setSnapshotImage] = useState<SkImage | null>(null);
+  const [stageBounds, setStageBounds] = useState<FreezeDrawRect | null>(null);
   const [isAuraActive, setIsAuraActive] = useState(false);
   const [stopPulses, setStopPulses] = useState<readonly [number, number, number]>(INITIAL_PULSES);
 
@@ -91,8 +149,20 @@ export function useFreezeOrchestrator({
   const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const hapticCleanupsRef = useRef<Set<() => void>>(new Set());
 
-  const latestRef = useRef({ reducedMotion, onStartSlowRespin, onAutoStopReel, onFinalComplete });
-  latestRef.current = { reducedMotion, onStartSlowRespin, onAutoStopReel, onFinalComplete };
+  const latestRef = useRef({
+    disabled,
+    reducedMotion,
+    onStartSlowRespin,
+    onAutoStopReel,
+    onFinalComplete,
+  });
+  latestRef.current = {
+    disabled,
+    reducedMotion,
+    onStartSlowRespin,
+    onAutoStopReel,
+    onFinalComplete,
+  };
 
   const clearManagedResources = useCallback(() => {
     for (const timerId of timersRef.current) clearTimeout(timerId);
@@ -134,6 +204,20 @@ export function useFreezeOrchestrator({
     };
   }, [clearManagedResources]);
 
+  useEffect(() => {
+    if (!disabled) return;
+    runIdRef.current += 1;
+    clearManagedResources();
+    scheduleRef.current = null;
+    completionEmittedRef.current = true;
+    setIsInputLocked(false);
+    setIsAuraActive(false);
+    setActiveFreeze(null);
+    setSnapshotImage(null);
+    setStageBounds(null);
+    setStopPulses(INITIAL_PULSES);
+  }, [clearManagedResources, disabled]);
+
   const bumpStopPulse = useCallback((reelIndex: ReelIndex) => {
     setStopPulses((prev) => {
       if (reelIndex === 0) return [prev[0] + 1, prev[1], prev[2]];
@@ -143,12 +227,21 @@ export function useFreezeOrchestrator({
   }, []);
 
   const beginFreezeOverlay = useCallback(
-    (cue: FreezeCue, schedule: FreezeAutoStopSchedule, runId: number, captured: SkImage | null) => {
-      if (!mountedRef.current || runIdRef.current !== runId) return;
+    (
+      cue: FreezeCue,
+      schedule: FreezeAutoStopSchedule,
+      runId: number,
+      captured: StageCaptureResult,
+    ) => {
+      if (!mountedRef.current || runIdRef.current !== runId || latestRef.current.disabled) {
+        captured.image?.dispose();
+        return;
+      }
 
       const isReduced = latestRef.current.reducedMotion;
       freezeSeqRef.current += 1;
-      setSnapshotImage(captured);
+      setSnapshotImage(captured.image);
+      setStageBounds(captured.bounds);
       setActiveFreeze({
         id: freezeSeqRef.current,
         pattern: cue.pattern,
@@ -161,21 +254,23 @@ export function useFreezeOrchestrator({
         soundBankRef.current?.play("pinzoro_freeze");
       } else {
         scheduleTimer(soundDelayMs, () => {
-          if (mountedRef.current && runIdRef.current === runId) {
+          if (mountedRef.current && runIdRef.current === runId && !latestRef.current.disabled) {
             soundBankRef.current?.play("pinzoro_freeze");
           }
         });
       }
 
       scheduleTimer(schedule.respinStartDelayMs, () => {
-        if (!mountedRef.current || runIdRef.current !== runId) return;
+        if (!mountedRef.current || runIdRef.current !== runId || latestRef.current.disabled) return;
         setIsAuraActive(true);
         latestRef.current.onStartSlowRespin(cue.respinMsPerFace);
       });
 
       for (const orderIdx of AUTO_STOP_ORDERS) {
         scheduleTimer(schedule.stopDelaysMs[orderIdx], () => {
-          if (!mountedRef.current || runIdRef.current !== runId) return;
+          if (!mountedRef.current || runIdRef.current !== runId || latestRef.current.disabled) {
+            return;
+          }
           bumpStopPulse(orderIdx);
           runManagedHaptic((onDone) => playFreezeAutoStopHaptic(orderIdx, isReduced, onDone));
           soundBankRef.current?.play("stop");
@@ -189,6 +284,7 @@ export function useFreezeOrchestrator({
 
   const startFreezeSequence = useCallback(
     (cue: FreezeCue) => {
+      if (latestRef.current.disabled) return;
       clearManagedResources();
       runIdRef.current += 1;
       const runId = runIdRef.current;
@@ -202,12 +298,13 @@ export function useFreezeOrchestrator({
       setIsAuraActive(false);
       setActiveFreeze(null);
       setSnapshotImage(null);
+      setStageBounds(null);
       setStopPulses(INITIAL_PULSES);
 
       const launch = () => {
-        if (!mountedRef.current || runIdRef.current !== runId) return;
+        if (!mountedRef.current || runIdRef.current !== runId || latestRef.current.disabled) return;
         if (cue.pattern !== "shatter") {
-          beginFreezeOverlay(cue, schedule, runId, null);
+          beginFreezeOverlay(cue, schedule, runId, { image: null, bounds: null });
           return;
         }
         void captureStageSnapshotSafe(stageViewRef).then((captured) => {
@@ -224,15 +321,21 @@ export function useFreezeOrchestrator({
   const dismissActiveFreeze = useCallback(() => {
     setActiveFreeze(null);
     setSnapshotImage(null);
+    setStageBounds(null);
   }, []);
 
   const scheduleFinalCompletion = useCallback(
     (finalDice: DiceRoll) => {
-      if (completionEmittedRef.current) return;
+      if (completionEmittedRef.current || latestRef.current.disabled) return;
       const runId = runIdRef.current;
       const holdMs = scheduleRef.current?.completionHoldMs ?? FREEZE_COMPLETION_HOLD_MS;
       scheduleTimer(holdMs, () => {
-        if (!mountedRef.current || completionEmittedRef.current || runIdRef.current !== runId) {
+        if (
+          !mountedRef.current ||
+          completionEmittedRef.current ||
+          runIdRef.current !== runId ||
+          latestRef.current.disabled
+        ) {
           return;
         }
         completionEmittedRef.current = true;
@@ -241,6 +344,7 @@ export function useFreezeOrchestrator({
         setIsAuraActive(false);
         setActiveFreeze(null);
         setSnapshotImage(null);
+        setStageBounds(null);
         latestRef.current.onFinalComplete(finalDice);
       });
     },
@@ -251,6 +355,7 @@ export function useFreezeOrchestrator({
     isInputLocked,
     activeFreeze,
     snapshotImage,
+    stageBounds,
     isAuraActive,
     stopPulses,
     startFreezeSequence,

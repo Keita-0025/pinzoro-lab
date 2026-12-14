@@ -232,11 +232,11 @@ function tryDrawHipRuntimeShader(
       hipRect.y,
       hipRect.width,
       hipRect.height,
-      0.52,
-      0.52,
-      0.5,
       0.48,
-      0.56,
+      0.36,
+      0.48,
+      0.36,
+      0.54,
       motion.reducedMotion ? 0 : motion.bounceSec,
       0.16 + motion.revealT * 0.84,
       motion.bounceSec > 0 ? Math.exp(-motion.bounceSec * 3.2) * 0.32 : 0,
@@ -262,11 +262,24 @@ function tryDrawHipRuntimeShader(
 
 function drawHipFallbackImage(
   canvas: SkCanvas,
+  width: number,
+  height: number,
   hipRect: FreezeDrawRect,
   hipImage: SkImage,
   motion: HipMotionParams,
 ): void {
   "worklet";
+  drawGlowSkia(
+    canvas,
+    width * 0.5,
+    hipRect.y + hipRect.height * 0.36,
+    width * 0.62,
+    height * 0.38,
+    "#8f1434",
+    0.58 * motion.revealT * motion.endFade,
+    0,
+    BlendMode.Plus,
+  );
   const cx = hipRect.x + hipRect.width * 0.5;
   const cy = hipRect.y + hipRect.height * 0.5;
   const wave = Math.sin(motion.bounceSec * 24) * motion.jiggleAmp;
@@ -287,57 +300,69 @@ function drawHipFallbackImage(
   canvas.restore();
 }
 
+function resolveHipCloseupRect(width: number, height: number): FreezeDrawRect {
+  "worklet";
+  const side = Math.max(width * 1.38, Math.min(width * 1.62, height * 0.88));
+  return {
+    x: (width - side) * 0.5,
+    y: height * 0.5 - side * 0.31,
+    width: side,
+    height: side,
+  };
+}
+
 function drawHipBackdrop(
   canvas: SkCanvas,
   width: number,
   height: number,
+  hipRect: FreezeDrawRect,
   hipImage: SkImage | null,
   hipRuntimeEffect: SkRuntimeEffect | null,
   motion: HipMotionParams,
 ): void {
   "worklet";
-  const side = Math.max(width * 1.16, Math.min(width * 1.38, height * 0.72));
-  const hipRect: FreezeDrawRect = {
-    x: (width - side) * 0.5,
-    y: height * 0.5 - side * 0.44,
-    width: side,
-    height: side,
-  };
-
-  drawGlowSkia(
-    canvas,
-    width * 0.5,
-    height * 0.46,
-    width * 0.62,
-    height * 0.42,
-    "#8f1434",
-    0.58 * motion.revealT * motion.endFade,
-    0,
-    BlendMode.Plus,
-  );
-
   if (hipImage) {
     const rendered =
       hipRuntimeEffect !== null &&
       tryDrawHipRuntimeShader(canvas, width, height, hipRect, hipImage, hipRuntimeEffect, motion);
     if (!rendered) {
-      drawHipFallbackImage(canvas, hipRect, hipImage, motion);
+      drawHipFallbackImage(canvas, width, height, hipRect, hipImage, motion);
     }
+  } else {
+    drawGlowSkia(
+      canvas,
+      width * 0.5,
+      height * 0.46,
+      width * 0.62,
+      height * 0.42,
+      "#8f1434",
+      0.58 * motion.revealT * motion.endFade,
+      0,
+      BlendMode.Plus,
+    );
   }
 
-  const topVig = createLinearShader(0, 0, 0, height * 0.3, ["#020103f5", "#020103a8", "#02010300"]);
-  canvas.drawRect(Skia.XYWHRect(0, 0, width, height * 0.3), makeFillPaint(topVig, motion.endFade));
-  const botTop = height * 0.64;
-  const botVig = createLinearShader(0, botTop, 0, height, [
+  const topFadeEnd = Math.max(height * 0.24, hipRect.y + hipRect.height * 0.2);
+  const topVig = createLinearShader(0, 0, 0, topFadeEnd, ["#020103ff", "#020103cc", "#02010300"]);
+  canvas.drawRect(Skia.XYWHRect(0, 0, width, topFadeEnd), makeFillPaint(topVig, motion.endFade));
+
+  const botStart = Math.max(0, hipRect.y + hipRect.height * 0.38);
+  const botOpaque = Math.min(height, Math.max(botStart + 24, hipRect.y + hipRect.height * 0.475));
+  const botVig = createLinearShader(0, botStart, 0, botOpaque, [
     "#02010300",
-    "#020103d4",
-    "#020103ff",
+    "#020103d8",
     "#020103ff",
   ]);
   canvas.drawRect(
-    Skia.XYWHRect(0, botTop, width, height - botTop),
+    Skia.XYWHRect(0, botStart, width, botOpaque - botStart),
     makeFillPaint(botVig, motion.endFade),
   );
+  if (botOpaque < height) {
+    canvas.drawRect(
+      Skia.XYWHRect(0, botOpaque, width, height - botOpaque),
+      makeFillPaint(PITCH_BLACK, motion.endFade),
+    );
+  }
 }
 
 function buildHipMotionParams(
@@ -387,6 +412,7 @@ export function drawHipSignatureFrame(
 
   const revealEndMs = reducedMotion ? 520 : 1150;
   const sigEndMs = reducedMotion ? 950 : 2250;
+  const hipRect = resolveHipCloseupRect(width, height);
   const motion = buildHipMotionParams(
     elapsedMs,
     blackoutMs,
@@ -395,7 +421,7 @@ export function drawHipSignatureFrame(
     endFade,
     reducedMotion,
   );
-  drawHipBackdrop(canvas, width, height, hipImage, hipRuntimeEffect, motion);
+  drawHipBackdrop(canvas, width, height, hipRect, hipImage, hipRuntimeEffect, motion);
   if (elapsedMs < revealEndMs) return;
 
   const rawSigT = clamp01((elapsedMs - revealEndMs) / Math.max(1, sigEndMs - revealEndMs));
@@ -405,12 +431,13 @@ export function drawHipSignatureFrame(
     reducedMotion || elapsedMs < sigEndMs
       ? 0
       : clamp01((elapsedMs - sigEndMs) / Math.max(1, durationMs - sigEndMs - 140));
-  const sigW = Math.min(width * 0.74, 310);
+  const sigW = Math.min(width * 0.74, 304);
   const sigH = sigW * (SIGNATURE_VIEWBOX.height / SIGNATURE_VIEWBOX.width);
   const bounceOffsetY = reducedMotion ? 0 : Math.sin(motion.bounceSec * 22) * 3.5 * motion.decay;
+  const sigCenterY = hipRect.y + hipRect.height * 0.355;
   const sigRect: FreezeDrawRect = {
     x: width * 0.5 - sigW * 0.5,
-    y: height * 0.47 - sigH * 0.5 + bounceOffsetY,
+    y: sigCenterY - sigH * 0.5 + bounceOffsetY,
     width: sigW,
     height: sigH,
   };

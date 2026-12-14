@@ -114,6 +114,7 @@ export function SlotMachineRenderer({
 
   const freezeOrchestrator = useFreezeOrchestrator({
     stageViewRef,
+    disabled,
     reducedMotion,
     soundBankRef,
     onStartSlowRespin: (msPerFace) => startSlowRespinRef.current(msPerFace),
@@ -276,7 +277,7 @@ export function SlotMachineRenderer({
   );
 
   autoStopReelRef.current = (reelIndex: ReelIndex) => {
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || disabledRef.current) return;
     const current = spinStateRef.current;
     if (current.phase !== "spinning" || current.stoppedReels[reelIndex] !== null) return;
     const result = transitionSlotSpin(current, { type: "REEL_STOP", reelIndex }, spinConfig);
@@ -436,6 +437,7 @@ export function SlotMachineRenderer({
         freeze={freezeOrchestrator.activeFreeze}
         onDismiss={freezeOrchestrator.dismissActiveFreeze}
         snapshotImage={freezeOrchestrator.snapshotImage}
+        stageBounds={freezeOrchestrator.stageBounds}
       />
     </View>
   );

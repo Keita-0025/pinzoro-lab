@@ -15,6 +15,7 @@ import {
 } from "@/features/games/chinchiro/renderers/slot/drawFreezePatternsSkia";
 import { drawShatterFrame } from "@/features/games/chinchiro/renderers/slot/drawFreezeShatterSkia";
 import {
+  type FreezeDrawRect,
   getSharedFreezeSkiaResources,
   getSharedHipFreezeRuntimeEffect,
 } from "@/features/games/chinchiro/renderers/slot/drawFreezeSignatureSkia";
@@ -29,6 +30,7 @@ interface FreezeSkiaCanvasProps {
   readonly height: number;
   readonly reducedMotion: boolean;
   readonly snapshotImage: SkImage | null;
+  readonly stageBounds: FreezeDrawRect | null;
   readonly hipImage: SkImage | null;
 }
 
@@ -40,6 +42,7 @@ export function FreezeSkiaCanvas({
   height,
   reducedMotion,
   snapshotImage,
+  stageBounds,
   hipImage,
 }: FreezeSkiaCanvasProps) {
   const resources = useMemo(() => getSharedFreezeSkiaResources(), []);
@@ -93,6 +96,7 @@ export function FreezeSkiaCanvas({
             durationMs,
             reducedMotion,
             snapshotImage,
+            stageBounds,
           );
           return;
         }
@@ -120,6 +124,7 @@ export function FreezeSkiaCanvas({
     safeH,
     safeW,
     snapshotImage,
+    stageBounds,
   ]);
 
   return (

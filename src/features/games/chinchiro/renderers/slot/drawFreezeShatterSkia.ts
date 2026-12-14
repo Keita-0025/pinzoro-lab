@@ -11,7 +11,10 @@ import {
   makeFillPaint,
   makeStrokePaint,
 } from "@/components/casino/skiaPrimitives";
-import { clamp01 } from "@/features/games/chinchiro/renderers/slot/drawFreezeSignatureSkia";
+import {
+  clamp01,
+  type FreezeDrawRect,
+} from "@/features/games/chinchiro/renderers/slot/drawFreezeSignatureSkia";
 import {
   SHATTER_CRACK_STAGE1_SEGMENTS,
   SHATTER_CRACK_STAGE2_SEGMENTS,
@@ -22,8 +25,7 @@ import {
 
 function drawSnapshotOrFallback(
   canvas: SkCanvas,
-  width: number,
-  height: number,
+  bounds: FreezeDrawRect,
   snapshotImage: SkImage | null,
   alpha: number,
 ): void {
@@ -31,21 +33,8 @@ function drawSnapshotOrFallback(
   if (snapshotImage) {
     const imgW = Math.max(1, snapshotImage.width());
     const imgH = Math.max(1, snapshotImage.height());
-    const imgAspect = imgW / imgH;
-    const dstAspect = width / Math.max(1, height);
-    let srcX = 0;
-    let srcY = 0;
-    let srcW = imgW;
-    let srcH = imgH;
-    if (imgAspect > dstAspect) {
-      srcW = imgH * dstAspect;
-      srcX = (imgW - srcW) * 0.5;
-    } else {
-      srcH = imgW / dstAspect;
-      srcY = (imgH - srcH) * 0.5;
-    }
-    const src = Skia.XYWHRect(srcX, srcY, srcW, srcH);
-    const dst = Skia.XYWHRect(0, 0, width, height);
+    const src = Skia.XYWHRect(0, 0, imgW, imgH);
+    const dst = Skia.XYWHRect(bounds.x, bounds.y, bounds.width, bounds.height);
     const paint = Skia.Paint();
     paint.setAntiAlias(true);
     paint.setAlphaf(clamp01(alpha));
@@ -53,19 +42,32 @@ function drawSnapshotOrFallback(
     return;
   }
 
-  const bgShader = createLinearShader(0, 0, width, height, ["#16040a", "#090104", "#21060f"]);
-  canvas.drawRect(Skia.XYWHRect(0, 0, width, height), makeFillPaint(bgShader, alpha));
-  const inset = Math.min(width, height) * 0.045;
+  const bgShader = createLinearShader(
+    bounds.x,
+    bounds.y,
+    bounds.x + bounds.width,
+    bounds.y + bounds.height,
+    ["#16040a", "#090104", "#21060f"],
+  );
   canvas.drawRect(
-    Skia.XYWHRect(inset, inset, width - inset * 2, height - inset * 2),
+    Skia.XYWHRect(bounds.x, bounds.y, bounds.width, bounds.height),
+    makeFillPaint(bgShader, alpha),
+  );
+  const inset = Math.min(bounds.width, bounds.height) * 0.045;
+  canvas.drawRect(
+    Skia.XYWHRect(
+      bounds.x + inset,
+      bounds.y + inset,
+      bounds.width - inset * 2,
+      bounds.height - inset * 2,
+    ),
     makeStrokePaint("#d4a456", 2.2, alpha * 0.72),
   );
 }
 
 function drawCrackSegments(
   canvas: SkCanvas,
-  width: number,
-  height: number,
+  bounds: FreezeDrawRect,
   segments: readonly ShatterCrackSegment[],
   progress: number,
   alpha: number,
@@ -75,10 +77,10 @@ function drawCrackSegments(
   if (clamped <= 0.001 || alpha <= 0.001) return;
 
   for (const seg of segments) {
-    const x0 = seg[0] * width;
-    const y0 = seg[1] * height;
-    const x1 = x0 + (seg[2] * width - x0) * clamped;
-    const y1 = y0 + (seg[3] * height - y0) * clamped;
+    const x0 = bounds.x + seg[0] * bounds.width;
+    const y0 = bounds.y + seg[1] * bounds.height;
+    const x1 = x0 + (bounds.x + seg[2] * bounds.width - x0) * clamped;
+    const y1 = y0 + (bounds.y + seg[3] * bounds.height - y0) * clamped;
     canvas.drawLine(
       x0,
       y0,
@@ -92,8 +94,7 @@ function drawCrackSegments(
 
 function drawShatterPreBurst(
   canvas: SkCanvas,
-  width: number,
-  height: number,
+  bounds: FreezeDrawRect,
   elapsedMs: number,
   stage2Ms: number,
   burstMs: number,
@@ -111,19 +112,19 @@ function drawShatterPreBurst(
 
   canvas.save();
   canvas.translate(shakeX, shakeY);
-  drawSnapshotOrFallback(canvas, width, height, snapshotImage, 1);
+  drawSnapshotOrFallback(canvas, bounds, snapshotImage, 1);
 
   const stage1T = clamp01(elapsedMs / Math.max(1, stage2Ms * 0.72));
-  drawCrackSegments(canvas, width, height, SHATTER_CRACK_STAGE1_SEGMENTS, stage1T, 0.94);
+  drawCrackSegments(canvas, bounds, SHATTER_CRACK_STAGE1_SEGMENTS, stage1T, 0.94);
 
   if (isStage2) {
     const stage2T = clamp01((elapsedMs - stage2Ms) / Math.max(1, (burstMs - stage2Ms) * 0.7));
-    drawCrackSegments(canvas, width, height, SHATTER_CRACK_STAGE2_SEGMENTS, stage2T, 0.96);
+    drawCrackSegments(canvas, bounds, SHATTER_CRACK_STAGE2_SEGMENTS, stage2T, 0.96);
     const flashT = 1 - clamp01((elapsedMs - stage2Ms) / 140);
     if (flashT > 0.01) {
       const flashAlpha = (reducedMotion ? 0.14 : 0.34) * flashT;
       canvas.drawRect(
-        Skia.XYWHRect(0, 0, width, height),
+        Skia.XYWHRect(bounds.x, bounds.y, bounds.width, bounds.height),
         makeFillPaint("#fff4d8", flashAlpha, BlendMode.Plus),
       );
     }
@@ -134,8 +135,7 @@ function drawShatterPreBurst(
 function drawSingleShard(
   canvas: SkCanvas,
   shard: ShatterShardSpec,
-  width: number,
-  height: number,
+  bounds: FreezeDrawRect,
   burstElapsedSec: number,
   shardAlpha: number,
   reducedMotion: boolean,
@@ -145,14 +145,18 @@ function drawSingleShard(
   const motionScale = reducedMotion ? 0.26 : 1;
   const gravityNorm = reducedMotion ? 0.35 : 1.75;
   const tSec = Math.max(0, burstElapsedSec - shard.delaySec * motionScale);
-  const dx = shard.vx * width * tSec * motionScale;
+  const dx = shard.vx * bounds.width * tSec * motionScale;
   const dy =
-    (shard.vy * tSec + 0.5 * gravityNorm * shard.gravityScale * tSec * tSec) * height * motionScale;
+    (shard.vy * tSec + 0.5 * gravityNorm * shard.gravityScale * tSec * tSec) *
+    bounds.height *
+    motionScale;
   const rotDeg = shard.spinDegPerSec * tSec * (reducedMotion ? 0.14 : 1);
-  const pivotX = shard.cx * width;
-  const pivotY = shard.cy * height;
+  const pivotX = bounds.x + shard.cx * bounds.width;
+  const pivotY = bounds.y + shard.cy * bounds.height;
   const poly: SkPath = Skia.Path.Polygon(
-    shard.points.map(([px, py]) => Skia.Point(px * width, py * height)),
+    shard.points.map(([px, py]) =>
+      Skia.Point(bounds.x + px * bounds.width, bounds.y + py * bounds.height),
+    ),
     true,
   );
 
@@ -162,10 +166,22 @@ function drawSingleShard(
   canvas.translate(-pivotX, -pivotY);
   canvas.save();
   canvas.clipPath(poly, ClipOp.Intersect, true);
-  drawSnapshotOrFallback(canvas, width, height, snapshotImage, shardAlpha);
+  drawSnapshotOrFallback(canvas, bounds, snapshotImage, shardAlpha);
   canvas.restore();
   canvas.drawPath(poly, makeStrokePaint("#fff3d4", 1.5, shardAlpha * 0.85, BlendMode.Plus));
   canvas.restore();
+}
+
+function resolveShatterBounds(
+  width: number,
+  height: number,
+  stageBounds: FreezeDrawRect | null,
+): FreezeDrawRect {
+  "worklet";
+  if (stageBounds && stageBounds.width > 1 && stageBounds.height > 1) {
+    return stageBounds;
+  }
+  return { x: 0, y: 0, width, height };
 }
 
 export function drawShatterFrame(
@@ -176,21 +192,14 @@ export function drawShatterFrame(
   durationMs: number,
   reducedMotion: boolean,
   snapshotImage: SkImage | null,
+  stageBounds: FreezeDrawRect | null,
 ): void {
   "worklet";
+  const bounds = resolveShatterBounds(width, height, stageBounds);
   const stage2Ms = reducedMotion ? 110 : 300;
   const burstMs = reducedMotion ? 220 : 620;
   if (elapsedMs < burstMs) {
-    drawShatterPreBurst(
-      canvas,
-      width,
-      height,
-      elapsedMs,
-      stage2Ms,
-      burstMs,
-      reducedMotion,
-      snapshotImage,
-    );
+    drawShatterPreBurst(canvas, bounds, elapsedMs, stage2Ms, burstMs, reducedMotion, snapshotImage);
     return;
   }
 
@@ -205,8 +214,7 @@ export function drawShatterFrame(
     drawSingleShard(
       canvas,
       shard,
-      width,
-      height,
+      bounds,
       burstElapsedSec,
       shardAlpha,
       reducedMotion,

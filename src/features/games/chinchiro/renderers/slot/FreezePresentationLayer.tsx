@@ -4,6 +4,7 @@ import { type LayoutChangeEvent, StyleSheet, useWindowDimensions, View } from "r
 import { useReducedMotion } from "react-native-reanimated";
 import type { FreezePattern } from "@/domain/games/chinchiro/freeze.data";
 import type { DiceRoll } from "@/domain/games/chinchiro/rules";
+import type { FreezeDrawRect } from "@/features/games/chinchiro/renderers/slot/drawFreezeSignatureSkia";
 import { FreezeSkiaCanvas } from "@/features/games/chinchiro/renderers/slot/FreezeSkiaCanvas";
 import { FullscreenPresentationOverlay } from "@/features/games/chinchiro/renderers/slot/FullscreenPresentationOverlay";
 import { playFreezeHaptic } from "@/infrastructure/device/haptics";
@@ -20,12 +21,14 @@ export interface ActiveFreezePresentation {
 interface FreezePresentationLayerProps {
   readonly freeze: ActiveFreezePresentation | null;
   readonly snapshotImage: SkImage | null;
+  readonly stageBounds: FreezeDrawRect | null;
   readonly onDismiss: () => void;
 }
 
 export function FreezePresentationLayer({
   freeze,
   snapshotImage,
+  stageBounds,
   onDismiss,
 }: FreezePresentationLayerProps) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -74,6 +77,7 @@ export function FreezePresentationLayer({
           presentationKey={freeze.id}
           reducedMotion={reducedMotion}
           snapshotImage={snapshotImage}
+          stageBounds={stageBounds}
           width={width}
         />
       </View>
