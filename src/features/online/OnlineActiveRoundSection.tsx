@@ -83,7 +83,9 @@ function TurnCardContent({
 }
 
 function resolveOnlineTableLabel(activeRound: ActiveRound): string | undefined {
-  if (activeRound.gameType !== "chinchiro") return undefined;
+  if (activeRound.gameType !== "chinchiro" || activeRound.state.phase === "SETTLED") {
+    return undefined;
+  }
   return activeRound.state.phase === "PARENT_TURN" ? "親ターン" : "子ターン";
 }
 
@@ -99,11 +101,11 @@ export function OnlineActiveRoundSection({
   onBlackjackAction,
   onFinishGame,
 }: OnlineActiveRoundSectionProps) {
-  const isActiveChinchiro = !isSettled && activeRound.gameType === "chinchiro";
-  const remainingRolls =
-    activeRound.gameType === "chinchiro"
-      ? activeRound.state.maxRolls - activeRound.state.rollsUsed
-      : undefined;
+  const isActiveChinchiro =
+    !isSettled && activeRound.gameType === "chinchiro" && activeRound.state.phase !== "SETTLED";
+  const remainingRolls = isActiveChinchiro
+    ? activeRound.state.maxRolls - activeRound.state.rollsUsed
+    : undefined;
   const tableLabel = resolveOnlineTableLabel(activeRound);
 
   return (
