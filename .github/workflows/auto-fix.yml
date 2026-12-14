@@ -113,16 +113,7 @@ jobs:
             gh pr comment "$EXISTING_PR" --body "最新の自動修正を反映しました。"
             PR_NUMBER="$EXISTING_PR"
           else
-            PR_BODY=$(cat <<EOF
-## 概要
-Closes #${ISSUE_NUMBER}
-
-${ISSUE_TITLE} に対する Gemini CLI による自動修正です。
-
-## 検証結果
-- \`pnpm format && pnpm verify:all\`：通過済み
-EOF
-)
+            PR_BODY=$(printf "## 概要\nCloses #%s\n\n%s に対する Gemini CLI による自動修正です。\n\n## 検証結果\n- pnpm format && pnpm verify:all：通過済み" "$ISSUE_NUMBER" "$ISSUE_TITLE")
             PR_URL=$(gh pr create \
               --base main \
               --head "$BRANCH" \
