@@ -1,6 +1,14 @@
 import { Canvas, Group, Picture } from "@shopify/react-native-skia";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type LayoutChangeEvent, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  AccessibilityInfo,
+  type LayoutChangeEvent,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
 import { CUTIN_DEFINITIONS } from "@/domain/games/chinchiro/cutin.data";
 import type { PresentationCue, ReelIndex } from "@/domain/games/chinchiro/presentation";
@@ -52,6 +60,20 @@ function toScaledRectStyle(rect: SlotRect, scale: number) {
   };
 }
 
+function announceFinalHandForIos(announcement: string): void {
+  try {
+    if (typeof AccessibilityInfo.announceForAccessibilityWithOptions === "function") {
+      AccessibilityInfo.announceForAccessibilityWithOptions(announcement, { queue: true });
+      return;
+    }
+    if (typeof AccessibilityInfo.announceForAccessibility === "function") {
+      AccessibilityInfo.announceForAccessibility(announcement);
+    }
+  } catch {
+    return;
+  }
+}
+
 export function SlotMachineRenderer({
   disabled,
   allowVita,
@@ -73,6 +95,7 @@ export function SlotMachineRenderer({
   const disabledRef = useRef<boolean>(disabled);
   const soundBankRef = useRef<SlotSoundBank | null>(null);
   const hapticCleanupsRef = useRef<Set<() => void>>(new Set());
+  const announcedSpinRef = useRef<SlotSpinState | null>(null);
 
   spinStateRef.current = spinState;
   cutinQueueCountRef.current = cutinQueue.length;
@@ -140,6 +163,17 @@ export function SlotMachineRenderer({
     spinState.phase === "completed" && spinState.finalHand !== null
       ? `確定結果：${formatHandLabel(spinState.finalHand)}`
       : "";
+
+  useEffect(() => {
+    if (Platform.OS !== "ios" || !mountedRef.current) return;
+    if (finalHandAnnouncement.length === 0) {
+      announcedSpinRef.current = null;
+      return;
+    }
+    if (announcedSpinRef.current === spinState) return;
+    announcedSpinRef.current = spinState;
+    announceFinalHandForIos(finalHandAnnouncement);
+  }, [finalHandAnnouncement, spinState]);
 
   const stageMotion = useSlotStageMotion({
     disabled,

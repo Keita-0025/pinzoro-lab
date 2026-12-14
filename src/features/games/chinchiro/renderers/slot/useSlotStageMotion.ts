@@ -16,7 +16,13 @@ import {
   sampleReelFaceAt,
 } from "@/domain/games/chinchiro/reelClock";
 import type { DieValue } from "@/domain/games/chinchiro/rules";
-import type { TenpaiPairInfo } from "@/domain/games/chinchiro/slotMotion";
+import {
+  createIdlePinzoroFreezeClock,
+  type PinzoroFreezeClockState,
+  startPinzoroFreezeClock,
+  stepPinzoroFreezeClock,
+  type TenpaiPairInfo,
+} from "@/domain/games/chinchiro/slotMotion";
 import { PINZORO_FREEZE_DURATION_MS } from "@/domain/games/chinchiro/slotMotion.data";
 import {
   createSlotFramePicture,
@@ -27,6 +33,7 @@ import type { SlotMarqueePresentation } from "@/features/games/chinchiro/rendere
 
 const INITIAL_SPIN_FACES: readonly [DieValue, DieValue, DieValue] = [1, 3, 5];
 const MAX_FRAME_DELTA_MS = 50;
+const INACTIVE_FREEZE_START_MS = -1;
 
 function resolveSafeDieFace(value: number): DieValue {
   "worklet";
@@ -50,22 +57,15 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
   const resources = useMemo(() => getSharedSlotSkiaResources(), []);
   const { reducedMotion } = sync;
   const [freezeAnimActive, setFreezeAnimActive] = useState(false);
-  const freezeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearFreezeTimer = useCallback(() => {
-    if (freezeTimerRef.current !== null) {
-      clearTimeout(freezeTimerRef.current);
-      freezeTimerRef.current = null;
-    }
-  }, []);
+  const mountedRef = useRef(true);
+  const freezeGenerationRef = useRef(0);
 
   useEffect(() => {
-    if (reducedMotion) {
-      clearFreezeTimer();
-      setFreezeAnimActive(false);
-    }
-    return clearFreezeTimer;
-  }, [clearFreezeTimer, reducedMotion]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const clockMsShared = useSharedValue(0);
   const ambientSecShared = useSharedValue(0);
@@ -80,7 +80,8 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
   const bounceStart2 = useSharedValue<number>(0);
   const leverPulledAtShared = useSharedValue<number>(0);
   const vitaTriggeredAtShared = useSharedValue<number>(0);
-  const pinzoroFreezeAtShared = useSharedValue<number>(0);
+  const pinzoroFreezeAtShared = useSharedValue<number>(INACTIVE_FREEZE_START_MS);
+  const freezeClockShared = useSharedValue<PinzoroFreezeClockState>(createIdlePinzoroFreezeClock());
 
   const isSpinningShared = useSharedValue<boolean>(false);
   const canStopReelsShared = useSharedValue<boolean>(false);
@@ -107,6 +108,21 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
     () => [bounceStart0, bounceStart1, bounceStart2],
     [bounceStart0, bounceStart1, bounceStart2],
   );
+
+  useEffect(() => {
+    if (!reducedMotion) return;
+    freezeGenerationRef.current += 1;
+    setFreezeAnimActive(false);
+    scheduleOnUI(() => {
+      pinzoroFreezeAtShared.value = INACTIVE_FREEZE_START_MS;
+      freezeClockShared.value = createIdlePinzoroFreezeClock();
+    });
+  }, [freezeClockShared, pinzoroFreezeAtShared, reducedMotion]);
+
+  const completeFreezeOnJS = useCallback((generation: number) => {
+    if (!mountedRef.current || freezeGenerationRef.current !== generation) return;
+    setFreezeAnimActive(false);
+  }, []);
 
   useEffect(() => {
     const {
@@ -162,13 +178,31 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
       if (!reducedMotion) {
         ambientSecShared.value += clampedDelta * 0.001;
       }
+      const currentFreeze = freezeClockShared.value;
+      if (currentFreeze.phase !== "idle") {
+        const nextFreeze = stepPinzoroFreezeClock(currentFreeze, clampedDelta);
+        freezeClockShared.value = nextFreeze.state;
+        if (nextFreeze.shouldClearFreezeStart) {
+          pinzoroFreezeAtShared.value = INACTIVE_FREEZE_START_MS;
+        }
+        if (nextFreeze.completedGeneration !== null) {
+          scheduleOnRN(completeFreezeOnJS, nextFreeze.completedGeneration);
+        }
+      }
     },
-    [ambientSecShared, clockMsShared, reducedMotion],
+    [
+      ambientSecShared,
+      clockMsShared,
+      completeFreezeOnJS,
+      freezeClockShared,
+      pinzoroFreezeAtShared,
+      reducedMotion,
+    ],
   );
 
   const shouldRunClock =
     freezeAnimActive || (!sync.disabled && (sync.isSpinning || !reducedMotion));
-  const frameCallback = useFrameCallback(handleFrame, shouldRunClock);
+  const frameCallback = useFrameCallback(handleFrame, false);
   useEffect(() => {
     frameCallback.setActive(shouldRunClock);
   }, [frameCallback, shouldRunClock]);
@@ -222,33 +256,40 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
   );
 
   const markLeverPulledOnUI = useCallback(() => {
-    clearFreezeTimer();
+    freezeGenerationRef.current += 1;
     setFreezeAnimActive(false);
     scheduleOnUI(() => {
       leverPulledAtShared.value = clockMsShared.value;
-      pinzoroFreezeAtShared.value = 0;
+      pinzoroFreezeAtShared.value = INACTIVE_FREEZE_START_MS;
+      freezeClockShared.value = createIdlePinzoroFreezeClock();
       vitaTriggeredAtShared.value = 0;
     });
   }, [
-    clearFreezeTimer,
     clockMsShared,
+    freezeClockShared,
     leverPulledAtShared,
     pinzoroFreezeAtShared,
     vitaTriggeredAtShared,
   ]);
 
   const markPinzoroFreezeOnUI = useCallback(() => {
+    if (reducedMotion || PINZORO_FREEZE_DURATION_MS <= 0) {
+      freezeGenerationRef.current += 1;
+      setFreezeAnimActive(false);
+      scheduleOnUI(() => {
+        pinzoroFreezeAtShared.value = INACTIVE_FREEZE_START_MS;
+        freezeClockShared.value = createIdlePinzoroFreezeClock();
+      });
+      return;
+    }
+    const nextGeneration = freezeGenerationRef.current + 1;
+    freezeGenerationRef.current = nextGeneration;
+    setFreezeAnimActive(true);
     scheduleOnUI(() => {
       pinzoroFreezeAtShared.value = clockMsShared.value;
+      freezeClockShared.value = startPinzoroFreezeClock(nextGeneration, PINZORO_FREEZE_DURATION_MS);
     });
-    if (reducedMotion) return;
-    clearFreezeTimer();
-    setFreezeAnimActive(true);
-    freezeTimerRef.current = setTimeout(() => {
-      freezeTimerRef.current = null;
-      setFreezeAnimActive(false);
-    }, PINZORO_FREEZE_DURATION_MS + 100);
-  }, [clearFreezeTimer, clockMsShared, pinzoroFreezeAtShared, reducedMotion]);
+  }, [clockMsShared, freezeClockShared, pinzoroFreezeAtShared, reducedMotion]);
 
   const sampleAndLockVitaReelOnUI = useCallback(
     (reelIndex: ReelIndex, onSampled: (idx: ReelIndex, face: DieValue) => void) => {
