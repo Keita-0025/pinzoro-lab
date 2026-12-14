@@ -1,0 +1,354 @@
+name: EAS Build Preview
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - "db/**"
+  workflow_dispatch:
+    inputs:
+      force_build:
+        description: "既存リリースがある場合でも強制的に再ビルドする"
+        required: false
+        default: false
+        type: boolean
+      platform:
+        description: "ビルド対象プラットフォーム"
+        required: false
+        default: android
+        type: choice
+        options:
+          - android
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eas-build-preview-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  detect-fingerprint:
+    name: Detect Native Fingerprint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      common_fingerprint: ${{ steps.fingerprint.outputs.common_fingerprint }}
+      android_fingerprint: ${{ steps.fingerprint.outputs.android_fingerprint }}
+      android_release_tag: ${{ steps.fingerprint.outputs.android_release_tag }}
+      needs_android_build: ${{ steps.fingerprint.outputs.needs_android_build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Compute fingerprint and check existing releases
+        id: fingerprint
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE_BUILD: ${{ inputs.force_build == true }}
+          TARGET_PLATFORM: ${{ inputs.platform || 'all' }}
+        run: |
+          set -euo pipefail
+
+          COMMON_FP=$(node -e 'require("@expo/fingerprint").createFingerprintAsync(process.cwd()).then((r) => console.log(r.hash))')
+          ANDROID_FP=$(node -e 'require("@expo/fingerprint").createFingerprintAsync(process.cwd(), { platforms: ["android"], ignorePaths: ["android/**/*", "ios/**/*"] }).then((r) => console.log(r.hash))')
+
+          if ! printf '%s' "$COMMON_FP" | grep -Eq '^[0-9a-zA-Z_-]+$'; then
+            echo "::error::Invalid common fingerprint hash: ${COMMON_FP}" >&2
+            exit 1
+          fi
+          if ! printf '%s' "$ANDROID_FP" | grep -Eq '^[0-9a-zA-Z_-]+$'; then
+            echo "::error::Invalid Android fingerprint hash: ${ANDROID_FP}" >&2
+            exit 1
+          fi
+
+          ANDROID_TAG="preview-android-${ANDROID_FP}"
+          NEEDS_ANDROID_BUILD=false
+          ANDROID_STATUS=""
+          RELEASE_URL=""
+
+          if [ "$TARGET_PLATFORM" = "android" ] || [ "$TARGET_PLATFORM" = "all" ]; then
+            RELEASE_ERR_FILE="${RUNNER_TEMP}/gh-release-view.err"
+            if RELEASE_JSON=$(gh release view "$ANDROID_TAG" --json assets,url 2>"$RELEASE_ERR_FILE"); then
+              RELEASE_URL=$(printf '%s' "$RELEASE_JSON" | jq -r '.url // ""')
+              HAS_APK=$(printf '%s' "$RELEASE_JSON" | jq -r '[.assets[]? | select(.name == "pinzoro-lab-preview.apk" and .state == "uploaded" and ((.size // 0) > 0))] | length > 0')
+            else
+              ERR_MSG=$(cat "$RELEASE_ERR_FILE")
+              if printf '%s' "$ERR_MSG" | grep -qi "release not found"; then
+                HAS_APK=false
+              else
+                echo "::error::Failed to inspect GitHub Release ${ANDROID_TAG}: ${ERR_MSG}" >&2
+                exit 1
+              fi
+            fi
+
+            if [ "$FORCE_BUILD" = "true" ]; then
+              NEEDS_ANDROID_BUILD=true
+              ANDROID_STATUS="強制ビルド指定（force_build=true）のためビルドを実行"
+            elif [ "$HAS_APK" = "true" ]; then
+              NEEDS_ANDROID_BUILD=false
+              ANDROID_STATUS="既存リリースに APK が存在するためスキップ（JS変更は EAS Update Preview で OTA 配信）"
+            else
+              NEEDS_ANDROID_BUILD=true
+              ANDROID_STATUS="該当 fingerprint の APK リリースが未作成のためビルドを実行"
+            fi
+          else
+            NEEDS_ANDROID_BUILD=false
+            ANDROID_STATUS="対象プラットフォーム外（platform=${TARGET_PLATFORM}）のためスキップ"
+          fi
+
+          {
+            echo "common_fingerprint=${COMMON_FP}"
+            echo "android_fingerprint=${ANDROID_FP}"
+            echo "android_release_tag=${ANDROID_TAG}"
+            echo "needs_android_build=${NEEDS_ANDROID_BUILD}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Native Fingerprint Detection"
+            echo "| Item | Value |"
+            echo "|---|---|"
+            echo "| Target Platform | \`${TARGET_PLATFORM}\` |"
+            echo "| Force Build | \`${FORCE_BUILD}\` |"
+            echo "| Common Fingerprint | \`${COMMON_FP}\` |"
+            echo "| Android Fingerprint (runtimeVersion) | \`${ANDROID_FP}\` |"
+            echo "| Android Release Tag | \`${ANDROID_TAG}\` |"
+            echo "| Needs Android Build | \`${NEEDS_ANDROID_BUILD}\` |"
+            echo "| Android Decision | ${ANDROID_STATUS} |"
+            if [ -n "$RELEASE_URL" ]; then
+              echo "| Existing Android Release | ${RELEASE_URL} |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-android:
+    name: Build Android Preview APK
+    needs: detect-fingerprint
+    if: needs.detect-fingerprint.outputs.needs_android_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configure Android SDK
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_DIR" ]; then
+            echo "::error::Android SDK directory not found at ${SDK_DIR}" >&2
+            exit 1
+          fi
+          {
+            echo "ANDROID_HOME=${SDK_DIR}"
+            echo "ANDROID_SDK_ROOT=${SDK_DIR}"
+          } >> "$GITHUB_ENV"
+          {
+            echo "${SDK_DIR}/platform-tools"
+            echo "${SDK_DIR}/cmdline-tools/latest/bin"
+          } >> "$GITHUB_PATH"
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ runner.os }}-${{ needs.detect-fingerprint.outputs.android_fingerprint }}
+          restore-keys: |
+            gradle-android-${{ runner.os }}-
+
+      - uses: expo/expo-github-action@v9
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare Android signing credentials
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EXPO_TOKEN_SET: ${{ secrets.EXPO_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EXPO_TOKEN_SET" != "true" ]; then
+            echo "::error::EXPO_TOKEN secret is required for eas build --local." >&2
+            exit 1
+          fi
+
+          MISSING=()
+          PRESENT_COUNT=0
+          for NAME in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -n "${!NAME:-}" ]; then
+              PRESENT_COUNT=$((PRESENT_COUNT + 1))
+            else
+              MISSING+=("$NAME")
+            fi
+          done
+
+          if [ "$PRESENT_COUNT" -eq 4 ]; then
+            umask 077
+            KEYSTORE_PATH="${RUNNER_TEMP}/android-preview.keystore"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
+            if [ ! -s "$KEYSTORE_PATH" ]; then
+              echo "::error::Decoded Android keystore file is empty." >&2
+              exit 1
+            fi
+
+            keytool -list -keystore "$KEYSTORE_PATH" -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" >/dev/null
+
+            KEYSTORE_PATH="$KEYSTORE_PATH" node -e '
+              const fs = require("node:fs");
+              const credentials = {
+                android: {
+                  keystore: {
+                    keystorePath: process.env.KEYSTORE_PATH,
+                    keystorePassword: process.env.ANDROID_KEYSTORE_PASSWORD,
+                    keyAlias: process.env.ANDROID_KEY_ALIAS,
+                    keyPassword: process.env.ANDROID_KEY_PASSWORD,
+                  },
+                },
+              };
+              fs.writeFileSync("credentials.json", JSON.stringify(credentials, null, 2) + "\n", { mode: 0o600 });
+            '
+
+            cp eas.json "${RUNNER_TEMP}/eas.json.bak"
+            node -e '
+              const fs = require("node:fs");
+              const config = JSON.parse(fs.readFileSync("eas.json", "utf8"));
+              config.build = config.build || {};
+              config.build.preview = config.build.preview || {};
+              config.build.preview.android = config.build.preview.android || {};
+              config.build.preview.android.credentialsSource = "local";
+              fs.writeFileSync("eas.json", JSON.stringify(config, null, 2) + "\n");
+            '
+
+            echo "mode=local" >> "$GITHUB_OUTPUT"
+          elif [ "$PRESENT_COUNT" -gt 0 ]; then
+            echo "::error::Incomplete Android local signing secrets. Missing: ${MISSING[*]}" >&2
+            exit 1
+          else
+            echo "mode=remote" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Android Preview APK locally
+        id: build_apk
+        env:
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+        run: |
+          set -euo pipefail
+
+          BUILD_LOG="${RUNNER_TEMP}/eas-build-android.log"
+          set +e
+          eas build --platform android --profile preview --local --non-interactive --output ./pinzoro-lab-preview.apk 2>&1 | tee "$BUILD_LOG"
+          BUILD_EXIT=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$BUILD_EXIT" -ne 0 ]; then
+            if [ "$SIGNING_MODE" = "remote" ] && grep -Eqi 'keystore|credentials are not set up|non-interactive' "$BUILD_LOG"; then
+              {
+                echo "### Android Preview Build Failed (Keystore 未登録)"
+                echo "EAS リモート管理の Android Keystore が \`preview\` プロファイルに未登録のため、非対話ビルドを完了できませんでした。"
+                echo ""
+                echo "初回のみローカル端末で以下を実行して Keystore を作成してください（作成後はこのワークフローを再実行すれば自動署名されます）："
+                echo ""
+                echo '```bash'
+                echo "npx eas-cli credentials -p android"
+                echo '```'
+                echo ""
+                echo "あるいは GitHub Secrets に \`ANDROID_KEYSTORE_BASE64\`・\`ANDROID_KEYSTORE_PASSWORD\`・\`ANDROID_KEY_ALIAS\`・\`ANDROID_KEY_PASSWORD\` の4つを登録してローカル署名へ切り替えることもできます。"
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            exit "$BUILD_EXIT"
+          fi
+
+          if [ ! -s ./pinzoro-lab-preview.apk ]; then
+            echo "::error::Expected APK output ./pinzoro-lab-preview.apk was not created." >&2
+            exit 1
+          fi
+
+      - name: Cleanup temporary signing files
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -f credentials.json "${RUNNER_TEMP}/android-preview.keystore"
+          if [ -f "${RUNNER_TEMP}/eas.json.bak" ]; then
+            mv -f "${RUNNER_TEMP}/eas.json.bak" eas.json
+          fi
+
+      - name: Publish APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANDROID_FINGERPRINT: ${{ needs.detect-fingerprint.outputs.android_fingerprint }}
+          COMMON_FINGERPRINT: ${{ needs.detect-fingerprint.outputs.common_fingerprint }}
+          RELEASE_TAG: ${{ needs.detect-fingerprint.outputs.android_release_tag }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          APK_PATH="./pinzoro-lab-preview.apk"
+          SHORT_FP="${ANDROID_FINGERPRINT:0:12}"
+          RELEASE_TITLE="Android Preview (${SHORT_FP})"
+          RELEASE_NOTES=$(printf "Android Preview APK（GitHub Actions ローカルビルド / EAS ビルド枠 0 消費）\n\n- **runtimeVersion (Android fingerprint)**: \`%s\`\n- **Common fingerprint**: \`%s\`\n- **Channel / Profile**: \`preview\`\n- **Signing**: \`%s\`\n- **Commit**: \`%s\`\n\n以降の JS のみの変更は \`EAS Update Preview\` により OTA 自動配信されます。" "$ANDROID_FINGERPRINT" "$COMMON_FINGERPRINT" "$SIGNING_MODE" "$COMMIT_SHA")
+
+          RELEASE_ERR_FILE="${RUNNER_TEMP}/gh-release-publish-check.err"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>"$RELEASE_ERR_FILE"; then
+            gh release upload "$RELEASE_TAG" "$APK_PATH" --clobber
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES"
+          else
+            ERR_MSG=$(cat "$RELEASE_ERR_FILE")
+            if printf '%s' "$ERR_MSG" | grep -qi "release not found"; then
+              gh release create "$RELEASE_TAG" "$APK_PATH" \
+                --prerelease \
+                --target "$COMMIT_SHA" \
+                --title "$RELEASE_TITLE" \
+                --notes "$RELEASE_NOTES"
+            else
+              echo "::error::Failed to inspect GitHub Release ${RELEASE_TAG}: ${ERR_MSG}" >&2
+              exit 1
+            fi
+          fi
+
+          RELEASE_JSON=$(gh release view "$RELEASE_TAG" --json url,assets)
+          RELEASE_URL=$(printf '%s' "$RELEASE_JSON" | jq -r '.url')
+          APK_URL=$(printf '%s' "$RELEASE_JSON" | jq -r 'first(.assets[] | select(.name == "pinzoro-lab-preview.apk") | .url) // ""')
+
+          {
+            echo "### Android Preview APK Published"
+            echo "| Item | Value |"
+            echo "|---|---|"
+            echo "| Platform | \`android\` |"
+            echo "| Profile / Channel | \`preview\` |"
+            echo "| runtimeVersion (Android fingerprint) | \`${ANDROID_FINGERPRINT}\` |"
+            echo "| Signing Mode | \`${SIGNING_MODE}\` |"
+            echo "| Release | ${RELEASE_URL} |"
+            echo "| APK Download | ${APK_URL} |"
+          } >> "$GITHUB_STEP_SUMMARY"
