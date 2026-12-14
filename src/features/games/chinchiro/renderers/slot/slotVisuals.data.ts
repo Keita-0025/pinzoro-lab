@@ -114,15 +114,3 @@ export const CHAMPAGNE_BUBBLE_SEEDS: readonly SlotParticleSeed[] = Array.from(
     goldTone: index % 2 === 0,
   }),
 );
-
-export const FIREWORK_BURST_SEEDS: readonly {
-  readonly angleRad: number;
-  readonly speed: number;
-  readonly size: number;
-  readonly bright: boolean;
-}[] = Array.from({ length: 32 }, (_, index) => ({
-  angleRad: (index / 32) * Math.PI * 2 + (index % 3) * 0.08,
-  speed: 130 + ((index * 29) % 150),
-  size: 2.5 + (index % 4) * 1.3,
-  bright: index % 2 === 0,
-}));

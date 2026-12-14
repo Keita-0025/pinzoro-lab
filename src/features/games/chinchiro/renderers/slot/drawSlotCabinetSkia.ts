@@ -30,7 +30,6 @@ import {
 } from "@/domain/games/chinchiro/slotMotion.data";
 import { drawKissMarkPlacement } from "@/features/games/chinchiro/renderers/slot/drawKissMarkSkia";
 import {
-  drawPinzoroFreezeOverlay,
   drawVipLoungeAmbientEffects,
   drawVipLoungeStaticBackdrop,
 } from "@/features/games/chinchiro/renderers/slot/drawSlotBackdropSkia";
@@ -82,7 +81,6 @@ export interface SlotFrameSnapshot {
   readonly marqueeEyebrow: string;
   readonly marqueeHeadline: string;
   readonly hasTopPill: boolean;
-  readonly pinzoroFreezeStartMs: number;
 }
 
 let cachedSlotFonts: SlotSkiaFonts | null = null;
@@ -417,12 +415,6 @@ export function createSlotDynamicFramePicture(
       drawReelStageSkia(canvas, snapshot.reelStage, palette);
       drawMidStripDynamicSkia(canvas, snapshot.controls, palette, fonts.microLabelFont);
       drawButtonDeckDynamicSkia(canvas, snapshot.controls, palette);
-      drawPinzoroFreezeOverlay(
-        canvas,
-        snapshot.reelStage.clockMs,
-        snapshot.pinzoroFreezeStartMs,
-        snapshot.reelStage.reducedMotion,
-      );
     },
     { width: SLOT_CANVAS_WIDTH, height: SLOT_CANVAS_HEIGHT },
   );
