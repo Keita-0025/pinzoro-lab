@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useRef } from "react";
-import { Modal, Pressable, StyleSheet } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { Modal, Pressable, StyleSheet, View } from "react-native";
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -18,6 +18,7 @@ interface FullscreenPresentationOverlayProps {
   readonly presentationKey: number;
   readonly inputGuardMs?: number;
   readonly allowSkip?: boolean;
+  readonly fadeInMs?: number;
   readonly onDismiss: () => void;
   readonly accessibilityLabel: string;
   readonly children: ReactNode;
@@ -30,6 +31,7 @@ export function FullscreenPresentationOverlay({
   presentationKey,
   inputGuardMs = CUTIN_INPUT_GUARD_MS,
   allowSkip,
+  fadeInMs = 110,
   onDismiss,
   accessibilityLabel,
   children,
@@ -41,7 +43,9 @@ export function FullscreenPresentationOverlay({
   const onDismissRef = useRef(onDismiss);
   const opacityShared = useSharedValue(0);
 
-  onDismissRef.current = onDismiss;
+  useLayoutEffect(() => {
+    onDismissRef.current = onDismiss;
+  }, [onDismiss]);
 
   const finishOnce = useCallback(() => {
     if (dismissedRef.current) return;
@@ -60,9 +64,10 @@ export function FullscreenPresentationOverlay({
 
     guardElapsedRef.current = inputGuardMs <= 0;
     dismissedRef.current = false;
-    opacityShared.value = reducedMotion ? 1 : 0;
-    if (!reducedMotion) {
-      opacityShared.value = withTiming(1, { duration: 110 });
+    const skipFadeIn = reducedMotion || fadeInMs <= 0;
+    opacityShared.value = skipFadeIn ? 1 : 0;
+    if (!skipFadeIn) {
+      opacityShared.value = withTiming(1, { duration: fadeInMs });
     }
 
     const guardTimer =
@@ -87,6 +92,7 @@ export function FullscreenPresentationOverlay({
     };
   }, [
     durationMs,
+    fadeInMs,
     finishOnce,
     inputGuardMs,
     opacityShared,
@@ -116,17 +122,26 @@ export function FullscreenPresentationOverlay({
       visible={visible}
     >
       <Animated.View style={[styles.root, containerStyle]}>
-        <Pressable
-          accessibilityHint={
-            effectiveAllowSkip ? "タップすると演出をスキップします" : "演出の終了を待っています"
-          }
-          accessibilityLabel={accessibilityLabel}
-          accessibilityRole="button"
-          onPress={handleSkipRequest}
-          style={styles.pressable}
-        >
-          {children}
-        </Pressable>
+        {effectiveAllowSkip ? (
+          <Pressable
+            accessibilityHint="タップすると演出をスキップします"
+            accessibilityLabel={accessibilityLabel}
+            accessibilityRole="button"
+            onPress={handleSkipRequest}
+            style={styles.content}
+          >
+            {children}
+          </Pressable>
+        ) : (
+          <View
+            accessibilityLabel={accessibilityLabel}
+            accessibilityLiveRegion="polite"
+            accessible
+            style={styles.content}
+          >
+            {children}
+          </View>
+        )}
       </Animated.View>
     </Modal>
   );
@@ -136,7 +151,7 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
-  pressable: {
+  content: {
     flex: 1,
   },
 });

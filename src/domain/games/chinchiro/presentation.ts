@@ -4,6 +4,11 @@ import {
   type CutinTiming,
   DEFAULT_VITA_MS_PER_FACE,
 } from "@/domain/games/chinchiro/cutin.data";
+import {
+  FREEZE_RESPIN_MS_PER_FACE,
+  type FreezePattern,
+  type FreezeTiming,
+} from "@/domain/games/chinchiro/freeze.data";
 import { detectReach, type ReachType } from "@/domain/games/chinchiro/probability";
 import type { ChinchiroHand, DiceRoll, DieValue } from "@/domain/games/chinchiro/rules";
 
@@ -12,7 +17,14 @@ export type ReelRespinReason = "reversal" | "upgrade" | "freeze_override";
 export type VitaRuleMode = "hit" | "avoid";
 
 export type PresentationCue =
-  | { readonly type: "FREEZE" }
+  | {
+      readonly type: "FREEZE";
+      readonly pattern: FreezePattern;
+      readonly timing: FreezeTiming;
+      readonly targetDice: DiceRoll;
+      readonly silentDelayMs: number;
+      readonly respinMsPerFace: number;
+    }
   | {
       readonly type: "REEL_STOP";
       readonly reelIndex: ReelIndex;
@@ -45,6 +57,7 @@ export type PresentationCue =
       readonly reelIndices: readonly ReelIndex[];
       readonly reason: ReelRespinReason;
       readonly nextPlannedDice: DiceRoll;
+      readonly msPerFace?: number;
     }
   | { readonly type: "HAND_BANNER"; readonly hand: ChinchiroHand };
 
@@ -138,7 +151,14 @@ export function buildPresentationPlan(
   const reach = detectReach(dice[0], dice[1]);
 
   if (options.triggerFreeze && hand.kind === "PINZORO") {
-    cues.push({ type: "FREEZE" });
+    cues.push({
+      type: "FREEZE",
+      pattern: "signature_kiss",
+      timing: "spin_start",
+      targetDice: dice,
+      silentDelayMs: 0,
+      respinMsPerFace: FREEZE_RESPIN_MS_PER_FACE,
+    });
   }
 
   cues.push({ type: "REEL_STOP", reelIndex: 0, value: dice[0], stopOrderIndex: 0 });

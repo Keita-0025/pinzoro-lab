@@ -1,5 +1,6 @@
 import * as Haptics from "expo-haptics";
 import type { CutinKind } from "@/domain/games/chinchiro/cutin.data";
+import type { FreezePattern } from "@/domain/games/chinchiro/freeze.data";
 
 type HapticAction =
   | { readonly kind: "impact"; readonly style: Haptics.ImpactFeedbackStyle }
@@ -80,6 +81,30 @@ const CUTIN_HAPTIC_PATTERNS: Readonly<Record<CutinKind, readonly HapticStep[]>> 
     { delayMs: 330, action: NOTIFY_ERROR },
   ],
 };
+
+const FREEZE_HAPTIC_PATTERNS: Readonly<Record<FreezePattern, readonly HapticStep[]>> = {
+  signature_kiss: [
+    { delayMs: 260, action: IMPACT_LIGHT },
+    { delayMs: 620, action: IMPACT_MEDIUM },
+    { delayMs: 1620, action: IMPACT_HEAVY },
+    { delayMs: 2050, action: IMPACT_MEDIUM },
+  ],
+  shatter: [
+    { delayMs: 0, action: IMPACT_HEAVY },
+    { delayMs: 310, action: IMPACT_HEAVY },
+    { delayMs: 620, action: IMPACT_HEAVY },
+    { delayMs: 730, action: IMPACT_MEDIUM },
+    { delayMs: 850, action: IMPACT_LIGHT },
+  ],
+  hip_signature: [
+    { delayMs: 650, action: IMPACT_MEDIUM },
+    { delayMs: 1180, action: IMPACT_LIGHT },
+    { delayMs: 2240, action: IMPACT_HEAVY },
+    { delayMs: 2365, action: IMPACT_MEDIUM },
+  ],
+};
+
+const FREEZE_REDUCED_HAPTIC_STEPS: readonly HapticStep[] = [{ delayMs: 0, action: IMPACT_MEDIUM }];
 
 function triggerHapticAction(action: HapticAction): void {
   if (action.kind === "impact") {
@@ -175,13 +200,32 @@ export function playVitaMissHaptic(): void {
   triggerHapticAction(NOTIFY_ERROR);
 }
 
-export function playPinzoroFreezeHaptic(onComplete?: () => void): () => void {
+export function playFreezeHaptic(
+  pattern: FreezePattern,
+  reducedMotion: boolean,
+  onComplete?: () => void,
+): () => void {
+  return scheduleHapticSteps(
+    reducedMotion ? FREEZE_REDUCED_HAPTIC_STEPS : FREEZE_HAPTIC_PATTERNS[pattern],
+    onComplete,
+  );
+}
+
+export function playFreezeAutoStopHaptic(
+  stopOrderIndex: 0 | 1 | 2,
+  reducedMotion: boolean,
+  onComplete?: () => void,
+): () => void {
+  if (stopOrderIndex === 0 || stopOrderIndex === 1) {
+    return scheduleHapticSteps([{ delayMs: 0, action: IMPACT_MEDIUM }], onComplete);
+  }
+  if (reducedMotion) {
+    return scheduleHapticSteps([{ delayMs: 0, action: NOTIFY_SUCCESS }], onComplete);
+  }
   return scheduleHapticSteps(
     [
       { delayMs: 0, action: IMPACT_HEAVY },
-      { delayMs: 110, action: IMPACT_HEAVY },
-      { delayMs: 240, action: NOTIFY_SUCCESS },
-      { delayMs: 400, action: IMPACT_HEAVY },
+      { delayMs: 130, action: NOTIFY_SUCCESS },
     ],
     onComplete,
   );

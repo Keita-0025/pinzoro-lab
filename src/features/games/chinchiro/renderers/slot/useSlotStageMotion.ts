@@ -243,7 +243,11 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
   }, [frameCallback, shouldRunClock]);
 
   const restartReelsOnUI = useCallback(
-    (indices: readonly ReelIndex[], useStaggeredStart = false) => {
+    (
+      indices: readonly ReelIndex[],
+      useStaggeredStart = false,
+      msPerFace = NORMAL_REEL_MS_PER_FACE,
+    ) => {
       for (const idx of indices) {
         const motionShared = reelMotions[idx];
         const lockShared = reelLocks[idx];
@@ -252,11 +256,7 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
         const staggeredFace = INITIAL_SPIN_FACES[idx];
         scheduleOnUI(() => {
           const baseFace = useStaggeredStart ? staggeredFace : resolveSafeDieFace(lockShared.value);
-          motionShared.value = createReelMotion(
-            baseFace,
-            clockMsShared.value,
-            NORMAL_REEL_MS_PER_FACE,
-          );
+          motionShared.value = createReelMotion(baseFace, clockMsShared.value, msPerFace);
           lockShared.value = 0;
           bounceShared.value = 0;
         });

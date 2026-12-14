@@ -30,6 +30,23 @@ function createSeededRng(seed: number): Rng {
   };
 }
 
+function completeFrozenAutoStop(
+  state: SlotSpinState,
+  config: SlotSpinConfig,
+  rng: Rng,
+): SlotSpinState {
+  let current = state;
+  for (const reelIndex of [0, 1, 2] as const) {
+    ({ state: current } = transitionSlotSpin(
+      current,
+      { type: "REEL_STOP", reelIndex },
+      config,
+      rng,
+    ));
+  }
+  return current;
+}
+
 function runOrder(
   order: readonly [ReelIndex, ReelIndex, ReelIndex],
   config: SlotSpinConfig,
@@ -42,8 +59,12 @@ function runOrder(
     config,
     rng,
   );
+  if (state.freeze.triggered) return completeFrozenAutoStop(state, config, rng);
   for (const reelIndex of order) {
     ({ state } = transitionSlotSpin(state, { type: "REEL_STOP", reelIndex }, config, rng));
+    if (state.freeze.triggered && state.stopOrder.length === 0) {
+      return completeFrozenAutoStop(state, config, rng);
+    }
   }
   return state;
 }
@@ -68,11 +89,17 @@ describe("slotSession free stop order and 40% vita cap", () => {
       for (const order of ALL_STOP_ORDERS) {
         const result = runOrder(order, config, seed);
         expect(result.phase).toBe("completed");
-        expect(result.stopOrder).toEqual(order);
+        expect(result.freeze).toEqual(baseline.freeze);
+        if (result.freeze.triggered) {
+          expect(result.stopOrder).toEqual([0, 1, 2]);
+          expect(result.finalDice).toEqual(baseline.finalDice);
+        } else {
+          expect(result.stopOrder).toEqual(order);
+          expect(result.stoppedReels[order[0]]).toBe(baseline.stoppedReels[0]);
+          expect(result.stoppedReels[order[1]]).toBe(baseline.stoppedReels[1]);
+          expect(result.stoppedReels[order[2]]).toBe(baseline.stoppedReels[2]);
+        }
         expect(result.plannedSequence).toEqual(baseline.plannedSequence);
-        expect(result.stoppedReels[order[0]]).toBe(baseline.stoppedReels[0]);
-        expect(result.stoppedReels[order[1]]).toBe(baseline.stoppedReels[1]);
-        expect(result.stoppedReels[order[2]]).toBe(baseline.stoppedReels[2]);
         expect(result.activeCutins).toEqual(baseline.activeCutins);
         expect(result.latestCutin).toEqual(baseline.latestCutin);
         expect(result.reach).toBe(baseline.reach);
@@ -99,7 +126,7 @@ describe("slotSession free stop order and 40% vita cap", () => {
     const preSecond: SlotSpinState = {
       ...createInitialSlotSpinState(),
       phase: "spinning",
-      plannedSequence: [1, 1, 1],
+      plannedSequence: [1, 1, 2],
       stoppedReels: [null, null, 1],
       stopOrder: [2],
     };
