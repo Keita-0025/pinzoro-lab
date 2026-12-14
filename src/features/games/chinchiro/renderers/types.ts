@@ -5,4 +5,7 @@ export interface ChinchiroRendererProps {
   readonly allowVita: boolean;
   readonly vitaTriggerRate: number;
   readonly onRollComplete: (dice: DiceRoll) => void;
+  readonly playerName?: string;
+  readonly remainingRolls?: number;
+  readonly tableLabel?: string;
 }

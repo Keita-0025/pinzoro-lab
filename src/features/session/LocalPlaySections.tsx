@@ -13,6 +13,11 @@ import type { LocalBetPhase } from "@/features/session/localSessionReducer";
 
 type SessionParticipant = SessionState["participants"][number];
 
+function resolveChinchiroTableLabel(activeRound: ActiveRound): string | undefined {
+  if (activeRound.gameType !== "chinchiro") return undefined;
+  return activeRound.state.phase === "PARENT_TURN" ? "親ターン" : "子ターン";
+}
+
 function TurnStatusCard({
   activeRound,
   participants,
@@ -61,21 +66,24 @@ function TurnStatusCard({
 
   if (activeRound.gameType === "chinchiro") {
     const remainingRolls = activeRound.state.maxRolls - activeRound.state.rollsUsed;
+    const roleLabel = activeRound.state.phase === "PARENT_TURN" ? "親" : "子";
     return (
-      <View style={styles.turnCard}>
-        <Text style={styles.turnBadge}>
-          {activeRound.state.phase === "PARENT_TURN" ? "親のターン" : "子のターン"} ・ 残り
-          {remainingRolls}回
-        </Text>
-        <Text style={styles.turnHeading}>{activePlayer?.displayName} の番</Text>
+      <View style={styles.compactTurnBar}>
+        <View style={styles.compactTurnMain}>
+          <Text style={styles.compactRoleBadge}>{roleLabel}</Text>
+          <Text numberOfLines={1} style={styles.compactTurnPlayer}>
+            {activePlayer?.displayName}
+          </Text>
+          <Text style={styles.compactRemaining}>残り{remainingRolls}回</Text>
+        </View>
         {activeRound.state.parentHand && (
           <Text
             style={[
-              styles.parentHandText,
+              styles.compactParentHand,
               { color: getHandAccentColor(activeRound.state.parentHand) },
             ]}
           >
-            親の役：{formatHandLabel(activeRound.state.parentHand)}
+            親：{formatHandLabel(activeRound.state.parentHand)}
           </Text>
         )}
       </View>
@@ -193,6 +201,11 @@ export function ActiveGameStageSection({
     );
   }
   if (!activeRound) return null;
+  const remainingRolls =
+    activeRound.gameType === "chinchiro"
+      ? activeRound.state.maxRolls - activeRound.state.rollsUsed
+      : undefined;
+  const tableLabel = resolveChinchiroTableLabel(activeRound);
 
   return (
     <>
@@ -206,12 +219,17 @@ export function ActiveGameStageSection({
       />
 
       {activeRound.gameType === "chinchiro" ? (
-        <SlotMachineRenderer
-          disabled={isSettled}
-          allowVita={allowVita}
-          vitaTriggerRate={vitaTriggerRate}
-          onRollComplete={onApplyRoll}
-        />
+        <View style={styles.slotStageExpand}>
+          <SlotMachineRenderer
+            disabled={isSettled}
+            allowVita={allowVita}
+            vitaTriggerRate={vitaTriggerRate}
+            playerName={activePlayer?.displayName}
+            remainingRolls={remainingRolls}
+            tableLabel={tableLabel}
+            onRollComplete={onApplyRoll}
+          />
+        </View>
       ) : (
         <BlackjackTableView
           round={activeRound.state}
@@ -316,6 +334,54 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 8,
   },
+  compactTurnBar: {
+    backgroundColor: CASINO_THEME.cardBg,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: CASINO_THEME.goldBorder,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  compactTurnMain: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  compactRoleBadge: {
+    backgroundColor: CASINO_THEME.wineBright,
+    color: CASINO_THEME.ivoryText,
+    fontSize: 11,
+    fontWeight: "800",
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    overflow: "hidden",
+  },
+  compactTurnPlayer: {
+    flexShrink: 1,
+    color: CASINO_THEME.ivoryText,
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  compactRemaining: {
+    color: CASINO_THEME.goldPrimary,
+    fontSize: 12,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  compactParentHand: {
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  slotStageExpand: {
+    marginHorizontal: -8,
+  },
   turnBadge: {
     color: CASINO_THEME.goldPrimary,
     fontSize: 12,
@@ -325,10 +391,6 @@ const styles = StyleSheet.create({
     color: CASINO_THEME.ivoryText,
     fontSize: 20,
     fontWeight: "900",
-  },
-  parentHandText: {
-    fontSize: 13,
-    fontWeight: "800",
   },
   deltaList: {
     gap: 6,

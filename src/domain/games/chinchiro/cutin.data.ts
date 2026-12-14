@@ -49,7 +49,8 @@ export interface CutinDefinition {
 
 export const CUTIN_INPUT_GUARD_MS = 350;
 export const NORMAL_REEL_MS_PER_FACE = 75;
-export const DEFAULT_VITA_MS_PER_FACE = 135;
+export const VITA_SYMBOLS_PER_SEC = 7.0;
+export const DEFAULT_VITA_MS_PER_FACE = Math.round(1000 / VITA_SYMBOLS_PER_SEC);
 
 export const CUTIN_TIMING_SCALE: Readonly<Record<CutinTiming, number>> = {
   spin_start: 0.45,

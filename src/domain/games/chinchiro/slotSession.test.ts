@@ -272,11 +272,13 @@ describe("slotSession vita mode, online mode, and cutin speed linkage", () => {
               },
       };
 
+      const rngSeq = item.cutin === null ? [0.99, 0.39, 0.99] : [0.39, 0.99];
+      let rngIdx = 0;
       const res = transitionSlotSpin(
         preSecond,
         { type: "REEL_STOP", reelIndex: 1 },
         config,
-        () => 0.99,
+        () => rngSeq[rngIdx++] ?? 0.99,
       );
       expect(res.state.vita.active).toBe(true);
       expect(res.state.vita.msPerFace).toBeGreaterThanOrEqual(item.expectedMin);

@@ -9,9 +9,10 @@ import type { LocalSessionConfig } from "@/features/session/localSessionReducer"
 const INITIAL_CHIP_OPTIONS = [500, 1000, 2000, 5000] as const;
 const BASE_BET_OPTIONS = [50, 100, 200, 500] as const;
 const VITA_RATE_OPTIONS = [
-  { label: "15%", value: 0.15 },
-  { label: "25%", value: 0.25 },
-  { label: "50%", value: 0.5 },
+  { label: "10%", value: 0.1 },
+  { label: "20%", value: 0.2 },
+  { label: "30%", value: 0.3 },
+  { label: "40% MAX", value: 0.4 },
 ] as const;
 const MAX_PLAYERS = 8;
 const MIN_PLAYERS = 2;
@@ -172,8 +173,10 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
         <View style={styles.section}>
           <View style={styles.switchRow}>
             <View style={styles.switchLabels}>
-              <Text style={styles.sectionTitle}>リーチ時ビタ押しチャンス</Text>
-              <Text style={styles.helperText}>1・2リールでリーチ時、まれにビタ押しが発動</Text>
+              <Text style={styles.sectionTitle}>ビタ押しチャンス</Text>
+              <Text style={styles.helperText}>
+                第3リール停止時に設定確率でビタ押し発動（上限40%）
+              </Text>
             </View>
             <Switch
               value={allowVita}
