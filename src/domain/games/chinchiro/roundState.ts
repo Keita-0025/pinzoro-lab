@@ -227,8 +227,16 @@ export function applyVerifiedRollToRound(
   if (currentTurnPlayerId === null || attempt.actorParticipantId !== currentTurnPlayerId) {
     return { accepted: false, reason: "TURN_MISMATCH" };
   }
-  if (attempt.rollIndex !== undefined && attempt.rollIndex !== state.rollsUsed) {
-    return { accepted: false, reason: "ATTEMPT_MISMATCH" };
+  if (attempt.rollIndex !== undefined) {
+    if (attempt.rollIndex < state.rollsUsed || attempt.rollIndex >= state.maxRolls) {
+      return { accepted: false, reason: "ATTEMPT_MISMATCH" };
+    }
+    const alignedState =
+      attempt.rollIndex > state.rollsUsed ? { ...state, rollsUsed: attempt.rollIndex } : state;
+    return {
+      accepted: true,
+      state: applyRollToRound(alignedState, dice),
+    };
   }
   return {
     accepted: true,

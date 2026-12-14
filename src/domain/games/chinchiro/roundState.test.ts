@@ -256,4 +256,59 @@ describe("chinchiro roundState", () => {
       expect(parseChinchiroRollAttemptKey(bad)).toBeNull();
     }
   });
+
+  it("同局・同手番で先行の目なし配信が欠落しても後続試行番号で追従して進行・精算でき、上限超過と再送は拒否する", () => {
+    const initial = createChinchiroRound({
+      parentId: "p1",
+      childIds: ["p2", "p3"],
+      baseBet: 100,
+      maxRolls: 3,
+    });
+
+    const outOfRange = applyVerifiedRollToRound(
+      initial,
+      [1, 1, 1],
+      { roundNo: 1, actorParticipantId: "p1", rollIndex: 3 },
+      1,
+    );
+    expect(outOfRange).toEqual({ accepted: false, reason: "ATTEMPT_MISMATCH" });
+
+    const secondAttemptMenashi = applyVerifiedRollToRound(
+      initial,
+      [1, 4, 6],
+      { roundNo: 1, actorParticipantId: "p1", rollIndex: 1 },
+      1,
+    );
+    expect(secondAttemptMenashi.accepted).toBe(true);
+    if (!secondAttemptMenashi.accepted) return;
+    expect(secondAttemptMenashi.state.phase).toBe("PARENT_TURN");
+    expect(secondAttemptMenashi.state.rollsUsed).toBe(2);
+
+    const lateFirstAttempt = applyVerifiedRollToRound(
+      secondAttemptMenashi.state,
+      [1, 1, 1],
+      { roundNo: 1, actorParticipantId: "p1", rollIndex: 0 },
+      1,
+    );
+    expect(lateFirstAttempt).toEqual({ accepted: false, reason: "ATTEMPT_MISMATCH" });
+
+    const duplicateSecondAttempt = applyVerifiedRollToRound(
+      secondAttemptMenashi.state,
+      [1, 1, 1],
+      { roundNo: 1, actorParticipantId: "p1", rollIndex: 1 },
+      1,
+    );
+    expect(duplicateSecondAttempt).toEqual({ accepted: false, reason: "ATTEMPT_MISMATCH" });
+
+    const finalAttemptMenashi = applyVerifiedRollToRound(
+      secondAttemptMenashi.state,
+      [2, 3, 5],
+      { roundNo: 1, actorParticipantId: "p1", rollIndex: 2 },
+      1,
+    );
+    expect(finalAttemptMenashi.accepted).toBe(true);
+    if (!finalAttemptMenashi.accepted) return;
+    expect(finalAttemptMenashi.state.phase).toBe("SETTLED");
+    expect(finalAttemptMenashi.state.chipDeltas).toEqual({ p1: -200, p2: 100, p3: 100 });
+  });
 });

@@ -109,6 +109,14 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
   const snapshotRef = useRef<RoomSnapshot | null>(null);
   const trackedRoundRef = useRef<TrackedActiveRound | null>(null);
   const refreshSeqRef = useRef(0);
+  const latestRefreshRef = useRef<{
+    readonly seq: number;
+    readonly promise: Promise<RoomSnapshot | null>;
+  } | null>(null);
+  const pendingBlackjackDealRef = useRef<Extract<
+    RoomEvent,
+    { type: "BLACKJACK_ROUND_STARTED" }
+  > | null>(null);
   const isSettlingRef = useRef(false);
   const isHostRef = useRef(false);
 
@@ -128,18 +136,26 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
     setTrackedRound(nextRound);
   }, []);
 
-  const refresh = useCallback(async (): Promise<RoomSnapshot | null> => {
-    if (!sessionId) {
-      setError("無効なルームIDです");
-      return null;
-    }
-    const seq = refreshSeqRef.current + 1;
-    refreshSeqRef.current = seq;
-    try {
-      const next = await supabaseSessionRepository.loadRoomSnapshot(sessionId);
-      if (seq !== refreshSeqRef.current) return null;
+  const applyPendingBlackjackDealIfMatched = useCallback(
+    (snap: RoomSnapshot, currentTracked: TrackedActiveRound | null): TrackedActiveRound | null => {
+      const pending = pendingBlackjackDealRef.current;
+      if (!pending || snap.session.status !== "playing") return currentTracked;
+      if (snap.session.settings.gameType !== "blackjack" || snap.roundCount >= pending.roundNo) {
+        pendingBlackjackDealRef.current = null;
+        return currentTracked;
+      }
+      if (snap.roundCount + 1 !== pending.roundNo) return currentTracked;
+      const round = buildBlackjackRoundFromSnapshot(snap, pending.deck);
+      pendingBlackjackDealRef.current = null;
+      return round ? { roundNo: pending.roundNo, round } : currentTracked;
+    },
+    [],
+  );
+
+  const commitLoadedSnapshot = useCallback(
+    (next: RoomSnapshot): RoomSnapshot => {
       updateSnapshot(next);
-      const nextTracked = resolveTrackedRoundForSnapshot(
+      const resolvedTracked = resolveTrackedRoundForSnapshot(
         trackedRoundRef.current,
         {
           sessionStatus: next.session.status,
@@ -148,15 +164,39 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
         },
         () => buildChinchiroRoundFromSnapshot(next),
       );
-      updateTrackedRound(nextTracked);
+      updateTrackedRound(applyPendingBlackjackDealIfMatched(next, resolvedTracked));
       setError(null);
       return next;
-    } catch (err: unknown) {
-      if (seq !== refreshSeqRef.current) return null;
-      setError(err instanceof Error ? err.message : "ルーム情報の取得に失敗しました");
+    },
+    [applyPendingBlackjackDealIfMatched, updateSnapshot, updateTrackedRound],
+  );
+
+  const awaitSupersededRefresh = useCallback((seq: number): Promise<RoomSnapshot | null> => {
+    const latest = latestRefreshRef.current;
+    return latest && latest.seq > seq ? latest.promise : Promise.resolve(snapshotRef.current);
+  }, []);
+
+  const refresh = useCallback(async (): Promise<RoomSnapshot | null> => {
+    if (!sessionId) {
+      setError("無効なルームIDです");
       return null;
     }
-  }, [sessionId, updateSnapshot, updateTrackedRound]);
+    const seq = refreshSeqRef.current + 1;
+    refreshSeqRef.current = seq;
+    const run = (async (): Promise<RoomSnapshot | null> => {
+      try {
+        const next = await supabaseSessionRepository.loadRoomSnapshot(sessionId);
+        if (seq !== refreshSeqRef.current) return awaitSupersededRefresh(seq);
+        return commitLoadedSnapshot(next);
+      } catch (err: unknown) {
+        if (seq !== refreshSeqRef.current) return awaitSupersededRefresh(seq);
+        setError(err instanceof Error ? err.message : "ルーム情報の取得に失敗しました");
+        return null;
+      }
+    })();
+    latestRefreshRef.current = { seq, promise: run };
+    return run;
+  }, [awaitSupersededRefresh, commitLoadedSnapshot, sessionId]);
 
   const settleIfHost = useCallback(
     (tracked: TrackedActiveRound, currentSnap: RoomSnapshot) => {
@@ -185,7 +225,10 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
             cycleNo: nextCycleNo,
             chipDeltas: tracked.round.state.chipDeltas,
           });
-          await refresh();
+          const refreshed = await refresh();
+          if (!refreshed || refreshed.roundCount < nextRoundNo) {
+            await refresh();
+          }
         })
         .catch((err: unknown) => {
           setError(err instanceof Error ? err.message : "精算の保存に失敗しました");
@@ -263,18 +306,17 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
   const handleBlackjackRoundStarted = useCallback(
     (event: Extract<RoomEvent, { type: "BLACKJACK_ROUND_STARTED" }>) => {
       setLastEventText(`${event.cycleNo}周目・${event.roundNo}局目 ブラックジャック配札完了！`);
-      const applyFromSnapshot = (snap: RoomSnapshot | null) => {
-        if (!snap) return;
-        const round = buildBlackjackRoundFromSnapshot(snap, event.deck);
-        if (round) updateTrackedRound({ roundNo: event.roundNo, round });
-      };
-      if (snapshotRef.current) {
-        applyFromSnapshot(snapshotRef.current);
+      pendingBlackjackDealRef.current = event;
+      const currentSnap = snapshotRef.current;
+      if (currentSnap && currentSnap.roundCount + 1 === event.roundNo) {
+        updateTrackedRound(
+          applyPendingBlackjackDealIfMatched(currentSnap, trackedRoundRef.current),
+        );
         return;
       }
-      void refresh().then(applyFromSnapshot);
+      void refresh();
     },
-    [refresh, updateTrackedRound],
+    [applyPendingBlackjackDealIfMatched, refresh, updateTrackedRound],
   );
 
   useEffect(() => {
