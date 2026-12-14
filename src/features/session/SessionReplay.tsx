@@ -20,7 +20,7 @@ const signed = (v: number) => (v > 0 ? "+" : "") + v.toLocaleString();
 const tint = (value: number) => {
   if (value > 0) return { color: "#75E3BD" };
   if (value < 0) return { color: "#FF958B" };
-  return { color: "#B9BCD0" };
+  return { color: "#C7B8B2" };
 };
 type Props = {
   rounds: readonly ReplayRound[];
@@ -47,10 +47,10 @@ const RoundPlot = memo(function RoundPlot({
   return (
     <Svg width={step} height={160}>
       {[peak, 0, -peak].map((v) => (
-        <Line key={v} x1={0} x2={step} y1={y(v)} y2={y(v)} stroke={v ? "#39394D" : "#737588"} />
+        <Line key={v} x1={0} x2={step} y1={y(v)} y2={y(v)} stroke={v ? "#4A2B36" : "#8F7E78"} />
       ))}
       {active && (
-        <Line x1={step / 2} x2={step / 2} y1={0} y2={160} stroke="#D4AF37" strokeDasharray="3 4" />
+        <Line x1={step / 2} x2={step / 2} y1={0} y2={160} stroke="#F6D395" strokeDasharray="3 4" />
       )}
       {item.map((value, j) => {
         const left = index === 0 ? 0 : ((totals[index - 1]?.[j] ?? 0) + value) / 2;
@@ -73,7 +73,7 @@ const RoundPlot = memo(function RoundPlot({
             cy={y(value)}
             r={4}
             fill={playerColor(j)}
-            stroke="#181925"
+            stroke="#14090E"
           />
         ))}
     </Svg>
@@ -262,7 +262,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 },
   games: { textAlign: "center", color: "#FFDA79", fontSize: 13, fontWeight: "700" },
   bold: { fontSize: 14, fontWeight: "700", color: "#F9FAFB" },
-  sub: { fontSize: 12, color: "#B9BCD0" },
+  sub: { fontSize: 12, color: "#C7B8B2" },
   chart: { flexDirection: "row" },
   axis: {
     height: 160,
@@ -271,12 +271,12 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
     paddingRight: 5,
   },
-  tick: { textAlign: "center", paddingVertical: 10, fontSize: 12, color: "#B9BCD0" },
+  tick: { textAlign: "center", paddingVertical: 10, fontSize: 12, color: "#C7B8B2" },
   active: {
-    color: "#FFDA79",
+    color: "#F6D395",
     borderBottomWidth: 2,
-    borderColor: "#FFDA79",
-    backgroundColor: "#302D34",
+    borderColor: "#F6D395",
+    backgroundColor: "#381120",
   },
   box: {
     flex: 1,
@@ -285,7 +285,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 10,
-    backgroundColor: "#2A2B40",
+    backgroundColor: "#14090E",
+    borderWidth: 1,
+    borderColor: "rgba(246, 211, 149, 0.24)",
     gap: 2,
   },
   name: { flex: 1.4, fontWeight: "600" },

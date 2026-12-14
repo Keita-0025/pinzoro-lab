@@ -1,4 +1,4 @@
-import type { ActiveRound } from "@/domain/games/activeRound";
+import { type ActiveRound, isActiveRoundSettled } from "@/domain/games/activeRound";
 import {
   applyBlackjackAction,
   type BlackjackAction,
@@ -25,9 +25,17 @@ export interface LocalSessionConfig {
   readonly vitaTriggerRate: number;
 }
 
+export interface LocalBetPhase {
+  readonly parentId: string;
+  readonly childIds: readonly string[];
+  readonly activeChildIndex: number;
+  readonly bets: Readonly<Record<string, number>>;
+}
+
 export interface LocalSessionStoreState {
   readonly config: LocalSessionConfig;
   readonly session: SessionState | null;
+  readonly betPhase: LocalBetPhase | null;
   readonly activeRound: ActiveRound | null;
   readonly summary: readonly SessionSummaryEntry[];
 }
@@ -38,6 +46,13 @@ export type LocalSessionAction =
       readonly playerNames: readonly string[];
       readonly config: LocalSessionConfig;
     }
+  | {
+      readonly type: "CONFIRM_CHILD_BET";
+      readonly childId: string;
+      readonly roundIndex: number;
+      readonly amount: number;
+    }
+  | { readonly type: "SKIP_BET_PHASE_WITH_DEFAULT" }
   | { readonly type: "APPLY_ROLL"; readonly dice: DiceRoll }
   | { readonly type: "APPLY_BLACKJACK_ACTION"; readonly action: BlackjackAction }
   | { readonly type: "SWITCH_GAME"; readonly gameType: GameType }
@@ -56,6 +71,7 @@ export const INITIAL_LOCAL_SESSION_STATE: LocalSessionStoreState = {
     vitaTriggerRate: 0.25,
   },
   session: null,
+  betPhase: null,
   activeRound: null,
   summary: [],
 };
@@ -63,7 +79,11 @@ export const INITIAL_LOCAL_SESSION_STATE: LocalSessionStoreState = {
 function startRoundForSession(
   session: SessionState,
   config: LocalSessionConfig,
-): { readonly session: SessionState; readonly activeRound: ActiveRound } {
+): {
+  readonly session: SessionState;
+  readonly betPhase: LocalBetPhase | null;
+  readonly activeRound: ActiveRound | null;
+} {
   const parent = session.participants[session.currentParentIndex];
   if (!parent) {
     throw new Error("親プレイヤーが見つかりません");
@@ -83,20 +103,99 @@ function startRoundForSession(
           gameType: "blackjack",
           chipDeltas: bjState.chipDeltas,
         }),
+        betPhase: null,
         activeRound,
       };
     }
-    return { session, activeRound };
+    return { session, betPhase: null, activeRound };
+  }
+
+  return {
+    session,
+    betPhase: {
+      parentId: parent.id,
+      childIds,
+      activeChildIndex: 0,
+      bets: {},
+    },
+    activeRound: null,
+  };
+}
+
+function reduceConfirmChildBet(
+  state: LocalSessionStoreState,
+  childId: string,
+  roundIndex: number,
+  amount: number,
+): LocalSessionStoreState {
+  if (state.session?.status !== "playing" || !state.betPhase) {
+    return state;
+  }
+  if (state.session.rounds.length !== roundIndex) {
+    return state;
+  }
+  if (!Number.isInteger(amount) || amount <= 0) {
+    return state;
+  }
+
+  const activeChildId = state.betPhase.childIds[state.betPhase.activeChildIndex];
+  if (!activeChildId || activeChildId !== childId) {
+    return state;
+  }
+
+  const nextBets: Record<string, number> = {
+    ...state.betPhase.bets,
+    [activeChildId]: amount,
+  };
+  const nextIndex = state.betPhase.activeChildIndex + 1;
+
+  if (nextIndex < state.betPhase.childIds.length) {
+    return {
+      ...state,
+      betPhase: {
+        ...state.betPhase,
+        activeChildIndex: nextIndex,
+        bets: nextBets,
+      },
+    };
   }
 
   const chinchiroState = createChinchiroRound({
-    parentId: parent.id,
-    childIds,
-    baseBet: config.baseBet,
-    maxRolls: config.maxRolls,
+    parentId: state.betPhase.parentId,
+    childIds: state.betPhase.childIds,
+    baseBet: state.config.baseBet,
+    childBets: nextBets,
+    maxRolls: state.config.maxRolls,
   });
+
   return {
-    session,
+    ...state,
+    betPhase: null,
+    activeRound: { gameType: "chinchiro", state: chinchiroState },
+  };
+}
+
+function reduceSkipBetPhaseWithDefault(state: LocalSessionStoreState): LocalSessionStoreState {
+  if (state.session?.status !== "playing" || !state.betPhase) {
+    return state;
+  }
+
+  const resolvedBets: Record<string, number> = {};
+  for (const childId of state.betPhase.childIds) {
+    resolvedBets[childId] = state.betPhase.bets[childId] ?? state.config.baseBet;
+  }
+
+  const chinchiroState = createChinchiroRound({
+    parentId: state.betPhase.parentId,
+    childIds: state.betPhase.childIds,
+    baseBet: state.config.baseBet,
+    childBets: resolvedBets,
+    maxRolls: state.config.maxRolls,
+  });
+
+  return {
+    ...state,
+    betPhase: null,
     activeRound: { gameType: "chinchiro", state: chinchiroState },
   };
 }
@@ -107,6 +206,7 @@ function reduceApplyRoll(
 ): LocalSessionStoreState {
   if (
     !state.session ||
+    state.betPhase !== null ||
     !state.activeRound ||
     state.activeRound.gameType !== "chinchiro" ||
     state.activeRound.state.phase === "SETTLED"
@@ -178,10 +278,17 @@ export function localSessionReducer(
       return {
         config: action.config,
         session: started.session,
+        betPhase: started.betPhase,
         activeRound: started.activeRound,
         summary: [],
       };
     }
+
+    case "CONFIRM_CHILD_BET":
+      return reduceConfirmChildBet(state, action.childId, action.roundIndex, action.amount);
+
+    case "SKIP_BET_PHASE_WITH_DEFAULT":
+      return reduceSkipBetPhaseWithDefault(state);
 
     case "APPLY_ROLL":
       return reduceApplyRoll(state, action.dice);
@@ -190,6 +297,12 @@ export function localSessionReducer(
       return reduceApplyBlackjackAction(state, action.action);
 
     case "SWITCH_GAME": {
+      if (
+        action.gameType === state.config.gameType &&
+        (state.betPhase !== null || state.activeRound !== null)
+      ) {
+        return state;
+      }
       const nextConfig: LocalSessionConfig = {
         ...state.config,
         gameType: action.gameType,
@@ -202,18 +315,25 @@ export function localSessionReducer(
         ...state,
         config: nextConfig,
         session: started.session,
+        betPhase: started.betPhase,
         activeRound: started.activeRound,
       };
     }
 
     case "NEXT_ROUND": {
-      if (state.session?.status !== "playing") {
+      if (
+        state.session?.status !== "playing" ||
+        state.betPhase !== null ||
+        !state.activeRound ||
+        !isActiveRoundSettled(state.activeRound)
+      ) {
         return state;
       }
       const started = startRoundForSession(state.session, state.config);
       return {
         ...state,
         session: started.session,
+        betPhase: started.betPhase,
         activeRound: started.activeRound,
       };
     }
@@ -234,6 +354,7 @@ export function localSessionReducer(
       return {
         ...state,
         session,
+        betPhase: null,
         activeRound: null,
         summary,
       };

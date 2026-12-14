@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { ChipStackView } from "@/components/ChipStackView";
+import { CASINO_THEME } from "@/components/casino/theme.data";
 import { GAME_CATALOG, getGameCatalogEntry } from "@/domain/games/catalog.data";
 import type { GameType } from "@/domain/session/session";
 import type { LocalSessionConfig } from "@/features/session/localSessionReducer";
@@ -75,7 +76,10 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
         <Pressable onPress={onBack} style={styles.backButton}>
           <Text style={styles.backText}>← 戻る</Text>
         </Pressable>
-        <Text style={styles.heading}>1台回しセットアップ</Text>
+        <View>
+          <Text style={styles.eyebrow}>PINZORO LAB</Text>
+          <Text style={styles.heading}>テーブルセットアップ</Text>
+        </View>
       </View>
 
       <View style={styles.section}>
@@ -112,7 +116,7 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
               value={player.name}
               onChangeText={(text) => updatePlayerName(player.id, text)}
               placeholder={`プレイヤー${index + 1}`}
-              placeholderTextColor="#6B7280"
+              placeholderTextColor={CASINO_THEME.dimText}
               style={styles.input}
             />
             {players.length > MIN_PLAYERS && (
@@ -136,7 +140,7 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
               <Text
                 style={[styles.optionText, initialChips === amount && styles.optionTextSelected]}
               >
-                {amount}
+                {amount.toLocaleString("en-US")}
               </Text>
             </Pressable>
           ))}
@@ -145,7 +149,7 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>1局の基本ベット</Text>
+        <Text style={styles.sectionTitle}>1局のデフォルトBET</Text>
         <View style={styles.optionRow}>
           {BASE_BET_OPTIONS.map((bet) => (
             <Pressable
@@ -159,6 +163,9 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
             </Pressable>
           ))}
         </View>
+        {gameType === "chinchiro" && (
+          <Text style={styles.helperText}>各局ごとに 50〜5,000 の範囲で個別BETも調整できます</Text>
+        )}
       </View>
 
       {gameType === "chinchiro" && (
@@ -171,8 +178,8 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
             <Switch
               value={allowVita}
               onValueChange={setAllowVita}
-              trackColor={{ false: "#374151", true: "#D4AF37" }}
-              thumbColor="#F9FAFB"
+              trackColor={{ false: "#3D2630", true: CASINO_THEME.goldPrimary }}
+              thumbColor={CASINO_THEME.ivoryText}
             />
           </View>
           {allowVita && (
@@ -205,7 +212,7 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
         onPress={handleStart}
         style={({ pressed }) => [styles.startButton, pressed && styles.startButtonPressed]}
       >
-        <Text style={styles.startButtonText}>実験開始（{selectedGame.shortLabel}へ）</Text>
+        <Text style={styles.startButtonText}>テーブルを開く（{selectedGame.shortLabel}）</Text>
       </Pressable>
     </ScrollView>
   );
@@ -214,7 +221,7 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
 const styles = StyleSheet.create({
   content: {
     padding: 20,
-    gap: 18,
+    gap: 16,
     paddingBottom: 40,
   },
   headerRow: {
@@ -223,26 +230,34 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   backButton: {
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    backgroundColor: "#1E1E2E",
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: CASINO_THEME.cardBg,
+    borderWidth: 1,
+    borderColor: CASINO_THEME.goldBorder,
   },
   backText: {
-    color: "#D1D5DB",
+    color: CASINO_THEME.goldWarmText,
     fontSize: 13,
-    fontWeight: "600",
+    fontWeight: "700",
+  },
+  eyebrow: {
+    color: CASINO_THEME.goldPrimary,
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 2,
   },
   heading: {
-    color: "#F9FAFB",
+    color: CASINO_THEME.ivoryText,
     fontSize: 20,
     fontWeight: "800",
   },
   section: {
-    backgroundColor: "#1E1E2E",
+    backgroundColor: CASINO_THEME.cardBg,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: "#2E2E42",
+    borderColor: CASINO_THEME.goldBorder,
     padding: 16,
     gap: 12,
   },
@@ -252,22 +267,24 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   sectionTitle: {
-    color: "#F9FAFB",
+    color: CASINO_THEME.ivoryText,
     fontSize: 14,
     fontWeight: "700",
   },
   helperText: {
-    color: "#9CA3AF",
+    color: CASINO_THEME.mutedText,
     fontSize: 11,
   },
   addChipButton: {
-    backgroundColor: "#2E2E42",
-    paddingVertical: 4,
+    backgroundColor: CASINO_THEME.wineSurface,
+    borderWidth: 1,
+    borderColor: CASINO_THEME.goldBorder,
+    paddingVertical: 5,
     paddingHorizontal: 10,
     borderRadius: 8,
   },
   addChipText: {
-    color: "#D4AF37",
+    color: CASINO_THEME.goldPrimary,
     fontSize: 12,
     fontWeight: "700",
   },
@@ -278,18 +295,18 @@ const styles = StyleSheet.create({
   },
   seatNumber: {
     width: 22,
-    color: "#D4AF37",
+    color: CASINO_THEME.goldPrimary,
     fontSize: 14,
     fontWeight: "800",
     textAlign: "center",
   },
   input: {
     flex: 1,
-    backgroundColor: "#14141F",
-    color: "#F9FAFB",
+    backgroundColor: CASINO_THEME.cardDeepBg,
+    color: CASINO_THEME.ivoryText,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: "#2E2E42",
+    borderColor: CASINO_THEME.subtleBorder,
     paddingVertical: 10,
     paddingHorizontal: 12,
     fontSize: 14,
@@ -298,7 +315,7 @@ const styles = StyleSheet.create({
     padding: 8,
   },
   removeText: {
-    color: "#9CA3AF",
+    color: CASINO_THEME.mutedText,
     fontSize: 14,
     fontWeight: "700",
   },
@@ -308,24 +325,26 @@ const styles = StyleSheet.create({
   },
   optionPill: {
     flex: 1,
-    backgroundColor: "#14141F",
+    backgroundColor: CASINO_THEME.cardDeepBg,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: "#2E2E42",
+    borderColor: CASINO_THEME.subtleBorder,
     paddingVertical: 10,
     alignItems: "center",
   },
   optionPillSelected: {
-    backgroundColor: "#D4AF37",
-    borderColor: "#D4AF37",
+    backgroundColor: CASINO_THEME.goldPrimary,
+    borderColor: "#FFF1C9",
   },
   optionText: {
-    color: "#D1D5DB",
+    color: CASINO_THEME.ivoryText,
     fontSize: 13,
     fontWeight: "700",
+    fontVariant: ["tabular-nums"],
   },
   optionTextSelected: {
-    color: "#111827",
+    color: CASINO_THEME.inkOnGold,
+    fontWeight: "800",
   },
   switchRow: {
     flexDirection: "row",
@@ -338,8 +357,10 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   startButton: {
-    backgroundColor: "#D4AF37",
+    backgroundColor: CASINO_THEME.goldPrimary,
     borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#FFF1C9",
     paddingVertical: 16,
     alignItems: "center",
   },
@@ -347,8 +368,8 @@ const styles = StyleSheet.create({
     opacity: 0.85,
   },
   startButtonText: {
-    color: "#111827",
+    color: CASINO_THEME.inkOnGold,
     fontSize: 17,
-    fontWeight: "800",
+    fontWeight: "900",
   },
 });

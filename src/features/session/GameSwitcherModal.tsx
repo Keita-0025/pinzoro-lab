@@ -30,7 +30,9 @@ export function GameSwitcherModal({
                   key={game.id}
                   style={[styles.gameOption, isSelected && styles.gameOptionSelected]}
                   onPress={() => {
-                    onSelectGame(game.id);
+                    if (!isSelected) {
+                      onSelectGame(game.id);
+                    }
                     onClose();
                   }}
                 >
@@ -58,41 +60,41 @@ export function GameSwitcherModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.72)",
+    backgroundColor: "rgba(6, 2, 5, 0.78)",
     justifyContent: "center",
     padding: 20,
   },
   card: {
-    backgroundColor: "#1E1E2E",
+    backgroundColor: "#1E0F16",
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: "#3B3B54",
+    borderColor: "rgba(246, 211, 149, 0.45)",
     padding: 20,
     gap: 14,
   },
   title: {
-    color: "#F9FAFB",
+    color: "#FFF6E4",
     fontSize: 18,
     fontWeight: "800",
   },
   subtitle: {
-    color: "#9CA3AF",
+    color: "#C7B8B2",
     fontSize: 12,
   },
   list: {
     gap: 10,
   },
   gameOption: {
-    backgroundColor: "#14141F",
+    backgroundColor: "#14090E",
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: "#2E2E42",
+    borderColor: "rgba(247, 222, 198, 0.14)",
     padding: 14,
     gap: 6,
   },
   gameOptionSelected: {
-    borderColor: "#D4AF37",
-    backgroundColor: "#242038",
+    borderColor: "#F6D395",
+    backgroundColor: "#381120",
   },
   optionHeader: {
     flexDirection: "row",
@@ -101,36 +103,39 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   optionTitle: {
-    color: "#F9FAFB",
+    color: "#FFF6E4",
     fontSize: 15,
     fontWeight: "800",
   },
   badge: {
-    backgroundColor: "#2E2E42",
-    color: "#D1D5DB",
+    backgroundColor: "#28141D",
+    color: "#C7B8B2",
     fontSize: 11,
     fontWeight: "800",
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
+    overflow: "hidden",
   },
   badgeSelected: {
-    backgroundColor: "#D4AF37",
-    color: "#111827",
+    backgroundColor: "#F6D395",
+    color: "#1D1206",
   },
   optionDesc: {
-    color: "#9CA3AF",
+    color: "#C7B8B2",
     fontSize: 12,
     lineHeight: 18,
   },
   closeButton: {
-    backgroundColor: "#2E2E42",
+    backgroundColor: "#28141D",
+    borderWidth: 1,
+    borderColor: "rgba(247, 222, 198, 0.16)",
     borderRadius: 12,
     paddingVertical: 12,
     alignItems: "center",
   },
   closeText: {
-    color: "#D1D5DB",
+    color: "#FFF6E4",
     fontSize: 14,
     fontWeight: "700",
   },

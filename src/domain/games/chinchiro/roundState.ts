@@ -11,6 +11,7 @@ export interface ChinchiroRoundState {
   readonly parentId: string;
   readonly childIds: readonly string[];
   readonly baseBet: number;
+  readonly childBets: Readonly<Record<string, number>>;
   readonly maxRolls: number;
   readonly phase: ChinchiroRoundPhase;
   readonly activeChildIndex: number;
@@ -24,6 +25,7 @@ export interface CreateChinchiroRoundInput {
   readonly parentId: string;
   readonly childIds: readonly string[];
   readonly baseBet: number;
+  readonly childBets?: Readonly<Record<string, number>>;
   readonly maxRolls?: number;
 }
 
@@ -35,10 +37,20 @@ export function createChinchiroRound(input: CreateChinchiroRoundInput): Chinchir
     throw new Error("基本ベットは正の整数である必要があります");
   }
 
+  const resolvedChildBets: Record<string, number> = {};
+  for (const childId of input.childIds) {
+    const childBet = input.childBets?.[childId] ?? input.baseBet;
+    if (!Number.isInteger(childBet) || childBet <= 0) {
+      throw new Error("子のベットは正の整数である必要があります");
+    }
+    resolvedChildBets[childId] = childBet;
+  }
+
   return {
     parentId: input.parentId,
     childIds: [...input.childIds],
     baseBet: input.baseBet,
+    childBets: resolvedChildBets,
     maxRolls: input.maxRolls ?? 3,
     phase: "PARENT_TURN",
     activeChildIndex: 0,
@@ -55,12 +67,12 @@ function settleImmediateForParent(
 ): ChinchiroRoundState {
   const deltas: Record<string, number> = { [state.parentId]: 0 };
   const parentWon = parentHand.kind === "PINZORO";
-  const transferPerChild = state.baseBet * parentHand.multiplier;
 
   for (const childId of state.childIds) {
-    deltas[childId] = parentWon ? -transferPerChild : transferPerChild;
-    deltas[state.parentId] =
-      (deltas[state.parentId] ?? 0) + (parentWon ? transferPerChild : -transferPerChild);
+    const childBet = state.childBets[childId] ?? state.baseBet;
+    const transfer = childBet * parentHand.multiplier;
+    deltas[childId] = parentWon ? -transfer : transfer;
+    deltas[state.parentId] = (deltas[state.parentId] ?? 0) + (parentWon ? transfer : -transfer);
   }
 
   return {
@@ -82,7 +94,8 @@ function settleAllChildren(
   for (const childId of state.childIds) {
     const childHand = childHands[childId];
     if (!childHand) continue;
-    const result = resolveMatchup(parentHand, childHand, state.baseBet);
+    const childBet = state.childBets[childId] ?? state.baseBet;
+    const result = resolveMatchup(parentHand, childHand, childBet);
     deltas[childId] = result.childChipDelta;
     deltas[state.parentId] = (deltas[state.parentId] ?? 0) + result.parentChipDelta;
   }

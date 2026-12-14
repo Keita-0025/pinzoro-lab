@@ -1,4 +1,13 @@
+import { Canvas, Group, Picture } from "@shopify/react-native-skia";
+import { useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
+import { createSingleChipPicture } from "@/components/casino/drawChipPicturesSkia";
+import { DENOMINATION_TO_CHIP_INDEX } from "@/components/casino/palette.data";
+import {
+  getSharedCasinoSkiaFonts,
+  getSharedChipSpadePath,
+} from "@/components/casino/skiaPrimitives";
+import { CASINO_THEME } from "@/components/casino/theme.data";
 import { breakdownChips } from "@/domain/chips/calculator";
 import type { ChipDenomination } from "@/domain/chips/denominations.data";
 
@@ -7,7 +16,9 @@ interface ChipStackViewProps {
   readonly compact?: boolean;
 }
 
-function CasinoChipToken({
+const CHIP_LOGICAL_SIZE = 104;
+
+function TitaniumChipToken({
   denomination,
   count,
   compact,
@@ -16,32 +27,38 @@ function CasinoChipToken({
   readonly count: number;
   readonly compact: boolean;
 }) {
-  const isLight = denomination.id === "white" || denomination.id === "gold";
-  const textColor = isLight ? "#111827" : "#F9FAFB";
+  const chipIndex = DENOMINATION_TO_CHIP_INDEX[denomination.id];
+  const displaySize = compact ? 36 : 46;
+  const scale = displaySize / CHIP_LOGICAL_SIZE;
+  const stackDepth = Math.min(3, count);
+
+  const picture = useMemo(() => {
+    return createSingleChipPicture(
+      chipIndex,
+      stackDepth,
+      getSharedCasinoSkiaFonts(),
+      getSharedChipSpadePath(),
+    );
+  }, [chipIndex, stackDepth]);
 
   return (
-    <View style={styles.tokenGroup}>
+    <View
+      style={styles.tokenGroup}
+      accessible
+      accessibilityLabel={`${denomination.value}のチップ、${count}枚`}
+    >
+      <Canvas style={{ width: displaySize, height: displaySize }}>
+        <Group transform={[{ scale }]}>
+          <Picture picture={picture} />
+        </Group>
+      </Canvas>
       <View
-        style={[
-          styles.chipOuter,
-          compact ? styles.chipCompact : styles.chipRegular,
-          {
-            backgroundColor: denomination.colorHex,
-            borderColor: denomination.accentHex,
-          },
-        ]}
+        style={styles.countPill}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
       >
-        <Text
-          style={[
-            styles.chipValue,
-            compact ? styles.chipValueCompact : styles.chipValueRegular,
-            { color: textColor },
-          ]}
-        >
-          {denomination.value}
-        </Text>
+        <Text style={styles.countText}>×{count}</Text>
       </View>
-      <Text style={styles.countText}>×{count}</Text>
     </View>
   );
 }
@@ -55,14 +72,14 @@ export function ChipStackView({ amount, compact = false }: ChipStackViewProps) {
       <View style={styles.headerRow}>
         <Text style={[styles.totalText, isNegative && styles.negativeText]}>
           {isNegative ? "-" : ""}
-          {Math.abs(amount).toLocaleString()}
+          {Math.abs(amount).toLocaleString("en-US")}
         </Text>
         <Text style={styles.unitText}>CHIPS</Text>
       </View>
       {stacks.length > 0 ? (
         <View style={styles.stacksRow}>
           {stacks.map((stack) => (
-            <CasinoChipToken
+            <TitaniumChipToken
               key={stack.denomination.id}
               denomination={stack.denomination}
               count={stack.count}
@@ -87,65 +104,47 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   totalText: {
-    color: "#F9FAFB",
-    fontSize: 20,
+    color: CASINO_THEME.ivoryText,
+    fontSize: 22,
     fontWeight: "800",
     fontVariant: ["tabular-nums"],
   },
   negativeText: {
-    color: "#F87171",
+    color: CASINO_THEME.rubyDanger,
   },
   unitText: {
-    color: "#9CA3AF",
+    color: CASINO_THEME.goldPrimary,
     fontSize: 11,
     fontWeight: "700",
-    letterSpacing: 1,
+    letterSpacing: 1.5,
   },
   stacksRow: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 8,
+    gap: 10,
     alignItems: "center",
   },
   tokenGroup: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
+    gap: 3,
   },
-  chipOuter: {
-    borderWidth: 2,
-    borderStyle: "dashed",
-    alignItems: "center",
-    justifyContent: "center",
+  countPill: {
+    backgroundColor: "rgba(246, 211, 149, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(246, 211, 149, 0.3)",
+    borderRadius: 999,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
   },
-  chipRegular: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-  },
-  chipCompact: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-  },
-  chipValue: {
+  countText: {
+    color: CASINO_THEME.goldWarmText,
+    fontSize: 11,
     fontWeight: "800",
     fontVariant: ["tabular-nums"],
   },
-  chipValueRegular: {
-    fontSize: 10,
-  },
-  chipValueCompact: {
-    fontSize: 9,
-  },
-  countText: {
-    color: "#D1D5DB",
-    fontSize: 12,
-    fontWeight: "700",
-    fontVariant: ["tabular-nums"],
-  },
   emptyText: {
-    color: "#6B7280",
+    color: CASINO_THEME.dimText,
     fontSize: 12,
   },
 });

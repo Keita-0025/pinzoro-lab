@@ -1,5 +1,6 @@
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { CASINO_THEME } from "@/components/casino/theme.data";
 import { AuthProvider } from "@/features/auth/AuthContext";
 import { LocalSessionProvider } from "@/features/session/LocalSessionContext";
 
@@ -11,7 +12,7 @@ export default function RootLayout() {
         <Stack
           screenOptions={{
             headerShown: false,
-            contentStyle: { backgroundColor: "#14141F" },
+            contentStyle: { backgroundColor: CASINO_THEME.lacquerBg },
           }}
         />
       </LocalSessionProvider>
