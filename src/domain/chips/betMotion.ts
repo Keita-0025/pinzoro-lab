@@ -103,7 +103,7 @@ export function pickNextThrowStyle(
   rng: () => number = Math.random,
 ): ThrowStyleId {
   let bag = bags.get(amount);
-  if (!bag || bag.length === 0) {
+  if (!bag || bag.length === 0 || (bag.length === 1 && bag[0] === currentMode)) {
     bag = shuffleInPlace(
       ALL_THROW_STYLES.filter((style) => isThrowStyleAvailable(amount, style)),
       rng,

@@ -64,6 +64,20 @@ describe("betMotion pure domain logic", () => {
     }
   });
 
+  it("バッグの残り1件が現在モードと同じ時は消費済みとして再充填し、別モードならそのまま返す", () => {
+    const rng = createDeterministicRng(101);
+    const sameBags = new Map<number, ThrowStyleId[]>([[50, ["stack"]]]);
+    const refilledNext = pickNextThrowStyle(50, "stack", sameBags, rng);
+    expect(refilledNext).not.toBe("stack");
+    expect(isThrowStyleAvailable(50, refilledNext)).toBe(true);
+    expect((sameBags.get(50) ?? []).length).toBeGreaterThan(0);
+
+    const diffBags = new Map<number, ThrowStyleId[]>([[50, ["roll"]]]);
+    const lastNext = pickNextThrowStyle(50, "stack", diffBags, rng);
+    expect(lastNext).toBe("roll");
+    expect(diffBags.get(50)).toEqual([]);
+  });
+
   it("オープニングと全投げ方スタイルで全チップが生成され終了時刻が整合する", () => {
     const rng = createDeterministicRng(99);
     const opening = createBetShow(5000, "opening", rng);
@@ -106,37 +120,41 @@ describe("betMotion pure domain logic", () => {
     const rng = createDeterministicRng(777);
     const rollShow = createBetShow(1000, "roll", rng);
     const rollingBody = rollShow.bodies.find((body) => body.special === "roll");
+    expect(rollingBody).toBeDefined();
     expect(rollingBody?.rim).not.toBeNull();
-
-    if (rollingBody) {
-      const midRoll = evaluateChipBodyPose(
-        rollingBody,
-        rollingBody.startSec + rollingBody.durationSec + 0.1,
-        680,
-        680 * 0.641,
-      );
-      expect(Number.isFinite(midRoll.x)).toBe(true);
-      expect(Number.isFinite(midRoll.pitch)).toBe(true);
-      expect(midRoll.edge).toBeGreaterThan(0.5);
-
-      const settled = evaluateChipBodyPose(rollingBody, rollingBody.hitSec + 1.0, 680, 680 * 0.641);
-      expect(settled.x).toBeCloseTo(rollingBody.x, 5);
-      expect(settled.y).toBeCloseTo(rollingBody.y, 5);
-      expect(settled.air).toBeCloseTo(0, 5);
+    if (!rollingBody?.rim) {
+      throw new Error("roll body with rim must be created");
     }
+
+    const midRoll = evaluateChipBodyPose(
+      rollingBody,
+      rollingBody.startSec + rollingBody.durationSec + 0.1,
+      680,
+      680 * 0.641,
+    );
+    expect(Number.isFinite(midRoll.x)).toBe(true);
+    expect(Number.isFinite(midRoll.pitch)).toBe(true);
+    expect(midRoll.edge).toBeGreaterThan(0.5);
+
+    const settled = evaluateChipBodyPose(rollingBody, rollingBody.hitSec + 1.0, 680, 680 * 0.641);
+    expect(settled.x).toBeCloseTo(rollingBody.x, 5);
+    expect(settled.y).toBeCloseTo(rollingBody.y, 5);
+    expect(settled.air).toBeCloseTo(0, 5);
 
     const spinShow = createBetShow(1000, "spin", rng);
     const spinningBody = spinShow.bodies.find((body) => body.special === "spin");
+    expect(spinningBody).toBeDefined();
     expect(spinningBody?.spinSpanSec).toBeGreaterThan(0);
-    if (spinningBody) {
-      const midSpin = evaluateChipBodyPose(
-        spinningBody,
-        spinningBody.startSec + spinningBody.durationSec + 0.1,
-        680,
-        680 * 0.641,
-      );
-      expect(midSpin.edge).toBeGreaterThan(0.1);
+    if (!spinningBody) {
+      throw new Error("spin body must be created");
     }
+    const midSpin = evaluateChipBodyPose(
+      spinningBody,
+      spinningBody.startSec + spinningBody.durationSec + 0.1,
+      680,
+      680 * 0.641,
+    );
+    expect(midSpin.edge).toBeGreaterThan(0.1);
   });
 
   it("スロー再生の時間変換が着地余韻までは低速、その後の演出は等速で進む", () => {
