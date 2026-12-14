@@ -1,0 +1,125 @@
+name: AI Auto Fix
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "修正対象のIssue番号"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: ai-autofix-${{ github.event.issue.number || inputs.issue_number }}
+  cancel-in-progress: false
+
+jobs:
+  autofix:
+    name: AI Auto Fix
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.label.name == 'auto-fix' &&
+        (
+          github.event.sender.login == 'github-actions[bot]' ||
+          github.event.issue.author_association == 'OWNER' ||
+          github.event.issue.author_association == 'MEMBER' ||
+          github.event.issue.author_association == 'COLLABORATOR'
+        )
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Load issue context
+        id: issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
+        run: |
+          set -euo pipefail
+          gh issue view "$ISSUE_NUMBER" --json number,title,body > /tmp/autofix-issue.json
+          TITLE=$(jq -r '.title' /tmp/autofix-issue.json)
+          {
+            echo "number=$ISSUE_NUMBER"
+            echo "title<<EOF_TITLE"
+            echo "$TITLE"
+            echo "EOF_TITLE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run Gemini CLI to fix issue
+        uses: google-github-actions/run-gemini-cli@v0
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GEMINI_CLI_TRUST_WORKSPACE: "true"
+        with:
+          prompt: |
+            `/tmp/autofix-issue.json` に記載された GitHub Issue を解決してください。
+            必ずリポジトリの `AGENTS.md` のルールを厳守すること：
+            - 不要な説明コメントやコメントアウト残骸を一切書かない
+            - 関数名・変数名・型名は人間にもAIにも意図が一発で伝わる明確な名前にする
+            - スコープを広げず、Issue の解決に必要な最小限の変更だけ行う
+            - 変更後に `pnpm format && pnpm verify:all` を実行して全チェックを通すこと
+            - git commit / git push / PR作成は後続ステップが行うので実行しないこと
+
+      - name: Format and verify changes
+        run: |
+          set -euo pipefail
+          pnpm format
+          pnpm verify:all
+
+      - name: Create pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ steps.issue.outputs.number }}
+          ISSUE_TITLE: ${{ steps.issue.outputs.title }}
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain)" ]; then
+            gh issue comment "$ISSUE_NUMBER" --body "AI Auto Fix を実行しましたが、変更差分は生成されませんでした。"
+            exit 0
+          fi
+
+          BRANCH="autofix/issue-${ISSUE_NUMBER}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add -A
+          git commit -m "Issue #${ISSUE_NUMBER} の自動修正を適用"
+          git push -f origin "$BRANCH"
+
+          EXISTING_PR=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr comment "$EXISTING_PR" --body "最新の自動修正を反映しました。"
+            PR_NUMBER="$EXISTING_PR"
+          else
+            PR_BODY=$(printf "## 概要\nCloses #%s\n\n%s に対する Gemini CLI による自動修正です。\n\n## 検証結果\n- pnpm format && pnpm verify:all：通過済み" "$ISSUE_NUMBER" "$ISSUE_TITLE")
+            PR_URL=$(gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "fix: Issue #${ISSUE_NUMBER} を自動修正" \
+              --body "$PR_BODY")
+            PR_NUMBER=$(echo "$PR_URL" | grep -oE '[0-9]+$')
+          fi
+
+          gh pr merge --auto --squash "$PR_NUMBER" || true
