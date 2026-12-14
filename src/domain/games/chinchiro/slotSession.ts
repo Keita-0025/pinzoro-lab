@@ -154,20 +154,18 @@ function applyCutinCheck(
   return { activeCutins: [...prev.activeCutins, cutin.kind], latestCutin: cutin };
 }
 
-function rerollInternalDice(
+function tryRerollInternalDice(
   stoppedSequence: readonly DieValue[],
   activeCutins: readonly CutinKind[],
   mode: RerollConstraintMode,
   rng: Rng = Math.random,
-): DiceRoll {
+): DiceRoll | null {
   const fixed = mode === "override_stopped" ? [] : stoppedSequence;
   const stopped: StoppedReels = [fixed[0] ?? null, fixed[1] ?? null, fixed[2] ?? null];
-  const allCandidates = enumeratePossibleRolls(stopped);
-  const compatible = allCandidates.filter((roll) =>
+  const compatible = enumeratePossibleRolls(stopped).filter((roll) =>
     satisfiesAllCutinPromises(evaluateHand(roll), activeCutins),
   );
-  const pool = compatible.length > 0 ? compatible : allCandidates;
-  return pickBayesianCompatibleRoll(pool, activeCutins, rng);
+  return compatible.length === 0 ? null : pickBayesianCompatibleRoll(compatible, activeCutins, rng);
 }
 
 export function resolveVitaTarget(
@@ -251,7 +249,8 @@ function handleFirstStop(
 
   const rerollRate = config.firstStopRerollRate ?? DEFAULT_FIRST_STOP_REROLL_RATE;
   const nextPlanned = shouldTriggerRate(rerollRate, rng)
-    ? rerollInternalDice([value], state.activeCutins, "preserve_stopped", rng)
+    ? (tryRerollInternalDice([value], state.activeCutins, "preserve_stopped", rng) ??
+      state.plannedSequence)
     : state.plannedSequence;
 
   const cutin = applyCutinCheck(
@@ -318,7 +317,12 @@ function handleSecondStop(
 
   const rerollRate = config.secondStopRerollRate ?? DEFAULT_SECOND_STOP_REROLL_RATE;
   const nextPlanned = shouldTriggerRate(rerollRate, rng)
-    ? rerollInternalDice([firstValue, secondValue], state.activeCutins, "preserve_stopped", rng)
+    ? (tryRerollInternalDice(
+        [firstValue, secondValue],
+        state.activeCutins,
+        "preserve_stopped",
+        rng,
+      ) ?? state.plannedSequence)
     : state.plannedSequence;
 
   const cutin = applyCutinCheck(
@@ -440,7 +444,8 @@ function handleReelRespin(
     .map((idx) => nextStoppedReels[idx])
     .filter((val): val is DieValue => val !== null);
 
-  const nextPlanned = rerollInternalDice(fixed, state.activeCutins, "preserve_stopped", rng);
+  const nextPlanned = tryRerollInternalDice(fixed, state.activeCutins, "preserve_stopped", rng);
+  if (nextPlanned === null) return noOp(state);
   const reach: ReachType =
     fixed[0] !== undefined && fixed[1] !== undefined ? detectReach(fixed[0], fixed[1]) : "NONE";
 
