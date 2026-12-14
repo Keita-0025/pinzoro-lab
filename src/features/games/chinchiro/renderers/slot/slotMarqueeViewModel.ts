@@ -88,8 +88,9 @@ function resolveSpinningMarquee(state: SlotSpinState): SlotMarqueePresentation {
 export function resolveSlotMarqueePresentation(
   state: SlotSpinState,
   disabled: boolean,
+  isResultCommitted = true,
 ): SlotMarqueePresentation {
-  if (state.phase === "completed" && state.finalHand !== null) {
+  if (isResultCommitted && state.phase === "completed" && state.finalHand !== null) {
     return resolveCompletedMarquee(state.finalHand, disabled);
   }
   if (state.phase === "spinning") {

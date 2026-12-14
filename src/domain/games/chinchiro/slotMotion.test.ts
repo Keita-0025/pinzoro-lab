@@ -1,19 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { createReelMotion, sampleReelFaceAt } from "@/domain/games/chinchiro/reelClock";
 import {
-  createIdlePinzoroFreezeClock,
   detectTenpaiPair,
   evaluateLeverPullProgress,
   evaluateStopBounceOffset,
   projectDrumSlot,
   resolveDrumVisibleSlots,
   resolveRemainingReelIndex,
-  startPinzoroFreezeClock,
-  stepPinzoroFreezeClock,
 } from "@/domain/games/chinchiro/slotMotion";
 import {
   LEVER_PULL_DURATION_MS,
-  PINZORO_FREEZE_DURATION_MS,
   STOP_BOUNCE_DURATION_MS,
 } from "@/domain/games/chinchiro/slotMotion.data";
 
@@ -124,91 +120,5 @@ describe("slotMotion stop bounce, lever pull, and cylindrical drum projection", 
     }
 
     expect(projectDrumSlot(3, 1, radiusPx)).toBeNull();
-  });
-});
-
-describe("slotMotion pinzoro freeze clock synchronization", () => {
-  it("10fpsの低フレームレート(50msクランプ)でも演出時計が1400ms完了し最終1フレーム描画後に停止を確定する", () => {
-    let freeze = startPinzoroFreezeClock(7, PINZORO_FREEZE_DURATION_MS);
-    let animationElapsedMs = 0;
-    let wallElapsedMs = 0;
-    let clearedAtFrame = -1;
-    let completedGeneration: number | null = null;
-    let completedAtFrame = -1;
-
-    for (let frame = 1; frame <= 40; frame += 1) {
-      wallElapsedMs += 100;
-      const clampedDelta = 50;
-      animationElapsedMs += clampedDelta;
-      const stepped = stepPinzoroFreezeClock(freeze, clampedDelta);
-      freeze = stepped.state;
-
-      if (wallElapsedMs === 1500) {
-        expect(animationElapsedMs).toBe(750);
-        expect(freeze.phase).toBe("running");
-        expect(freeze.remainingMs).toBe(PINZORO_FREEZE_DURATION_MS - 750);
-        expect(stepped.completedGeneration).toBeNull();
-      }
-      if (stepped.shouldClearFreezeStart) {
-        clearedAtFrame = frame;
-        expect(animationElapsedMs).toBe(PINZORO_FREEZE_DURATION_MS);
-        expect(freeze.phase).toBe("finalizing");
-        expect(stepped.completedGeneration).toBeNull();
-      }
-      if (stepped.completedGeneration !== null) {
-        completedGeneration = stepped.completedGeneration;
-        completedAtFrame = frame;
-        break;
-      }
-    }
-
-    expect(clearedAtFrame).toBe(28);
-    expect(completedAtFrame).toBe(29);
-    expect(completedGeneration).toBe(7);
-    expect(freeze.phase).toBe("idle");
-  });
-
-  it("60fpsでも残り時間0到達で開始時刻をクリアし、次フレームで完了通知する", () => {
-    let freeze = startPinzoroFreezeClock(2, PINZORO_FREEZE_DURATION_MS);
-    let cleared = false;
-    let completedGeneration: number | null = null;
-
-    for (let frame = 1; frame <= 100; frame += 1) {
-      const stepped = stepPinzoroFreezeClock(freeze, 16.67);
-      freeze = stepped.state;
-      if (stepped.shouldClearFreezeStart) {
-        expect(cleared).toBe(false);
-        cleared = true;
-        expect(freeze.phase).toBe("finalizing");
-        expect(stepped.completedGeneration).toBeNull();
-      }
-      if (stepped.completedGeneration !== null) {
-        expect(cleared).toBe(true);
-        completedGeneration = stepped.completedGeneration;
-        break;
-      }
-    }
-
-    expect(cleared).toBe(true);
-    expect(completedGeneration).toBe(2);
-    expect(freeze.phase).toBe("idle");
-  });
-
-  it("idle状態・0以下の期間・非有限deltaを安全に扱う", () => {
-    const idle = createIdlePinzoroFreezeClock();
-    expect(stepPinzoroFreezeClock(idle, 16.67)).toEqual({
-      state: idle,
-      shouldClearFreezeStart: false,
-      completedGeneration: null,
-    });
-    expect(startPinzoroFreezeClock(3, 0).phase).toBe("idle");
-    expect(startPinzoroFreezeClock(3, Number.NaN).phase).toBe("idle");
-
-    const running = startPinzoroFreezeClock(4, 100);
-    const afterNaN = stepPinzoroFreezeClock(running, Number.NaN);
-    expect(afterNaN.state.phase).toBe("running");
-    expect(afterNaN.state.remainingMs).toBe(100);
-    const afterNegative = stepPinzoroFreezeClock(running, -20);
-    expect(afterNegative.state.remainingMs).toBe(100);
   });
 });

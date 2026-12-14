@@ -159,3 +159,87 @@ export function applyRollToRound(state: ChinchiroRoundState, dice: DiceRoll): Ch
     rollsUsed: 0,
   };
 }
+
+export interface ChinchiroRollAttempt {
+  readonly roundNo?: number;
+  readonly actorParticipantId: string;
+  readonly rollIndex?: number;
+}
+
+export interface ChinchiroRollAttemptIdentity {
+  readonly roundNo: number;
+  readonly actorParticipantId: string;
+  readonly rollIndex: number;
+}
+
+type ChinchiroRollRejectReason =
+  | "ROUND_SETTLED"
+  | "ROUND_MISMATCH"
+  | "TURN_MISMATCH"
+  | "ATTEMPT_MISMATCH";
+
+export type ApplyVerifiedRollResult =
+  | { readonly accepted: true; readonly state: ChinchiroRoundState }
+  | { readonly accepted: false; readonly reason: ChinchiroRollRejectReason };
+
+export function getChinchiroTurnPlayerId(state: ChinchiroRoundState): string | null {
+  if (state.phase === "SETTLED") return null;
+  if (state.phase === "PARENT_TURN") return state.parentId;
+  return state.childIds[state.activeChildIndex] ?? null;
+}
+
+export function formatChinchiroRollAttemptKey(attempt: ChinchiroRollAttemptIdentity): string {
+  return `${attempt.roundNo}:${attempt.actorParticipantId}:${attempt.rollIndex}`;
+}
+
+export function parseChinchiroRollAttemptKey(key: string): ChinchiroRollAttemptIdentity | null {
+  const firstSep = key.indexOf(":");
+  const lastSep = key.lastIndexOf(":");
+  if (firstSep <= 0 || lastSep <= firstSep + 1 || lastSep >= key.length - 1) {
+    return null;
+  }
+  const roundRaw = key.slice(0, firstSep);
+  const actorParticipantId = key.slice(firstSep + 1, lastSep);
+  const rollRaw = key.slice(lastSep + 1);
+  if (!/^\d+$/.test(roundRaw) || !/^\d+$/.test(rollRaw)) {
+    return null;
+  }
+  const roundNo = Number(roundRaw);
+  const rollIndex = Number(rollRaw);
+  if (!Number.isSafeInteger(roundNo) || roundNo < 1) return null;
+  if (!Number.isSafeInteger(rollIndex) || rollIndex < 0) return null;
+  return { roundNo, actorParticipantId, rollIndex };
+}
+
+export function applyVerifiedRollToRound(
+  state: ChinchiroRoundState,
+  dice: DiceRoll,
+  attempt: ChinchiroRollAttempt,
+  currentRoundNo: number,
+): ApplyVerifiedRollResult {
+  if (state.phase === "SETTLED") {
+    return { accepted: false, reason: "ROUND_SETTLED" };
+  }
+  if (attempt.roundNo !== undefined && attempt.roundNo !== currentRoundNo) {
+    return { accepted: false, reason: "ROUND_MISMATCH" };
+  }
+  const currentTurnPlayerId = getChinchiroTurnPlayerId(state);
+  if (currentTurnPlayerId === null || attempt.actorParticipantId !== currentTurnPlayerId) {
+    return { accepted: false, reason: "TURN_MISMATCH" };
+  }
+  if (attempt.rollIndex !== undefined) {
+    if (attempt.rollIndex < state.rollsUsed || attempt.rollIndex >= state.maxRolls) {
+      return { accepted: false, reason: "ATTEMPT_MISMATCH" };
+    }
+    const alignedState =
+      attempt.rollIndex > state.rollsUsed ? { ...state, rollsUsed: attempt.rollIndex } : state;
+    return {
+      accepted: true,
+      state: applyRollToRound(alignedState, dice),
+    };
+  }
+  return {
+    accepted: true,
+    state: applyRollToRound(state, dice),
+  };
+}

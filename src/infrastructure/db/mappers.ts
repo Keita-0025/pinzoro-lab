@@ -106,6 +106,8 @@ const RoomEventSchema = z.discriminatedUnion("type", [
     type: z.literal("ROLL_COMPLETED"),
     actorParticipantId: z.string().uuid(),
     dice: z.tuple([DieValueSchema, DieValueSchema, DieValueSchema]),
+    roundNo: z.number().int().min(1).optional(),
+    rollIndex: z.number().int().min(0).optional(),
   }),
   z.object({
     type: z.literal("BLACKJACK_ROUND_STARTED"),

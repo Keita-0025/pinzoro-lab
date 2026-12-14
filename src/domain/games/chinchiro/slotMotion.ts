@@ -8,7 +8,6 @@ import {
   DRUM_SLOT_OFFSETS,
   DRUM_VISIBLE_MAX_THETA,
   LEVER_PULL_DURATION_MS,
-  PINZORO_FREEZE_DURATION_MS,
   STOP_BOUNCE_AMPLITUDE_PX,
   STOP_BOUNCE_DURATION_MS,
 } from "@/domain/games/chinchiro/slotMotion.data";
@@ -144,66 +143,4 @@ export function resolveDrumVisibleSlots(
     }
   }
   return slots;
-}
-
-type FreezeClockPhase = "idle" | "running" | "finalizing";
-
-export interface PinzoroFreezeClockState {
-  readonly phase: FreezeClockPhase;
-  readonly remainingMs: number;
-  readonly generation: number;
-}
-
-export interface PinzoroFreezeClockStepResult {
-  readonly state: PinzoroFreezeClockState;
-  readonly shouldClearFreezeStart: boolean;
-  readonly completedGeneration: number | null;
-}
-
-export function createIdlePinzoroFreezeClock(): PinzoroFreezeClockState {
-  "worklet";
-  return { phase: "idle", remainingMs: 0, generation: 0 };
-}
-
-export function startPinzoroFreezeClock(
-  generation: number,
-  durationMs?: number,
-): PinzoroFreezeClockState {
-  "worklet";
-  const resolvedDurationMs = durationMs ?? PINZORO_FREEZE_DURATION_MS;
-  if (!Number.isFinite(resolvedDurationMs) || resolvedDurationMs <= 0) {
-    return { phase: "idle", remainingMs: 0, generation };
-  }
-  return { phase: "running", remainingMs: resolvedDurationMs, generation };
-}
-
-export function stepPinzoroFreezeClock(
-  current: PinzoroFreezeClockState,
-  deltaMs: number,
-): PinzoroFreezeClockStepResult {
-  "worklet";
-  if (current.phase === "idle") {
-    return { state: current, shouldClearFreezeStart: false, completedGeneration: null };
-  }
-  if (current.phase === "finalizing") {
-    return {
-      state: { phase: "idle", remainingMs: 0, generation: current.generation },
-      shouldClearFreezeStart: false,
-      completedGeneration: current.generation,
-    };
-  }
-  const safeDelta = Number.isFinite(deltaMs) ? Math.max(0, deltaMs) : 0;
-  const nextRemaining = current.remainingMs - safeDelta;
-  if (nextRemaining <= 0) {
-    return {
-      state: { phase: "finalizing", remainingMs: 0, generation: current.generation },
-      shouldClearFreezeStart: true,
-      completedGeneration: null,
-    };
-  }
-  return {
-    state: { phase: "running", remainingMs: nextRemaining, generation: current.generation },
-    shouldClearFreezeStart: false,
-    completedGeneration: null,
-  };
 }

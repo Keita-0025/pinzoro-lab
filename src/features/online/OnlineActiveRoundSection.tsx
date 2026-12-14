@@ -1,21 +1,23 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { ActiveRound } from "@/domain/games/activeRound";
 import type { BlackjackAction } from "@/domain/games/blackjack/roundState";
-import type { DiceRoll } from "@/domain/games/chinchiro/rules";
 import { BlackjackTableView } from "@/features/games/blackjack/BlackjackTableView";
 import { formatHandLabel, getHandAccentColor } from "@/features/games/chinchiro/handLabel";
 import { SlotMachineRenderer } from "@/features/games/chinchiro/renderers/slot/SlotMachineRenderer";
+import type { ChinchiroRollCompleteHandler } from "@/features/games/chinchiro/renderers/types";
 import type { ParticipantRecord } from "@/infrastructure/db/mappers";
 
 interface OnlineActiveRoundSectionProps {
   readonly activeRound: ActiveRound;
   readonly participants: readonly ParticipantRecord[];
   readonly activePlayer: ParticipantRecord | undefined;
+  readonly rollAttemptKey: string | undefined;
   readonly isHost: boolean;
   readonly isSettled: boolean;
+  readonly isSettling: boolean;
   readonly isMyTurn: boolean;
   readonly onNextRound: () => void;
-  readonly onRollComplete: (dice: DiceRoll) => void;
+  readonly onRollComplete: ChinchiroRollCompleteHandler;
   readonly onBlackjackAction: (action: BlackjackAction) => void;
   readonly onFinishGame: () => void;
 }
@@ -25,19 +27,32 @@ function TurnCardContent({
   activePlayer,
   isHost,
   isSettled,
+  isSettling,
   isMyTurn,
   onNextRound,
 }: Pick<
   OnlineActiveRoundSectionProps,
-  "activeRound" | "activePlayer" | "isHost" | "isSettled" | "isMyTurn" | "onNextRound"
+  | "activeRound"
+  | "activePlayer"
+  | "isHost"
+  | "isSettled"
+  | "isSettling"
+  | "isMyTurn"
+  | "onNextRound"
 >) {
   if (isSettled) {
     return (
       <>
         <Text style={styles.turnHeading}>精算完了！</Text>
         {isHost ? (
-          <Pressable style={styles.primaryButton} onPress={onNextRound}>
-            <Text style={styles.primaryText}>次の局へ（親交代）</Text>
+          <Pressable
+            disabled={isSettling}
+            style={[styles.primaryButton, isSettling && styles.disabledButton]}
+            onPress={onNextRound}
+          >
+            <Text style={styles.primaryText}>
+              {isSettling ? "精算を保存中..." : "次の局へ（親交代）"}
+            </Text>
           </Pressable>
         ) : (
           <Text style={styles.waitingText}>ホストが次の局を開始するのを待機中...</Text>
@@ -93,8 +108,10 @@ export function OnlineActiveRoundSection({
   activeRound,
   participants,
   activePlayer,
+  rollAttemptKey,
   isHost,
   isSettled,
+  isSettling,
   isMyTurn,
   onNextRound,
   onRollComplete,
@@ -116,6 +133,7 @@ export function OnlineActiveRoundSection({
           activePlayer={activePlayer}
           isHost={isHost}
           isSettled={isSettled}
+          isSettling={isSettling}
           isMyTurn={isMyTurn}
           onNextRound={onNextRound}
         />
@@ -127,6 +145,7 @@ export function OnlineActiveRoundSection({
             disabled={!isMyTurn}
             allowVita={false}
             vitaTriggerRate={0}
+            rollAttemptKey={rollAttemptKey}
             playerName={activePlayer?.displayName}
             remainingRolls={remainingRolls}
             tableLabel={tableLabel}
@@ -228,6 +247,9 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     paddingVertical: 14,
     alignItems: "center",
+  },
+  disabledButton: {
+    opacity: 0.5,
   },
   primaryText: {
     color: "#111827",

@@ -6,7 +6,6 @@ import {
   makeFillPaint,
 } from "@/components/casino/skiaPrimitives";
 import {
-  PINZORO_FREEZE_DURATION_MS,
   SLOT_CANVAS_HEIGHT,
   SLOT_CANVAS_WIDTH,
   SLOT_LAYOUT,
@@ -15,7 +14,6 @@ import { drawKissMarkPlacement } from "@/features/games/chinchiro/renderers/slot
 import { BACKGROUND_KISS_PLACEMENTS } from "@/features/games/chinchiro/renderers/slot/slotKissMark.data";
 import {
   CHAMPAGNE_BUBBLE_SEEDS,
-  FIREWORK_BURST_SEEDS,
   type SlotPalette,
 } from "@/features/games/chinchiro/renderers/slot/slotVisuals.data";
 
@@ -133,69 +131,4 @@ export function drawVipLoungeAmbientEffects(
   drawChandelierRays(canvas, palette, ambientSec, reducedMotion);
   drawChampagneBubbles(canvas, palette, ambientSec, reducedMotion);
   canvas.restore();
-}
-
-export function drawPinzoroFreezeOverlay(
-  canvas: SkCanvas,
-  clockMs: number,
-  pinzoroFreezeStartMs: number,
-  reducedMotion: boolean,
-): void {
-  "worklet";
-  if (reducedMotion || pinzoroFreezeStartMs < 0) return;
-  const elapsed = clockMs - pinzoroFreezeStartMs;
-  if (elapsed < 0 || elapsed > PINZORO_FREEZE_DURATION_MS) return;
-
-  const progress = elapsed / PINZORO_FREEZE_DURATION_MS;
-  const cx = SLOT_CANVAS_WIDTH * 0.5;
-  const cy = SLOT_LAYOUT.reelWindow.y + SLOT_LAYOUT.reelWindow.h * 0.5;
-
-  if (progress < 0.28) {
-    const dimAlpha = Math.sin((progress / 0.28) * Math.PI) * 0.72;
-    canvas.drawRect(
-      Skia.XYWHRect(0, 0, SLOT_CANVAS_WIDTH, SLOT_CANVAS_HEIGHT),
-      makeFillPaint("#050104", dimAlpha),
-    );
-    const slitHalfH = 2 + (progress / 0.28) * 18;
-    const slitShader = createLinearShader(0, cy - slitHalfH, 0, cy + slitHalfH, [
-      "#fff6cc00",
-      "#ffe28a",
-      "#ffffff",
-      "#ffe28a",
-      "#fff6cc00",
-    ]);
-    canvas.drawRect(
-      Skia.XYWHRect(0, cy - slitHalfH, SLOT_CANVAS_WIDTH, slitHalfH * 2),
-      makeFillPaint(slitShader, 0.94, BlendMode.Plus),
-    );
-    return;
-  }
-
-  const burstT = (progress - 0.28) / 0.72;
-  const fade = 1 - burstT;
-  drawGlowSkia(
-    canvas,
-    cx,
-    cy,
-    340 * (0.4 + burstT),
-    240 * (0.4 + burstT),
-    "#ffd76e",
-    0.42 * fade,
-    0,
-    BlendMode.Plus,
-  );
-
-  for (let i = 0; i < FIREWORK_BURST_SEEDS.length; i += 1) {
-    const spark = FIREWORK_BURST_SEEDS[i];
-    if (!spark) continue;
-    const dist = spark.speed * (1 - (1 - burstT) * (1 - burstT));
-    const sx = cx + Math.cos(spark.angleRad) * dist;
-    const sy = cy + Math.sin(spark.angleRad) * dist + burstT * burstT * 46;
-    canvas.drawCircle(
-      sx,
-      sy,
-      spark.size * (0.5 + 0.5 * fade),
-      makeFillPaint(spark.bright ? "#fff8d4" : "#f2b84b", fade * 0.92, BlendMode.Plus),
-    );
-  }
 }

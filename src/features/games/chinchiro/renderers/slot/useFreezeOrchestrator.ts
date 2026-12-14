@@ -20,7 +20,6 @@ import {
   type FreezePattern,
 } from "@/domain/games/chinchiro/freeze.data";
 import type { PresentationCue, ReelIndex } from "@/domain/games/chinchiro/presentation";
-import type { DiceRoll } from "@/domain/games/chinchiro/rules";
 import type { FreezeDrawRect } from "@/features/games/chinchiro/renderers/slot/drawFreezeSignatureSkia";
 import type { ActiveFreezePresentation } from "@/features/games/chinchiro/renderers/slot/FreezePresentationLayer";
 import { playFreezeAutoStopHaptic } from "@/infrastructure/device/haptics";
@@ -45,7 +44,6 @@ export interface UseFreezeOrchestratorParams {
   readonly playSlotSound: (effect: SlotSoundEffect) => void;
   readonly onStartSlowRespin: (msPerFace: number) => void;
   readonly onAutoStopReel: (reelIndex: ReelIndex, stopOrderIndex: 0 | 1 | 2) => void;
-  readonly onFinalComplete: (finalDice: DiceRoll) => void;
 }
 
 export interface FreezeOrchestratorHandle {
@@ -57,7 +55,8 @@ export interface FreezeOrchestratorHandle {
   readonly stopPulses: readonly [number, number, number];
   readonly startFreezeSequence: (cue: FreezeCue) => void;
   readonly dismissActiveFreeze: () => void;
-  readonly scheduleFinalCompletion: (finalDice: DiceRoll) => void;
+  readonly scheduleCompletionCooldown: () => void;
+  readonly cancelFreeze: () => void;
 }
 
 function resolveFreezeSoundDelayMs(pattern: FreezePattern, reducedMotion: boolean): number {
@@ -147,7 +146,6 @@ export function useFreezeOrchestrator({
   playSlotSound,
   onStartSlowRespin,
   onAutoStopReel,
-  onFinalComplete,
 }: UseFreezeOrchestratorParams): FreezeOrchestratorHandle {
   const [isInputLocked, setIsInputLocked] = useState(false);
   const [activeFreeze, setActiveFreeze] = useState<ActiveFreezePresentation | null>(null);
@@ -159,7 +157,8 @@ export function useFreezeOrchestrator({
   const mountedRef = useRef(true);
   const runIdRef = useRef(0);
   const freezeSeqRef = useRef(0);
-  const completionEmittedRef = useRef(false);
+  const cooldownScheduledRef = useRef(false);
+  const isCompletionCooldownRef = useRef(false);
   const scheduleRef = useRef<FreezeAutoStopSchedule | null>(null);
   const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const hapticCleanupsRef = useRef<Set<() => void>>(new Set());
@@ -170,7 +169,6 @@ export function useFreezeOrchestrator({
     playSlotSound,
     onStartSlowRespin,
     onAutoStopReel,
-    onFinalComplete,
   });
 
   useLayoutEffect(() => {
@@ -180,9 +178,8 @@ export function useFreezeOrchestrator({
       playSlotSound,
       onStartSlowRespin,
       onAutoStopReel,
-      onFinalComplete,
     };
-  }, [disabled, onAutoStopReel, onFinalComplete, onStartSlowRespin, playSlotSound, reducedMotion]);
+  }, [disabled, onAutoStopReel, onStartSlowRespin, playSlotSound, reducedMotion]);
 
   const clearManagedResources = useCallback(() => {
     for (const timerId of timersRef.current) clearTimeout(timerId);
@@ -190,6 +187,20 @@ export function useFreezeOrchestrator({
     for (const cleanup of hapticCleanupsRef.current) cleanup();
     hapticCleanupsRef.current.clear();
   }, []);
+
+  const cancelFreeze = useCallback(() => {
+    runIdRef.current += 1;
+    clearManagedResources();
+    scheduleRef.current = null;
+    cooldownScheduledRef.current = true;
+    isCompletionCooldownRef.current = false;
+    setIsInputLocked(false);
+    setIsAuraActive(false);
+    setActiveFreeze(null);
+    setSnapshotImage(null);
+    setStageBounds(null);
+    setStopPulses(INITIAL_PULSES);
+  }, [clearManagedResources]);
 
   const scheduleTimer = useCallback((delayMs: number, task: () => void) => {
     const timerId = setTimeout(
@@ -220,23 +231,15 @@ export function useFreezeOrchestrator({
     return () => {
       mountedRef.current = false;
       runIdRef.current += 1;
+      isCompletionCooldownRef.current = false;
       clearManagedResources();
     };
   }, [clearManagedResources]);
 
   useEffect(() => {
-    if (!disabled) return;
-    runIdRef.current += 1;
-    clearManagedResources();
-    scheduleRef.current = null;
-    completionEmittedRef.current = true;
-    setIsInputLocked(false);
-    setIsAuraActive(false);
-    setActiveFreeze(null);
-    setSnapshotImage(null);
-    setStageBounds(null);
-    setStopPulses(INITIAL_PULSES);
-  }, [clearManagedResources, disabled]);
+    if (!disabled || isCompletionCooldownRef.current) return;
+    cancelFreeze();
+  }, [cancelFreeze, disabled]);
 
   const bumpStopPulse = useCallback((reelIndex: ReelIndex) => {
     setStopPulses((prev) => {
@@ -293,11 +296,16 @@ export function useFreezeOrchestrator({
           if (!mountedRef.current || runIdRef.current !== runId || latestRef.current.disabled) {
             return;
           }
+          latestRef.current.onAutoStopReel(orderIdx, orderIdx);
+          if (!mountedRef.current || runIdRef.current !== runId || latestRef.current.disabled) {
+            return;
+          }
           bumpStopPulse(orderIdx);
           runManagedHaptic((onDone) => playFreezeAutoStopHaptic(orderIdx, isReduced, onDone));
           latestRef.current.playSlotSound("stop");
-          latestRef.current.onAutoStopReel(orderIdx, orderIdx);
-          if (orderIdx === 2) latestRef.current.playSlotSound("win");
+          if (orderIdx === 2) {
+            latestRef.current.playSlotSound("win");
+          }
         });
       }
     },
@@ -315,7 +323,8 @@ export function useFreezeOrchestrator({
       const silentDelayMs = resolveEffectiveSilentDelayMs(cue.silentDelayMs, isReduced);
 
       scheduleRef.current = schedule;
-      completionEmittedRef.current = false;
+      cooldownScheduledRef.current = false;
+      isCompletionCooldownRef.current = false;
       setIsInputLocked(true);
       setIsAuraActive(false);
       setActiveFreeze(null);
@@ -346,32 +355,25 @@ export function useFreezeOrchestrator({
     setStageBounds(null);
   }, []);
 
-  const scheduleFinalCompletion = useCallback(
-    (finalDice: DiceRoll) => {
-      if (completionEmittedRef.current || latestRef.current.disabled) return;
-      const runId = runIdRef.current;
-      const holdMs = scheduleRef.current?.completionHoldMs ?? FREEZE_COMPLETION_HOLD_MS;
-      scheduleTimer(holdMs, () => {
-        if (
-          !mountedRef.current ||
-          completionEmittedRef.current ||
-          runIdRef.current !== runId ||
-          latestRef.current.disabled
-        ) {
-          return;
-        }
-        completionEmittedRef.current = true;
-        scheduleRef.current = null;
-        setIsInputLocked(false);
-        setIsAuraActive(false);
-        setActiveFreeze(null);
-        setSnapshotImage(null);
-        setStageBounds(null);
-        latestRef.current.onFinalComplete(finalDice);
-      });
-    },
-    [scheduleTimer],
-  );
+  const scheduleCompletionCooldown = useCallback(() => {
+    if (cooldownScheduledRef.current || latestRef.current.disabled) return;
+    cooldownScheduledRef.current = true;
+    isCompletionCooldownRef.current = true;
+    const runId = runIdRef.current;
+    const holdMs = scheduleRef.current?.completionHoldMs ?? FREEZE_COMPLETION_HOLD_MS;
+    scheduleTimer(holdMs, () => {
+      if (!mountedRef.current || runIdRef.current !== runId) {
+        return;
+      }
+      isCompletionCooldownRef.current = false;
+      scheduleRef.current = null;
+      setIsInputLocked(false);
+      setIsAuraActive(false);
+      setActiveFreeze(null);
+      setSnapshotImage(null);
+      setStageBounds(null);
+    });
+  }, [scheduleTimer]);
 
   return {
     isInputLocked,
@@ -382,6 +384,7 @@ export function useFreezeOrchestrator({
     stopPulses,
     startFreezeSequence,
     dismissActiveFreeze,
-    scheduleFinalCompletion,
+    scheduleCompletionCooldown,
+    cancelFreeze,
   };
 }

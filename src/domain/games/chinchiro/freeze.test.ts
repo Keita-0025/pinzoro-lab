@@ -42,15 +42,25 @@ function createSeededRng(seed: number): Rng {
   };
 }
 
+const ALL_STOP_ORDERS: readonly (readonly [0 | 1 | 2, 0 | 1 | 2, 0 | 1 | 2])[] = [
+  [0, 1, 2],
+  [0, 2, 1],
+  [1, 0, 2],
+  [1, 2, 0],
+  [2, 0, 1],
+  [2, 1, 0],
+];
+
 function runStopPass(
   initialState: SlotSpinState,
   config: SlotSpinConfig,
   rng: Rng,
   stopOnFreezeReset: boolean,
+  stopOrder: readonly (0 | 1 | 2)[],
 ): { readonly state: SlotSpinState; readonly thirdStopEmittedFreeze: boolean } {
   let state = initialState;
   let thirdStopEmittedFreeze = false;
-  for (const reelIndex of [0, 1, 2] as const) {
+  for (const reelIndex of stopOrder) {
     const wasThird = state.stopOrder.length === 2;
     const res = transitionSlotSpin(state, { type: "REEL_STOP", reelIndex }, config, rng);
     state = res.state;
@@ -65,6 +75,7 @@ function runStopPass(
 function runCompleteSpin(
   config: SlotSpinConfig,
   rng: Rng,
+  manualOrder: readonly (0 | 1 | 2)[],
 ): { readonly state: SlotSpinState; readonly thirdStopEmittedFreeze: boolean } {
   const started = transitionSlotSpin(
     createInitialSlotSpinState(),
@@ -73,11 +84,11 @@ function runCompleteSpin(
     rng,
   );
   if (started.state.freeze.triggered) {
-    return runStopPass(started.state, config, rng, false);
+    return runStopPass(started.state, config, rng, false, [0, 1, 2]);
   }
-  const firstPass = runStopPass(started.state, config, rng, true);
+  const firstPass = runStopPass(started.state, config, rng, true, manualOrder);
   if (firstPass.state.phase === "completed") return firstPass;
-  const secondPass = runStopPass(firstPass.state, config, rng, false);
+  const secondPass = runStopPass(firstPass.state, config, rng, false, [0, 1, 2]);
   return {
     state: secondPass.state,
     thirdStopEmittedFreeze: firstPass.thirdStopEmittedFreeze || secondPass.thirdStopEmittedFreeze,
@@ -150,7 +161,8 @@ function collectMonteCarloStats(spinCount: number, seed: number): MonteCarloStat
   };
 
   for (let i = 0; i < spinCount; i += 1) {
-    const { state, thirdStopEmittedFreeze } = runCompleteSpin(config, rng);
+    const manualOrder = ALL_STOP_ORDERS[i % ALL_STOP_ORDERS.length] ?? [0, 1, 2];
+    const { state, thirdStopEmittedFreeze } = runCompleteSpin(config, rng, manualOrder);
     if (thirdStopEmittedFreeze) stats.thirdStopFreezes += 1;
     if (state.phase !== "completed" || state.finalDice === null || state.finalHand === null) {
       stats.incompleteSpins += 1;
@@ -305,6 +317,31 @@ describe("freeze domain rules and conditional probabilities", () => {
   });
 });
 
+function assertUniform216RollDistribution(
+  rollCounts: ReadonlyMap<string, number>,
+  spinCount: number,
+): void {
+  const expectedSingleRollRate = 1 / 216;
+  const expectedCount = spinCount * expectedSingleRollRate;
+  expect(rollCounts.size).toBe(216);
+
+  let chiSquare = 0;
+  for (let d1 = 1; d1 <= 6; d1 += 1) {
+    for (let d2 = 1; d2 <= 6; d2 += 1) {
+      for (let d3 = 1; d3 <= 6; d3 += 1) {
+        const key = `${d1},${d2},${d3}`;
+        const count = rollCounts.get(key) ?? 0;
+        const rate = count / spinCount;
+        expect(rate).toBeGreaterThan(expectedSingleRollRate * 0.8);
+        expect(rate).toBeLessThan(expectedSingleRollRate * 1.2);
+        const diff = count - expectedCount;
+        chiSquare += (diff * diff) / expectedCount;
+      }
+    }
+  }
+  expect(chiSquare).toBeLessThan(285);
+}
+
 describe("freeze integration with slotSession and Monte Carlo verification", () => {
   it("既停止リールが別目でもfreeze_overrideで全3リール解除し対象4役で完走できる", () => {
     const config: SlotSpinConfig = {
@@ -421,12 +458,7 @@ describe("freeze integration with slotSession and Monte Carlo verification", () 
     expect(stats.invalidFreezeCues).toBe(0);
     expect(stats.nonTargetFreezes).toBe(0);
 
-    const expectedSingleRollRate = 1 / 216;
-    for (const key of ["1,1,1", "2,2,2", "3,3,3", "4,4,4", "5,5,5", "6,6,6"]) {
-      const rate = (stats.rollCounts.get(key) ?? 0) / spinCount;
-      expect(rate).toBeGreaterThan(expectedSingleRollRate * 0.8);
-      expect(rate).toBeLessThan(expectedSingleRollRate * 1.2);
-    }
+    assertUniform216RollDistribution(stats.rollCounts, spinCount);
 
     const pinzoroRate =
       (stats.freezeByRoll.get("1,1,1") ?? 0) / (stats.rollCounts.get("1,1,1") ?? 1);

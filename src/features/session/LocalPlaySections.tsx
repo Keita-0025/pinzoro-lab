@@ -4,6 +4,7 @@ import { BetTableStage } from "@/components/casino/BetTableStage";
 import { CASINO_THEME } from "@/components/casino/theme.data";
 import type { ActiveRound } from "@/domain/games/activeRound";
 import type { BlackjackAction } from "@/domain/games/blackjack/roundState";
+import { formatChinchiroRollAttemptKey } from "@/domain/games/chinchiro/roundState";
 import type { DiceRoll } from "@/domain/games/chinchiro/rules";
 import type { SessionState } from "@/domain/session/session";
 import { BlackjackTableView } from "@/features/games/blackjack/BlackjackTableView";
@@ -207,6 +208,14 @@ export function ActiveGameStageSection({
   }
   if (!activeRound) return null;
   const { remainingRolls, tableLabel } = resolveChinchiroSlotMeta(activeRound);
+  const rollAttemptKey =
+    activeRound.gameType === "chinchiro" && activeRound.state.phase !== "SETTLED" && activePlayer
+      ? formatChinchiroRollAttemptKey({
+          roundNo: roundCount + 1,
+          actorParticipantId: activePlayer.id,
+          rollIndex: activeRound.state.rollsUsed,
+        })
+      : undefined;
 
   return (
     <>
@@ -225,6 +234,7 @@ export function ActiveGameStageSection({
             disabled={isSettled}
             allowVita={allowVita}
             vitaTriggerRate={vitaTriggerRate}
+            rollAttemptKey={rollAttemptKey}
             playerName={activePlayer?.displayName}
             remainingRolls={remainingRolls}
             tableLabel={tableLabel}

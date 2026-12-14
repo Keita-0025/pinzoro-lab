@@ -25,9 +25,11 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
     error,
     isHost,
     isSettled,
+    isSettling,
     isMyTurn,
     activePlayerId,
     activePlayer,
+    rollAttemptKey,
     cycleNo,
     startGame,
     nextRound,
@@ -108,8 +110,10 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
           activeRound={activeRound}
           participants={snapshot.participants}
           activePlayer={activePlayer}
+          rollAttemptKey={rollAttemptKey}
           isHost={isHost}
           isSettled={isSettled}
+          isSettling={isSettling}
           isMyTurn={isMyTurn}
           onNextRound={() => void nextRound()}
           onRollComplete={submitMyRoll}

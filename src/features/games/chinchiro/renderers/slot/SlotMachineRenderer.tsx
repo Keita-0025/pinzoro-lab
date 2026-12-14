@@ -93,6 +93,7 @@ export function SlotMachineRenderer({
   allowVita,
   vitaTriggerRate,
   onRollComplete,
+  rollAttemptKey,
   playerName,
   remainingRolls,
   tableLabel,
@@ -100,10 +101,14 @@ export function SlotMachineRenderer({
   const reducedMotion = useReducedMotion();
   const [stageWidth, setStageWidth] = useState(344);
   const [spinState, setSpinState] = useState<SlotSpinState>(() => createInitialSlotSpinState());
+  const [isResultCommitted, setIsResultCommitted] = useState(false);
   const [cutinQueue, setCutinQueue] = useState<readonly ActiveCutinPresentation[]>([]);
 
   const stageViewRef = useRef<ComponentRef<typeof View> | null>(null);
   const spinStateRef = useRef<SlotSpinState>(spinState);
+  const resultCommittedRef = useRef<boolean>(false);
+  const inFlightAttemptKeyRef = useRef<string | null>(null);
+  const rollAttemptKeyRef = useRef<string | undefined>(rollAttemptKey);
   const cutinQueueCountRef = useRef<number>(0);
   const cutinSeqRef = useRef<number>(0);
   const mountedRef = useRef<boolean>(true);
@@ -114,9 +119,10 @@ export function SlotMachineRenderer({
   const autoStopReelRef = useRef<(reelIndex: ReelIndex) => void>(() => undefined);
   const announcedSpinRef = useRef<SlotSpinState | null>(null);
 
-  spinStateRef.current = spinState;
-  cutinQueueCountRef.current = cutinQueue.length;
-  disabledRef.current = disabled;
+  useLayoutEffect(() => {
+    disabledRef.current = disabled;
+    rollAttemptKeyRef.current = rollAttemptKey;
+  }, [disabled, rollAttemptKey]);
 
   const clearPendingHaptics = useCallback(() => {
     for (const cleanup of hapticCleanupsRef.current) cleanup();
@@ -161,10 +167,15 @@ export function SlotMachineRenderer({
     playSlotSound,
     onStartSlowRespin: (msPerFace) => startSlowRespinRef.current(msPerFace),
     onAutoStopReel: (reelIndex) => autoStopReelRef.current(reelIndex),
-    onFinalComplete: onRollComplete,
   });
+  const {
+    startFreezeSequence,
+    dismissActiveFreeze,
+    scheduleCompletionCooldown,
+    cancelFreeze,
+    isInputLocked: isFreezeLocked,
+  } = freezeOrchestrator;
 
-  const isFreezeLocked = freezeOrchestrator.isInputLocked;
   const isFreezeLockedRef = useRef<boolean>(isFreezeLocked);
 
   useLayoutEffect(() => {
@@ -187,8 +198,8 @@ export function SlotMachineRenderer({
     [spinState.stoppedReels],
   );
   const marquee = useMemo(
-    () => resolveSlotMarqueePresentation(spinState, disabled),
-    [disabled, spinState],
+    () => resolveSlotMarqueePresentation(spinState, disabled, isResultCommitted),
+    [disabled, isResultCommitted, spinState],
   );
   const topPillText = useMemo(
     () => formatSlotTopPillText(playerName, remainingRolls, tableLabel),
@@ -196,7 +207,7 @@ export function SlotMachineRenderer({
   );
   const isVitaPresentationActive = isSpinning && spinState.vita.active;
   const finalHandAnnouncement =
-    spinState.phase === "completed" && spinState.finalHand !== null
+    isResultCommitted && spinState.phase === "completed" && spinState.finalHand !== null
       ? `確定結果：${formatHandLabel(spinState.finalHand)}`
       : "";
 
@@ -230,10 +241,12 @@ export function SlotMachineRenderer({
     };
   }, [stageMotion]);
 
-  useEffect(() => {
-    if (!disabled) return;
-    const current = spinStateRef.current;
-    if (current.phase !== "spinning" || !current.freeze.triggered) return;
+  const resetUncommittedSpin = useCallback(() => {
+    cancelFreeze();
+    isFreezeLockedRef.current = false;
+    inFlightAttemptKeyRef.current = null;
+    resultCommittedRef.current = false;
+    setIsResultCommitted(false);
     const reset = createInitialSlotSpinState();
     spinStateRef.current = reset;
     setSpinState(reset);
@@ -243,7 +256,23 @@ export function SlotMachineRenderer({
     stageMotion.lockReelOnUI(0, 1);
     stageMotion.lockReelOnUI(1, 3);
     stageMotion.lockReelOnUI(2, 5);
-  }, [clearPendingHaptics, disabled, stageMotion]);
+  }, [cancelFreeze, clearPendingHaptics, stageMotion]);
+
+  useEffect(() => {
+    if (!disabled) return;
+    const current = spinStateRef.current;
+    const hasUncommitted =
+      current.phase === "spinning" ||
+      (current.phase === "completed" && !resultCommittedRef.current);
+    if (!hasUncommitted) return;
+    resetUncommittedSpin();
+  }, [disabled, resetUncommittedSpin]);
+
+  useEffect(() => {
+    const inFlightKey = inFlightAttemptKeyRef.current;
+    if (inFlightKey === null || rollAttemptKey === inFlightKey) return;
+    resetUncommittedSpin();
+  }, [resetUncommittedSpin, rollAttemptKey]);
 
   const dismissActiveCutin = useCallback(() => {
     cutinQueueCountRef.current = Math.max(0, cutinQueueCountRef.current - 1);
@@ -300,7 +329,7 @@ export function SlotMachineRenderer({
         case "FREEZE":
           isFreezeLockedRef.current = true;
           clearPendingHaptics();
-          freezeOrchestrator.startFreezeSequence(cue);
+          startFreezeSequence(cue);
           return;
         case "HAND_BANNER":
           if (!wasFreezeAutoStop && cue.hand.rank >= 11) {
@@ -318,12 +347,33 @@ export function SlotMachineRenderer({
     },
     [
       clearPendingHaptics,
-      freezeOrchestrator,
       handleReelStopCue,
       playSlotSound,
       runManagedHaptic,
       stageMotion,
+      startFreezeSequence,
     ],
+  );
+
+  const verifyAndCommitCompletedRoll = useCallback(
+    (nextState: SlotSpinState): boolean => {
+      if (nextState.phase !== "completed" || nextState.finalDice === null) return true;
+      const capturedKey = inFlightAttemptKeyRef.current;
+      if (capturedKey !== null && rollAttemptKeyRef.current !== capturedKey) {
+        resetUncommittedSpin();
+        return false;
+      }
+      const accepted = onRollComplete(nextState.finalDice, capturedKey ?? undefined) !== false;
+      if (!accepted) {
+        resetUncommittedSpin();
+        return false;
+      }
+      inFlightAttemptKeyRef.current = null;
+      resultCommittedRef.current = true;
+      setIsResultCommitted(true);
+      return true;
+    },
+    [onRollComplete, resetUncommittedSpin],
   );
 
   const commitTransition = useCallback(
@@ -333,6 +383,8 @@ export function SlotMachineRenderer({
       wasVitaStop: boolean,
       wasFreezeAutoStop = false,
     ) => {
+      if (!verifyAndCommitCompletedRoll(nextState)) return;
+
       const hadTenpai = detectTenpaiPair(spinStateRef.current.stoppedReels) !== null;
       const hasTenpaiNow = detectTenpaiPair(nextState.stoppedReels) !== null;
       spinStateRef.current = nextState;
@@ -350,15 +402,17 @@ export function SlotMachineRenderer({
         cutinQueueCountRef.current += pendingCutins.length;
         setCutinQueue((prev) => [...prev, ...pendingCutins]);
       }
-      if (nextState.phase === "completed" && nextState.finalDice !== null) {
-        if (nextState.freeze.triggered) {
-          freezeOrchestrator.scheduleFinalCompletion(nextState.finalDice);
-        } else {
-          onRollComplete(nextState.finalDice);
-        }
+      if (nextState.phase === "completed" && nextState.freeze.triggered) {
+        scheduleCompletionCooldown();
       }
     },
-    [applySingleCue, freezeOrchestrator, onRollComplete, playSlotSound, runManagedHaptic],
+    [
+      applySingleCue,
+      playSlotSound,
+      runManagedHaptic,
+      scheduleCompletionCooldown,
+      verifyAndCommitCompletedRoll,
+    ],
   );
 
   useLayoutEffect(() => {
@@ -382,6 +436,9 @@ export function SlotMachineRenderer({
     }
     const result = transitionSlotSpin(spinStateRef.current, { type: "SPIN_START" }, spinConfig);
     if (result.state.phase !== "spinning") return;
+    inFlightAttemptKeyRef.current = rollAttemptKeyRef.current ?? null;
+    resultCommittedRef.current = false;
+    setIsResultCommitted(false);
     clearPendingHaptics();
     const hasFreezeCue = result.emittedCues.some((cue) => cue.type === "FREEZE");
     if (!hasFreezeCue) {
@@ -561,7 +618,7 @@ export function SlotMachineRenderer({
       <CutinPresentationLayer cutin={activeCutin} onDismiss={dismissActiveCutin} />
       <FreezePresentationLayer
         freeze={freezeOrchestrator.activeFreeze}
-        onDismiss={freezeOrchestrator.dismissActiveFreeze}
+        onDismiss={dismissActiveFreeze}
         snapshotImage={freezeOrchestrator.snapshotImage}
         stageBounds={freezeOrchestrator.stageBounds}
       />

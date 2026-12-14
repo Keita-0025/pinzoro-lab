@@ -1,4 +1,5 @@
 import {
+  type CutinObservation,
   enumeratePossibleRolls,
   pickBayesianCompatibleRoll,
   type StoppedReels,
@@ -217,6 +218,7 @@ export function rollFreezeSafeRerollDice(
   activeCutins: readonly CutinKind[],
   excludeFreezeTargets: boolean,
   rng: Rng = Math.random,
+  observations?: readonly CutinObservation[],
 ): DiceRoll | null {
   const compatible = enumeratePossibleRolls(stoppedReels).filter((roll) =>
     satisfiesAllCutinPromises(evaluateHand(roll), activeCutins),
@@ -226,7 +228,10 @@ export function rollFreezeSafeRerollDice(
     ? compatible.filter((roll) => !isFreezeTargetRoll(roll))
     : compatible;
   const pool = nonFreeze.length > 0 ? nonFreeze : compatible;
-  return alignRollToStopOrder(pickBayesianCompatibleRoll(pool, activeCutins, rng), stopOrder);
+  return alignRollToStopOrder(
+    pickBayesianCompatibleRoll(pool, activeCutins, rng, observations),
+    stopOrder,
+  );
 }
 
 function resolveFreezeOverrideDice(

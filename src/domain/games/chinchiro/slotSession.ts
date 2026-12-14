@@ -1,4 +1,5 @@
 import {
+  type CutinObservation,
   type CutinTrigger,
   resolveVitaSpinMsPerFace,
   rollCutinForTiming,
@@ -310,6 +311,36 @@ function maybeActivateVita(
   return { active: true, msPerFace, target, missed: false };
 }
 
+function findCutinKindAtTiming(
+  cues: readonly PresentationCue[],
+  timing: CutinTiming,
+): CutinKind | null {
+  for (let i = cues.length - 1; i >= 0; i -= 1) {
+    const cue = cues[i];
+    if (cue && cue.type === "CUT_IN" && cue.timing === timing) return cue.kind;
+  }
+  return null;
+}
+
+function buildCutinObservationsForReroll(
+  state: SlotSpinState,
+  stopOrderIndex: 0 | 1,
+): readonly CutinObservation[] {
+  const spinStartCutin = findCutinKindAtTiming(state.cues, "spin_start");
+  const observations: CutinObservation[] = [
+    { timing: "spin_start", stoppedReels: [null, null, null], triggered: spinStartCutin },
+  ];
+  if (stopOrderIndex === 1) {
+    const afterFirstCutin = findCutinKindAtTiming(state.cues, "after_first_stop");
+    observations.push({
+      timing: "after_first_stop",
+      stoppedReels: state.stoppedReels,
+      triggered: afterFirstCutin,
+    });
+  }
+  return observations;
+}
+
 function handleEarlyStop(
   state: SlotSpinState,
   reelIndex: ReelIndex,
@@ -332,9 +363,18 @@ function handleEarlyStop(
     DEFAULT_REROLL_RATE;
   const canReroll =
     !isFreezeTargetRoll(state.plannedSequence) && shouldTriggerRate(rerollRate, rng);
+  const observations = canReroll
+    ? buildCutinObservationsForReroll(state, stopOrderIndex)
+    : undefined;
   const plannedSequence = canReroll
-    ? (rollFreezeSafeRerollDice(stoppedReels, stopOrder, state.activeCutins, true, rng) ??
-      state.plannedSequence)
+    ? (rollFreezeSafeRerollDice(
+        stoppedReels,
+        stopOrder,
+        state.activeCutins,
+        true,
+        rng,
+        observations,
+      ) ?? state.plannedSequence)
     : state.plannedSequence;
   const cutinTiming: CutinTiming = stopOrderIndex === 0 ? "after_first_stop" : "after_second_stop";
   const cutin = applyCutinCheck(

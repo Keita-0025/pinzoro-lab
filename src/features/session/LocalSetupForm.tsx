@@ -175,7 +175,7 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
             <View style={styles.switchLabels}>
               <Text style={styles.sectionTitle}>ビタ押しチャンス</Text>
               <Text style={styles.helperText}>
-                2本を止めると設定確率で残り1本にビタ押し発動（上限40%）
+                2本を止めると設定確率で残り1本にビタ押し発動（上限40%・フリーズ自動停止時は対象外）
               </Text>
             </View>
             <Switch

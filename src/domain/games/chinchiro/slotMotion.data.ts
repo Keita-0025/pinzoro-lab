@@ -10,7 +10,6 @@ export const STOP_BOUNCE_AMPLITUDE_PX = 16;
 
 export const LEVER_PULL_DURATION_MS = 320;
 export const VITA_SHOCKWAVE_DURATION_MS = 640;
-export const PINZORO_FREEZE_DURATION_MS = 1400;
 
 export interface SlotRect {
   readonly x: number;
