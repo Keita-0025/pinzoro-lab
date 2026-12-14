@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { ChipStackView } from "@/components/ChipStackView";
+import { PinzoroSignatureCrest } from "@/components/casino/CasinoHeroBanner";
+import { CASINO_THEME } from "@/components/casino/theme.data";
 import type { ReplayRound } from "@/domain/session/replay";
 import type { SessionSummaryEntry } from "@/domain/session/session";
 import { useAuth } from "@/features/auth/AuthContext";
@@ -77,12 +79,20 @@ export function SessionSummaryView({
     }
   };
 
+  const historyButtonLabel = () => {
+    if (historySaved) return "アカウント履歴に保存済み";
+    if (savingHistory) return "保存中...";
+    return "自分の履歴にも保存";
+  };
+
   return (
     <ScrollView contentContainerStyle={styles.content}>
       <View ref={cardRef} collapsable={false} style={styles.captureCard}>
+        <PinzoroSignatureCrest />
+
         <View style={styles.cardHeader}>
-          <Text style={styles.badge}>PINZORO LAB — RESULT</Text>
-          <Text style={styles.title}>ピンゾロ研究所 実験結果</Text>
+          <Text style={styles.badge}>VIP TABLE SETTLEMENT</Text>
+          <Text style={styles.title}>Pinzoro Lab — Final Result</Text>
           <Text style={styles.subtitle}>全 {rounds.length} 局の最終収支</Text>
         </View>
 
@@ -110,13 +120,14 @@ export function SessionSummaryView({
                     ]}
                   >
                     {profitPrefix}
-                    {entry.netProfit.toLocaleString()}
+                    {entry.netProfit.toLocaleString("en-US")}
                   </Text>
                 </View>
 
                 <Text style={styles.buyInMeta}>
-                  投入 {totalBuyIn.toLocaleString()}（初期 {entry.initialChips.toLocaleString()} +
-                  追加 {entry.addedChips.toLocaleString()}）
+                  投入 {totalBuyIn.toLocaleString("en-US")}（初期{" "}
+                  {entry.initialChips.toLocaleString("en-US")} + 追加{" "}
+                  {entry.addedChips.toLocaleString("en-US")}）
                 </Text>
 
                 <ChipStackView amount={entry.currentChips} compact />
@@ -140,7 +151,7 @@ export function SessionSummaryView({
           style={({ pressed }) => [styles.saveButton, (saving || pressed) && styles.buttonPressed]}
         >
           <Text style={styles.saveButtonText}>
-            {saving ? "保存中..." : "結果を写真フォルダに保存"}
+            {saving ? "保存中..." : "VIP結果カードを写真に保存"}
           </Text>
         </Pressable>
 
@@ -153,13 +164,7 @@ export function SessionSummaryView({
               (savingHistory || historySaved || pressed) && styles.buttonPressed,
             ]}
           >
-            <Text style={styles.historyButtonText}>
-              {(() => {
-                if (historySaved) return "アカウント履歴に保存済み";
-                if (savingHistory) return "保存中...";
-                return "自分の履歴にも保存";
-              })()}
-            </Text>
+            <Text style={styles.historyButtonText}>{historyButtonLabel()}</Text>
           </Pressable>
         )}
 
@@ -167,7 +172,7 @@ export function SessionSummaryView({
           onPress={onFinishAndGoHome}
           style={({ pressed }) => [styles.homeButton, pressed && styles.buttonPressed]}
         >
-          <Text style={styles.homeButtonText}>ホームへ戻る</Text>
+          <Text style={styles.homeButtonText}>サロンホームへ戻る</Text>
         </Pressable>
       </View>
     </ScrollView>
@@ -181,10 +186,10 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
   },
   captureCard: {
-    backgroundColor: "#1B1B2B",
+    backgroundColor: "#240A15",
     borderRadius: 20,
     borderWidth: 2,
-    borderColor: "#D4AF37",
+    borderColor: CASINO_THEME.goldPrimary,
     padding: 18,
     gap: 16,
   },
@@ -193,33 +198,35 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   badge: {
-    color: "#D4AF37",
+    color: CASINO_THEME.goldPrimary,
     fontSize: 11,
     fontWeight: "800",
-    letterSpacing: 2,
+    letterSpacing: 2.2,
   },
   title: {
-    color: "#F9FAFB",
-    fontSize: 22,
+    color: CASINO_THEME.ivoryText,
+    fontSize: 21,
     fontWeight: "900",
+    letterSpacing: 0.4,
   },
   subtitle: {
-    color: "#9CA3AF",
+    color: CASINO_THEME.mutedText,
     fontSize: 13,
   },
   rankList: {
     gap: 12,
   },
   rankRow: {
-    backgroundColor: "#14141F",
+    backgroundColor: CASINO_THEME.cardDeepBg,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: "#2E2E42",
+    borderColor: CASINO_THEME.subtleBorder,
     padding: 14,
     gap: 8,
   },
   rankRowWinner: {
-    borderColor: "#FACC15",
+    borderColor: CASINO_THEME.goldPrimary,
+    backgroundColor: "#2A121C",
   },
   rowTop: {
     flexDirection: "row",
@@ -232,82 +239,86 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   rankBadge: {
-    color: "#9CA3AF",
+    color: CASINO_THEME.mutedText,
     fontSize: 14,
     fontWeight: "900",
   },
   rankBadgeWinner: {
-    color: "#FACC15",
+    color: CASINO_THEME.goldPrimary,
   },
   playerName: {
-    color: "#F9FAFB",
+    color: CASINO_THEME.ivoryText,
     fontSize: 16,
     fontWeight: "800",
   },
   profitText: {
-    color: "#9CA3AF",
+    color: CASINO_THEME.mutedText,
     fontSize: 20,
     fontWeight: "900",
     fontVariant: ["tabular-nums"],
   },
   profitPlus: {
-    color: "#34D399",
+    color: CASINO_THEME.emeraldWin,
   },
   profitMinus: {
-    color: "#F87171",
+    color: CASINO_THEME.rubyDanger,
   },
   buyInMeta: {
-    color: "#9CA3AF",
+    color: CASINO_THEME.mutedText,
     fontSize: 11,
   },
   saveMessage: {
-    color: "#34D399",
+    color: CASINO_THEME.emeraldWin,
     fontSize: 13,
     fontWeight: "700",
     textAlign: "center",
   },
   saveMessageError: {
-    color: "#F87171",
+    color: CASINO_THEME.rubyDanger,
   },
   actions: {
     gap: 10,
   },
   saveButton: {
-    backgroundColor: "#D4AF37",
+    backgroundColor: CASINO_THEME.goldPrimary,
     borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#FFF1C9",
     paddingVertical: 15,
     alignItems: "center",
   },
   saveButtonText: {
-    color: "#111827",
+    color: CASINO_THEME.inkOnGold,
     fontSize: 16,
     fontWeight: "900",
   },
   historyButton: {
-    backgroundColor: "#262338",
+    backgroundColor: CASINO_THEME.wineSurface,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: "#D4AF37",
+    borderColor: CASINO_THEME.goldBorderStrong,
     paddingVertical: 14,
     alignItems: "center",
   },
   historyButtonText: {
-    color: "#FACC15",
+    color: CASINO_THEME.goldWarmText,
     fontSize: 15,
     fontWeight: "800",
   },
   homeButton: {
-    backgroundColor: "#2E2E42",
+    backgroundColor: CASINO_THEME.cardBg,
     borderRadius: 14,
+    borderWidth: 1,
+    borderColor: CASINO_THEME.subtleBorder,
     paddingVertical: 14,
     alignItems: "center",
   },
   homeButtonText: {
-    color: "#F9FAFB",
+    color: CASINO_THEME.ivoryText,
     fontSize: 15,
     fontWeight: "700",
   },
   buttonPressed: {
-    opacity: 0.8,
+    opacity: 0.82,
   },
 });

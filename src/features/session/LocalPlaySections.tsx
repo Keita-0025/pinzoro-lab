@@ -1,0 +1,427 @@
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { ChipStackView } from "@/components/ChipStackView";
+import { BetTableStage } from "@/components/casino/BetTableStage";
+import { CASINO_THEME } from "@/components/casino/theme.data";
+import type { ActiveRound } from "@/domain/games/activeRound";
+import type { BlackjackAction } from "@/domain/games/blackjack/roundState";
+import type { DiceRoll } from "@/domain/games/chinchiro/rules";
+import type { SessionState } from "@/domain/session/session";
+import { BlackjackTableView } from "@/features/games/blackjack/BlackjackTableView";
+import { formatHandLabel, getHandAccentColor } from "@/features/games/chinchiro/handLabel";
+import { SlotMachineRenderer } from "@/features/games/chinchiro/renderers/slot/SlotMachineRenderer";
+import type { LocalBetPhase } from "@/features/session/localSessionReducer";
+
+type SessionParticipant = SessionState["participants"][number];
+
+function TurnStatusCard({
+  activeRound,
+  participants,
+  activePlayer,
+  isSettled,
+  chipDeltas,
+  onNextRound,
+}: {
+  readonly activeRound: ActiveRound;
+  readonly participants: readonly SessionParticipant[];
+  readonly activePlayer: SessionParticipant | undefined;
+  readonly isSettled: boolean;
+  readonly chipDeltas: Readonly<Record<string, number>>;
+  readonly onNextRound: () => void;
+}) {
+  if (isSettled) {
+    return (
+      <View style={styles.turnCard}>
+        <Text style={styles.turnBadge}>SETTLED</Text>
+        <Text style={styles.turnHeading}>精算完了</Text>
+        <View style={styles.deltaList}>
+          {participants.map((participant) => {
+            const delta = chipDeltas[participant.id] ?? 0;
+            return (
+              <View key={participant.id} style={styles.deltaRow}>
+                <Text style={styles.deltaName}>{participant.displayName}</Text>
+                <Text
+                  style={[
+                    styles.deltaValue,
+                    delta > 0 && styles.deltaPlus,
+                    delta < 0 && styles.deltaMinus,
+                  ]}
+                >
+                  {delta > 0 ? `+${delta.toLocaleString("en-US")}` : delta.toLocaleString("en-US")}
+                </Text>
+              </View>
+            );
+          })}
+        </View>
+        <Pressable style={styles.nextRoundButton} onPress={onNextRound}>
+          <Text style={styles.nextRoundText}>次の局へ（親交代）</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  if (activeRound.gameType === "chinchiro") {
+    const remainingRolls = activeRound.state.maxRolls - activeRound.state.rollsUsed;
+    return (
+      <View style={styles.turnCard}>
+        <Text style={styles.turnBadge}>
+          {activeRound.state.phase === "PARENT_TURN" ? "親のターン" : "子のターン"} ・ 残り
+          {remainingRolls}回
+        </Text>
+        <Text style={styles.turnHeading}>{activePlayer?.displayName} の番</Text>
+        {activeRound.state.parentHand && (
+          <Text
+            style={[
+              styles.parentHandText,
+              { color: getHandAccentColor(activeRound.state.parentHand) },
+            ]}
+          >
+            親の役：{formatHandLabel(activeRound.state.parentHand)}
+          </Text>
+        )}
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.turnCard}>
+      <Text style={styles.turnBadge}>ブラックジャック ・ 子のターン</Text>
+      <Text style={styles.turnHeading}>{activePlayer?.displayName} の番</Text>
+    </View>
+  );
+}
+
+function formatBetProgressStatus(confirmedBet: number | undefined, isCurrent: boolean): string {
+  if (confirmedBet !== undefined) {
+    return `BET ${confirmedBet.toLocaleString("en-US")}`;
+  }
+  return isCurrent ? "選択中" : "待機";
+}
+
+function BetPhaseProgressBar({
+  betPhase,
+  participants,
+}: {
+  readonly betPhase: LocalBetPhase;
+  readonly participants: readonly SessionParticipant[];
+}) {
+  const nameById = new Map(participants.map((p) => [p.id, p.displayName]));
+  return (
+    <View style={styles.betProgressRow}>
+      {betPhase.childIds.map((childId, index) => {
+        const confirmedBet = betPhase.bets[childId];
+        const isCurrent = index === betPhase.activeChildIndex;
+        return (
+          <View
+            key={childId}
+            style={[
+              styles.betProgressPill,
+              isCurrent && styles.betProgressPillActive,
+              confirmedBet !== undefined && styles.betProgressPillDone,
+            ]}
+          >
+            <Text style={styles.betProgressName}>{nameById.get(childId) ?? "-"}</Text>
+            <Text style={styles.betProgressValue}>
+              {formatBetProgressStatus(confirmedBet, isCurrent)}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+export function ActiveGameStageSection({
+  betPhase,
+  activeRound,
+  participants,
+  activePlayer,
+  activeBetChildId,
+  roundCount,
+  isSettled,
+  chipDeltas,
+  baseBet,
+  allowVita,
+  vitaTriggerRate,
+  onConfirmBet,
+  onSkipBet,
+  onApplyRoll,
+  onApplyBlackjackAction,
+  onNextRound,
+}: {
+  readonly betPhase: LocalBetPhase | null;
+  readonly activeRound: ActiveRound | null;
+  readonly participants: readonly SessionParticipant[];
+  readonly activePlayer: SessionParticipant | undefined;
+  readonly activeBetChildId: string | null;
+  readonly roundCount: number;
+  readonly isSettled: boolean;
+  readonly chipDeltas: Readonly<Record<string, number>>;
+  readonly baseBet: number;
+  readonly allowVita: boolean;
+  readonly vitaTriggerRate: number;
+  readonly onConfirmBet: (amount: number) => void;
+  readonly onSkipBet: () => void;
+  readonly onApplyRoll: (dice: DiceRoll) => void;
+  readonly onApplyBlackjackAction: (action: BlackjackAction) => void;
+  readonly onNextRound: () => void;
+}) {
+  if (betPhase) {
+    return (
+      <View style={styles.betSection}>
+        <BetPhaseProgressBar betPhase={betPhase} participants={participants} />
+        <BetTableStage
+          key={`${roundCount}-${activeBetChildId ?? "bet"}`}
+          initialAmount={baseBet}
+          playerBadge={`子 ${betPhase.activeChildIndex + 1}/${betPhase.childIds.length}`}
+          playerName={activePlayer?.displayName ?? "子プレイヤー"}
+          playerChips={activePlayer?.currentChips}
+          onConfirmBet={onConfirmBet}
+          quickStartLabel={`全員デフォルトBET（${baseBet.toLocaleString("en-US")}）で即開始`}
+          onQuickStart={onSkipBet}
+        />
+      </View>
+    );
+  }
+  if (!activeRound) return null;
+
+  return (
+    <>
+      <TurnStatusCard
+        activeRound={activeRound}
+        participants={participants}
+        activePlayer={activePlayer}
+        isSettled={isSettled}
+        chipDeltas={chipDeltas}
+        onNextRound={onNextRound}
+      />
+
+      {activeRound.gameType === "chinchiro" ? (
+        <SlotMachineRenderer
+          disabled={isSettled}
+          allowVita={allowVita}
+          vitaTriggerRate={vitaTriggerRate}
+          onRollComplete={onApplyRoll}
+        />
+      ) : (
+        <BlackjackTableView
+          round={activeRound.state}
+          participants={participants}
+          disabled={isSettled}
+          onAction={onApplyBlackjackAction}
+        />
+      )}
+    </>
+  );
+}
+
+export function MemberRosterSection({
+  participants,
+  parentId,
+  activePlayerId,
+  isBetPhase,
+  childBetsMap,
+}: {
+  readonly participants: readonly SessionParticipant[];
+  readonly parentId: string;
+  readonly activePlayerId: string | null;
+  readonly isBetPhase: boolean;
+  readonly childBetsMap: Readonly<Record<string, number>> | undefined;
+}) {
+  return (
+    <View style={styles.roster}>
+      <Text style={styles.rosterTitle}>参加メンバーの持ちチップ</Text>
+      {participants.map((participant) => {
+        const isParent = participant.id === parentId;
+        const isTurn = participant.id === activePlayerId;
+        const participantBet = childBetsMap?.[participant.id];
+        return (
+          <View key={participant.id} style={[styles.playerCard, isTurn && styles.playerCardActive]}>
+            <View style={styles.playerHeader}>
+              <Text style={styles.playerName}>{participant.displayName}</Text>
+              <View style={styles.badges}>
+                {participantBet !== undefined && (
+                  <Text style={styles.betBadge}>BET {participantBet.toLocaleString("en-US")}</Text>
+                )}
+                {isParent && <Text style={styles.parentBadge}>親</Text>}
+                {isTurn && (
+                  <Text style={styles.turnMiniBadge}>{isBetPhase ? "BET中" : "手番"}</Text>
+                )}
+              </View>
+            </View>
+            <ChipStackView amount={participant.currentChips} compact />
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  betSection: {
+    gap: 10,
+  },
+  betProgressRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  betProgressPill: {
+    flexGrow: 1,
+    minWidth: 96,
+    backgroundColor: CASINO_THEME.cardBg,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: CASINO_THEME.subtleBorder,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 6,
+  },
+  betProgressPillActive: {
+    borderColor: CASINO_THEME.goldPrimary,
+    backgroundColor: CASINO_THEME.wineSurface,
+  },
+  betProgressPillDone: {
+    borderColor: "rgba(75, 255, 202, 0.45)",
+    backgroundColor: "#14241E",
+  },
+  betProgressName: {
+    color: CASINO_THEME.ivoryText,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  betProgressValue: {
+    color: CASINO_THEME.goldPrimary,
+    fontSize: 11,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
+  },
+  turnCard: {
+    backgroundColor: CASINO_THEME.cardBg,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: CASINO_THEME.goldBorder,
+    padding: 14,
+    gap: 8,
+  },
+  turnBadge: {
+    color: CASINO_THEME.goldPrimary,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  turnHeading: {
+    color: CASINO_THEME.ivoryText,
+    fontSize: 20,
+    fontWeight: "900",
+  },
+  parentHandText: {
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  deltaList: {
+    gap: 6,
+  },
+  deltaRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  deltaName: {
+    color: CASINO_THEME.ivoryText,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  deltaValue: {
+    color: CASINO_THEME.mutedText,
+    fontSize: 15,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
+  },
+  deltaPlus: {
+    color: CASINO_THEME.emeraldWin,
+  },
+  deltaMinus: {
+    color: CASINO_THEME.rubyDanger,
+  },
+  nextRoundButton: {
+    marginTop: 6,
+    backgroundColor: CASINO_THEME.goldPrimary,
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: "center",
+  },
+  nextRoundText: {
+    color: CASINO_THEME.inkOnGold,
+    fontSize: 15,
+    fontWeight: "900",
+  },
+  roster: {
+    gap: 10,
+  },
+  rosterTitle: {
+    color: CASINO_THEME.goldPrimary,
+    fontSize: 12,
+    fontWeight: "700",
+    letterSpacing: 0.6,
+  },
+  playerCard: {
+    backgroundColor: CASINO_THEME.cardBg,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: CASINO_THEME.subtleBorder,
+    padding: 12,
+    gap: 8,
+  },
+  playerCardActive: {
+    borderColor: CASINO_THEME.goldPrimary,
+    backgroundColor: CASINO_THEME.cardElevatedBg,
+  },
+  playerHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  playerName: {
+    color: CASINO_THEME.ivoryText,
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  badges: {
+    flexDirection: "row",
+    gap: 6,
+  },
+  betBadge: {
+    backgroundColor: "rgba(246, 211, 149, 0.16)",
+    color: CASINO_THEME.goldWarmText,
+    borderWidth: 1,
+    borderColor: CASINO_THEME.goldBorder,
+    fontSize: 11,
+    fontWeight: "800",
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    fontVariant: ["tabular-nums"],
+    overflow: "hidden",
+  },
+  parentBadge: {
+    backgroundColor: CASINO_THEME.wineBright,
+    color: CASINO_THEME.ivoryText,
+    fontSize: 11,
+    fontWeight: "800",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+    overflow: "hidden",
+  },
+  turnMiniBadge: {
+    backgroundColor: CASINO_THEME.goldPrimary,
+    color: CASINO_THEME.inkOnGold,
+    fontSize: 11,
+    fontWeight: "800",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+    overflow: "hidden",
+  },
+});

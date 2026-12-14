@@ -1,6 +1,7 @@
 import { useRouter } from "expo-router";
 import { StyleSheet } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { CASINO_THEME } from "@/components/casino/theme.data";
 import { useLocalSession } from "@/features/session/LocalSessionContext";
 import { LocalSetupForm } from "@/features/session/LocalSetupForm";
 
@@ -25,6 +26,6 @@ export default function LocalSetupScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: "#14141F",
+    backgroundColor: CASINO_THEME.lacquerBg,
   },
 });

@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "ピンゾロ研究所",
+    "name": "Pinzoro Lab",
     "slug": "pinzoro-lab",
     "owner": "ku74n1",
     "scheme": "pinzoro-lab",
@@ -21,7 +21,7 @@
     "android": {
       "package": "com.ku74n1.pinzorolab",
       "adaptiveIcon": {
-        "backgroundColor": "#14141F",
+        "backgroundColor": "#0D070A",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
