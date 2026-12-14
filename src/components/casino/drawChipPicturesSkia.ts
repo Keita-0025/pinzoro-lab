@@ -4,15 +4,67 @@ import type { ChipColorIndex } from "@/domain/chips/betMotion.data";
 import { drawChipSkia } from "./drawChipSkia";
 import { type CasinoSkiaFonts, createRadialShader, makeFillPaint } from "./skiaPrimitives";
 
+interface ChipPictureCacheBucket {
+  readonly rackByChipIds: Map<string, SkPicture>;
+  readonly singleByChipAndDepth: Map<string, SkPicture>;
+}
+
+interface FontCacheEntry {
+  nullSpadeBucket: ChipPictureCacheBucket | null;
+  readonly bySpadePath: WeakMap<SkPath, ChipPictureCacheBucket>;
+}
+
+const chipPictureCacheByFonts = new WeakMap<CasinoSkiaFonts, FontCacheEntry>();
+
+function createEmptyBucket(): ChipPictureCacheBucket {
+  return {
+    rackByChipIds: new Map(),
+    singleByChipAndDepth: new Map(),
+  };
+}
+
+function getChipPictureCacheBucket(
+  fonts: CasinoSkiaFonts,
+  spadePath: SkPath | null,
+): ChipPictureCacheBucket {
+  let fontEntry = chipPictureCacheByFonts.get(fonts);
+  if (!fontEntry) {
+    fontEntry = {
+      nullSpadeBucket: null,
+      bySpadePath: new WeakMap(),
+    };
+    chipPictureCacheByFonts.set(fonts, fontEntry);
+  }
+  if (spadePath === null) {
+    if (!fontEntry.nullSpadeBucket) {
+      fontEntry.nullSpadeBucket = createEmptyBucket();
+    }
+    return fontEntry.nullSpadeBucket;
+  }
+  let bucket = fontEntry.bySpadePath.get(spadePath);
+  if (!bucket) {
+    bucket = createEmptyBucket();
+    fontEntry.bySpadePath.set(spadePath, bucket);
+  }
+  return bucket;
+}
+
 export function createRackChipPicture(
   amount: number,
   fonts: CasinoSkiaFonts,
   spadePath: SkPath | null,
 ): SkPicture {
   const sortedIds = [...getChipIdsForBetAmount(amount)].sort((left, right) => left - right);
+  const bucket = getChipPictureCacheBucket(fonts, spadePath);
+  const cacheKey = sortedIds.join(",");
+  const cached = bucket.rackByChipIds.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
   const chipCount = sortedIds.length;
 
-  return createPicture(
+  const picture = createPicture(
     (canvas) => {
       for (let index = 0; index < chipCount; index += 1) {
         const chipIndex = sortedIds[index];
@@ -52,6 +104,9 @@ export function createRackChipPicture(
     },
     { width: 164, height: 110 },
   );
+
+  bucket.rackByChipIds.set(cacheKey, picture);
+  return picture;
 }
 
 export function createSingleChipPicture(
@@ -60,9 +115,17 @@ export function createSingleChipPicture(
   fonts: CasinoSkiaFonts,
   spadePath: SkPath | null,
 ): SkPicture {
-  const clampedDepth = Math.max(1, Math.min(3, stackDepth));
+  const clampedDepth = Number.isNaN(stackDepth)
+    ? 1
+    : Math.max(1, Math.min(3, Math.trunc(stackDepth)));
+  const bucket = getChipPictureCacheBucket(fonts, spadePath);
+  const cacheKey = `${chipIndex}:${clampedDepth}`;
+  const cached = bucket.singleByChipAndDepth.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
 
-  return createPicture(
+  const picture = createPicture(
     (canvas) => {
       canvas.save();
       canvas.translate(54, 62);
@@ -100,4 +163,7 @@ export function createSingleChipPicture(
     },
     { width: 104, height: 104 },
   );
+
+  bucket.singleByChipAndDepth.set(cacheKey, picture);
+  return picture;
 }
