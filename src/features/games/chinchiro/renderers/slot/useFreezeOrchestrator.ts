@@ -75,7 +75,14 @@ function measureStageBoundsSafe(stageViewRef: FreezeStageViewRef): Promise<Freez
         if (settled) return;
         settled = true;
         clearTimeout(timerId);
-        resolve(width > 1 && height > 1 ? { x, y, width, height } : null);
+        const valid =
+          Number.isFinite(x) &&
+          Number.isFinite(y) &&
+          Number.isFinite(width) &&
+          Number.isFinite(height) &&
+          width > 1 &&
+          height > 1;
+        resolve(valid ? { x, y, width, height } : null);
       });
     } catch {
       if (!settled) {

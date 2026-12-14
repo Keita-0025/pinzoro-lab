@@ -167,6 +167,21 @@ export function SlotMachineRenderer({
     stageMotion.restartReelsOnUI(REEL_INDICES, true, msPerFace);
   };
 
+  useEffect(() => {
+    if (!disabled) return;
+    const current = spinStateRef.current;
+    if (current.phase !== "spinning" || !current.freeze.triggered) return;
+    const reset = createInitialSlotSpinState();
+    spinStateRef.current = reset;
+    setSpinState(reset);
+    cutinQueueCountRef.current = 0;
+    setCutinQueue([]);
+    clearPendingHaptics();
+    stageMotion.lockReelOnUI(0, 1);
+    stageMotion.lockReelOnUI(1, 3);
+    stageMotion.lockReelOnUI(2, 5);
+  }, [clearPendingHaptics, disabled, stageMotion]);
+
   const dismissActiveCutin = useCallback(() => {
     cutinQueueCountRef.current = Math.max(0, cutinQueueCountRef.current - 1);
     setCutinQueue((prev) => prev.slice(1));

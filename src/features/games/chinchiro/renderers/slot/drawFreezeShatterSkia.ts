@@ -110,6 +110,13 @@ function drawShatterPreBurst(
   const shakeX = shakeAmp > 0 ? Math.sin(elapsedMs * 0.24) * shakeAmp : 0;
   const shakeY = shakeAmp > 0 ? Math.cos(elapsedMs * 0.31) * shakeAmp * 0.7 : 0;
 
+  const backingRect = Skia.RRectXY(
+    Skia.XYWHRect(bounds.x, bounds.y, bounds.width, bounds.height),
+    20,
+    20,
+  );
+  canvas.drawRRect(backingRect, makeFillPaint("#0a0205", 1));
+
   canvas.save();
   canvas.translate(shakeX, shakeY);
   drawSnapshotOrFallback(canvas, bounds, snapshotImage, 1);
@@ -175,11 +182,25 @@ function drawSingleShard(
 function resolveShatterBounds(
   width: number,
   height: number,
+  snapshotImage: SkImage | null,
   stageBounds: FreezeDrawRect | null,
 ): FreezeDrawRect {
   "worklet";
   if (stageBounds && stageBounds.width > 1 && stageBounds.height > 1) {
     return stageBounds;
+  }
+  if (snapshotImage) {
+    const imgW = Math.max(1, snapshotImage.width());
+    const imgH = Math.max(1, snapshotImage.height());
+    const aspect = imgW / imgH;
+    const fitW = Math.min(width, height * aspect);
+    const fitH = fitW / aspect;
+    return {
+      x: (width - fitW) * 0.5,
+      y: (height - fitH) * 0.5,
+      width: fitW,
+      height: fitH,
+    };
   }
   return { x: 0, y: 0, width, height };
 }
@@ -195,7 +216,7 @@ export function drawShatterFrame(
   stageBounds: FreezeDrawRect | null,
 ): void {
   "worklet";
-  const bounds = resolveShatterBounds(width, height, stageBounds);
+  const bounds = resolveShatterBounds(width, height, snapshotImage, stageBounds);
   const stage2Ms = reducedMotion ? 110 : 300;
   const burstMs = reducedMotion ? 220 : 620;
   if (elapsedMs < burstMs) {
