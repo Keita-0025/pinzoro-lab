@@ -125,12 +125,9 @@ function createConicShader(angleRad: number, stops: readonly string[]): SkShader
   return Skia.Shader.MakeSweepGradient(0, 0, colors, null, TileMode.Clamp, localMatrix);
 }
 
-export function createMetalShader(
-  angleRad: number,
-  palette: ChipPalette = SILVER_PALETTE,
-): SkShader {
+export function createMetalShader(angleRad: number, palette?: ChipPalette): SkShader {
   "worklet";
-  const [base, dark, mid, core, highlight, lightest] = palette;
+  const [base, dark, mid, core, highlight, lightest] = palette ?? SILVER_PALETTE;
   return createConicShader(angleRad, [
     mid,
     core,
