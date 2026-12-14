@@ -17,10 +17,12 @@ on:
       platform:
         description: "ビルド対象プラットフォーム"
         required: false
-        default: android
+        default: all
         type: choice
         options:
+          - all
           - android
+          - ios
 
 permissions:
   contents: read
@@ -39,6 +41,8 @@ jobs:
       android_fingerprint: ${{ steps.fingerprint.outputs.android_fingerprint }}
       android_release_tag: ${{ steps.fingerprint.outputs.android_release_tag }}
       needs_android_build: ${{ steps.fingerprint.outputs.needs_android_build }}
+      ios_fingerprint: ${{ steps.fingerprint.outputs.ios_fingerprint }}
+      needs_ios_build: ${{ steps.fingerprint.outputs.needs_ios_build }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -48,6 +52,12 @@ jobs:
         with:
           node-version: 26
           cache: pnpm
+      - name: Setup EAS CLI for iOS build lookup
+        if: inputs.force_build != true && (inputs.platform == 'ios' || ((inputs.platform == '' || inputs.platform == 'all') && vars.ENABLE_IOS_PREVIEW_BUILD == 'true'))
+        uses: expo/expo-github-action@v9
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -57,11 +67,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           FORCE_BUILD: ${{ inputs.force_build == true }}
           TARGET_PLATFORM: ${{ inputs.platform || 'all' }}
+          ENABLE_IOS_PREVIEW_BUILD: ${{ vars.ENABLE_IOS_PREVIEW_BUILD == 'true' }}
+          EXPO_TOKEN_SET: ${{ secrets.EXPO_TOKEN != '' }}
         run: |
           set -euo pipefail
 
           COMMON_FP=$(node -e 'require("@expo/fingerprint").createFingerprintAsync(process.cwd()).then((r) => console.log(r.hash))')
           ANDROID_FP=$(node -e 'require("@expo/fingerprint").createFingerprintAsync(process.cwd(), { platforms: ["android"], ignorePaths: ["android/**/*", "ios/**/*"] }).then((r) => console.log(r.hash))')
+          IOS_FP=$(node -e 'require("@expo/fingerprint").createFingerprintAsync(process.cwd(), { platforms: ["ios"], ignorePaths: ["android/**/*", "ios/**/*"] }).then((r) => console.log(r.hash))')
 
           if ! printf '%s' "$COMMON_FP" | grep -Eq '^[0-9a-zA-Z_-]+$'; then
             echo "::error::Invalid common fingerprint hash: ${COMMON_FP}" >&2
@@ -69,6 +82,10 @@ jobs:
           fi
           if ! printf '%s' "$ANDROID_FP" | grep -Eq '^[0-9a-zA-Z_-]+$'; then
             echo "::error::Invalid Android fingerprint hash: ${ANDROID_FP}" >&2
+            exit 1
+          fi
+          if ! printf '%s' "$IOS_FP" | grep -Eq '^[0-9a-zA-Z_-]+$'; then
+            echo "::error::Invalid iOS fingerprint hash: ${IOS_FP}" >&2
             exit 1
           fi
 
@@ -107,11 +124,86 @@ jobs:
             ANDROID_STATUS="対象プラットフォーム外（platform=${TARGET_PLATFORM}）のためスキップ"
           fi
 
+          NEEDS_IOS_BUILD=false
+          IOS_STATUS=""
+          IOS_EXISTING_BUILD_URL=""
+          SHOULD_CHECK_IOS=false
+
+          if [ "$TARGET_PLATFORM" = "ios" ]; then
+            SHOULD_CHECK_IOS=true
+          elif [ "$TARGET_PLATFORM" = "all" ] && [ "$ENABLE_IOS_PREVIEW_BUILD" = "true" ]; then
+            SHOULD_CHECK_IOS=true
+          fi
+
+          if [ "$SHOULD_CHECK_IOS" = "true" ]; then
+            if [ "$EXPO_TOKEN_SET" != "true" ]; then
+              echo "::error::EXPO_TOKEN secret is required for iOS preview build." >&2
+              exit 1
+            fi
+
+            if [ "$FORCE_BUILD" = "true" ]; then
+              NEEDS_IOS_BUILD=true
+              IOS_STATUS="強制ビルド指定（force_build=true）のため EAS iOS ビルドを実行"
+            else
+              IOS_LIST_ERR="${RUNNER_TEMP}/eas-build-list-ios.err"
+              if ! IOS_BUILDS_JSON=$(eas build:list --platform ios --build-profile preview --runtime-version "$IOS_FP" --limit 20 --json --non-interactive 2>"$IOS_LIST_ERR"); then
+                ERR_MSG=$(cat "$IOS_LIST_ERR")
+                echo "::error::Failed to query EAS iOS builds for runtimeVersion ${IOS_FP}: ${ERR_MSG}" >&2
+                exit 1
+              fi
+
+              EXISTING_IOS_STATUS=$(printf '%s' "$IOS_BUILDS_JSON" | jq -r '
+                (if type == "array" then . else [] end)
+                | map(select(.status == "FINISHED" or .status == "IN_PROGRESS" or .status == "IN_QUEUE" or .status == "NEW"))
+                | first
+                | .status // ""
+              ')
+              EXISTING_IOS_ID=$(printf '%s' "$IOS_BUILDS_JSON" | jq -r '
+                (if type == "array" then . else [] end)
+                | map(select(.status == "FINISHED" or .status == "IN_PROGRESS" or .status == "IN_QUEUE" or .status == "NEW"))
+                | first
+                | .id // ""
+              ')
+              if [ -n "$EXISTING_IOS_ID" ]; then
+                IOS_EXISTING_BUILD_URL=$(printf '%s' "$IOS_BUILDS_JSON" | jq -r '
+                  (if type == "array" then . else [] end)
+                  | map(select(.status == "FINISHED" or .status == "IN_PROGRESS" or .status == "IN_QUEUE" or .status == "NEW"))
+                  | first
+                  | (.buildDetailsPageUrl // (
+                      if (.id and (.project.ownerAccount.name // .app.ownerAccount.name) and (.project.slug // .app.slug))
+                      then "https://expo.dev/accounts/\(.project.ownerAccount.name // .app.ownerAccount.name)/projects/\(.project.slug // .app.slug)/builds/\(.id)"
+                      else ""
+                      end
+                    ))
+                ')
+              fi
+
+              if [ "$EXISTING_IOS_STATUS" = "FINISHED" ]; then
+                NEEDS_IOS_BUILD=false
+                IOS_STATUS="既存 iOS Preview ビルド（${EXISTING_IOS_ID}）が存在するためスキップ（JS変更は EAS Update Preview で OTA 配信）"
+              elif [ -n "$EXISTING_IOS_STATUS" ]; then
+                NEEDS_IOS_BUILD=false
+                IOS_STATUS="該当 fingerprint の iOS Preview ビルド（${EXISTING_IOS_ID} / ${EXISTING_IOS_STATUS}）が進行中のため重複投入をスキップ"
+              else
+                NEEDS_IOS_BUILD=true
+                IOS_STATUS="該当 fingerprint の iOS Preview ビルドが未作成のため EAS Build を実行"
+              fi
+            fi
+          elif [ "$TARGET_PLATFORM" = "android" ]; then
+            NEEDS_IOS_BUILD=false
+            IOS_STATUS="対象プラットフォーム外（platform=android）のためスキップ"
+          else
+            NEEDS_IOS_BUILD=false
+            IOS_STATUS="Repository Variable ENABLE_IOS_PREVIEW_BUILD=true が未設定のためスキップ（Apple Developer 契約＆初回 eas credentials -p ios 後に有効化）"
+          fi
+
           {
             echo "common_fingerprint=${COMMON_FP}"
             echo "android_fingerprint=${ANDROID_FP}"
             echo "android_release_tag=${ANDROID_TAG}"
             echo "needs_android_build=${NEEDS_ANDROID_BUILD}"
+            echo "ios_fingerprint=${IOS_FP}"
+            echo "needs_ios_build=${NEEDS_IOS_BUILD}"
           } >> "$GITHUB_OUTPUT"
 
           {
@@ -127,6 +219,13 @@ jobs:
             echo "| Android Decision | ${ANDROID_STATUS} |"
             if [ -n "$RELEASE_URL" ]; then
               echo "| Existing Android Release | ${RELEASE_URL} |"
+            fi
+            echo "| iOS Auto Build Enabled | \`${ENABLE_IOS_PREVIEW_BUILD}\` |"
+            echo "| iOS Fingerprint (runtimeVersion) | \`${IOS_FP}\` |"
+            echo "| Needs iOS Build | \`${NEEDS_IOS_BUILD}\` |"
+            echo "| iOS Decision | ${IOS_STATUS} |"
+            if [ -n "$IOS_EXISTING_BUILD_URL" ]; then
+              echo "| Existing iOS Build | ${IOS_EXISTING_BUILD_URL} |"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -351,4 +450,105 @@ jobs:
             echo "| Signing Mode | \`${SIGNING_MODE}\` |"
             echo "| Release | ${RELEASE_URL} |"
             echo "| APK Download | ${APK_URL} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-ios:
+    name: Build iOS Preview (EAS Cloud)
+    needs: detect-fingerprint
+    if: needs.detect-fingerprint.outputs.needs_ios_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - uses: expo/expo-github-action@v9
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Queue iOS Preview build on EAS Cloud
+        env:
+          EXPO_TOKEN_SET: ${{ secrets.EXPO_TOKEN != '' }}
+          IOS_FINGERPRINT: ${{ needs.detect-fingerprint.outputs.ios_fingerprint }}
+          COMMON_FINGERPRINT: ${{ needs.detect-fingerprint.outputs.common_fingerprint }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EXPO_TOKEN_SET" != "true" ]; then
+            echo "::error::EXPO_TOKEN secret is required for eas build --platform ios." >&2
+            exit 1
+          fi
+
+          BUILD_JSON_FILE="${RUNNER_TEMP}/eas-build-ios.json"
+          BUILD_ERR_FILE="${RUNNER_TEMP}/eas-build-ios.err"
+
+          set +e
+          eas build --platform ios --profile preview --non-interactive --no-wait --json >"$BUILD_JSON_FILE" 2>"$BUILD_ERR_FILE"
+          BUILD_EXIT=$?
+          set -e
+
+          if [ "$BUILD_EXIT" -ne 0 ]; then
+            cat "$BUILD_ERR_FILE" >&2 || true
+            [ -s "$BUILD_JSON_FILE" ] && cat "$BUILD_JSON_FILE" >&2 || true
+            if grep -Eqi 'credentials|provisioning|apple|certificate|non-interactive|distribution' "$BUILD_ERR_FILE" "$BUILD_JSON_FILE" 2>/dev/null; then
+              {
+                echo "### iOS Preview Build Failed (Apple 署名・証明書未登録)"
+                echo "EAS リモート管理の iOS 証明書 / Provisioning Profile が \`preview\` プロファイルに未登録のため、非対話ビルドを開始できませんでした。"
+                echo ""
+                echo "初回のみ Apple Developer Program（年 \$99）に加入したアカウントで、ローカル端末から以下を実行して証明書とテスト端末を登録してください："
+                echo ""
+                echo '```bash'
+                echo "npx eas-cli device:create"
+                echo "npx eas-cli credentials -p ios"
+                echo '```'
+                echo ""
+                echo "登録後にこのワークフローを再実行すれば、以降は指紋変化時のみ自動で iOS Preview ビルドが走ります。"
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            exit "$BUILD_EXIT"
+          fi
+
+          BUILD_ID=$(jq -r '(if type == "array" then .[0] else . end) | .id // ""' "$BUILD_JSON_FILE")
+          BUILD_STATUS=$(jq -r '(if type == "array" then .[0] else . end) | .status // ""' "$BUILD_JSON_FILE")
+          BUILD_URL=$(jq -r '
+            (if type == "array" then .[0] else . end)
+            | (.buildDetailsPageUrl // (
+                if (.id and (.project.ownerAccount.name // .app.ownerAccount.name) and (.project.slug // .app.slug))
+                then "https://expo.dev/accounts/\(.project.ownerAccount.name // .app.ownerAccount.name)/projects/\(.project.slug // .app.slug)/builds/\(.id)"
+                else ""
+                end
+              ))
+          ' "$BUILD_JSON_FILE")
+
+          if [ -z "$BUILD_ID" ]; then
+            echo "::error::EAS build succeeded but did not return a build ID." >&2
+            cat "$BUILD_JSON_FILE" >&2 || true
+            exit 1
+          fi
+
+          {
+            echo "### iOS Preview Build Queued (EAS Cloud)"
+            echo "| Item | Value |"
+            echo "|---|---|"
+            echo "| Platform | \`ios\` |"
+            echo "| Profile / Channel | \`preview\` |"
+            echo "| runtimeVersion (iOS fingerprint) | \`${IOS_FINGERPRINT}\` |"
+            echo "| Common Fingerprint | \`${COMMON_FINGERPRINT}\` |"
+            echo "| Commit | \`${COMMIT_SHA}\` |"
+            echo "| Build ID | \`${BUILD_ID}\` |"
+            echo "| Status | \`${BUILD_STATUS}\` |"
+            if [ -n "$BUILD_URL" ]; then
+              echo "| EAS Dashboard | ${BUILD_URL} |"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
