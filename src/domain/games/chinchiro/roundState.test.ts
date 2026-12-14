@@ -71,4 +71,30 @@ describe("chinchiro roundState", () => {
     const sum = Object.values(state.chipDeltas).reduce((acc, v) => acc + v, 0);
     expect(sum).toBe(0);
   });
+
+  it("子ごとの個別BET額で通常対戦と親ピンゾロ即精算がゼロサムで計算される", () => {
+    let normal = createChinchiroRound({
+      parentId: "p1",
+      childIds: ["p2", "p3"],
+      baseBet: 100,
+      childBets: { p2: 500, p3: 50 },
+    });
+    normal = applyRollToRound(normal, [2, 2, 4]);
+    normal = applyRollToRound(normal, [4, 5, 6]);
+    normal = applyRollToRound(normal, [5, 5, 2]);
+    expect(normal.phase).toBe("SETTLED");
+    expect(normal.chipDeltas).toEqual({ p1: -950, p2: 1000, p3: -50 });
+
+    const pinzoro = applyRollToRound(
+      createChinchiroRound({
+        parentId: "p1",
+        childIds: ["p2", "p3"],
+        baseBet: 100,
+        childBets: { p2: 1000, p3: 200 },
+      }),
+      [1, 1, 1],
+    );
+    expect(pinzoro.phase).toBe("SETTLED");
+    expect(pinzoro.chipDeltas).toEqual({ p1: 6000, p2: -5000, p3: -1000 });
+  });
 });
