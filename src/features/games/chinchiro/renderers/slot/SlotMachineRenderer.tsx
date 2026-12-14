@@ -52,11 +52,13 @@ function resolveVitaPromptBanner(vita: SlotVitaState): BannerDisplay {
 
 function resolveCabinetBanner(state: SlotSpinState): BannerDisplay {
   if (state.phase === "completed" && state.finalHand !== null) {
-    return {
-      text: formatHandLabel(state.finalHand),
-      tone: "hand",
-      color: getHandAccentColor(state.finalHand),
-    };
+    return state.cues.some((cue) => cue.type === "FREEZE")
+      ? { text: "⚡ FREEZE! ピンゾロ降臨 ⚡", tone: "hot" }
+      : {
+          text: formatHandLabel(state.finalHand),
+          tone: "hand",
+          color: getHandAccentColor(state.finalHand),
+        };
   }
   if (state.phase !== "spinning") return { text: "レバーを押してスタート", tone: "idle" };
   if (state.stopOrder.length < 2) return { text: "左・中を好きな順でストップ", tone: "idle" };
@@ -399,7 +401,7 @@ export function SlotMachineRenderer({
             <Pressable
               disabled={buttonDisabled}
               key={index}
-              onPress={isVitaTarget ? undefined : () => stopReelStandard(index)}
+              onPress={isVitaTarget ? handleVitaThirdPressIn : () => stopReelStandard(index)}
               onPressIn={isVitaTarget ? handleVitaThirdPressIn : undefined}
               style={({ pressed }) => [
                 styles.stopButton,

@@ -288,20 +288,32 @@ describe("slotSession vita mode, online mode, and cutin speed linkage", () => {
     const config: SlotSpinConfig = {
       allowVita: false,
       vitaTriggerRate: 1,
-      firstStopRerollRate: 0.35,
-      secondStopRerollRate: 0.35,
+      firstStopRerollRate: 0,
+      secondStopRerollRate: 0,
     };
+    const cases: readonly {
+      readonly expectedReach: "PINZORO" | "HIFUMI";
+      readonly rngVals: readonly number[];
+    }[] = [
+      { expectedReach: "PINZORO", rngVals: [0.01, 0.01, 0.4, 0.99, 0.99, 0.99] },
+      { expectedReach: "HIFUMI", rngVals: [0.01, 0.2, 0.6, 0.99, 0.99, 0.99] },
+    ];
 
-    let reachCount = 0;
-    for (let seed = 1; seed <= 200; seed++) {
-      const state = runThreeStops(0, 1, config, seed);
-      if (state.reach === "PINZORO" || state.reach === "HIFUMI") {
-        reachCount += 1;
-      }
+    for (const item of cases) {
+      let idx = 0;
+      const rng: Rng = () => item.rngVals[idx++] ?? 0.99;
+      let { state } = transitionSlotSpin(
+        createInitialSlotSpinState(),
+        { type: "SPIN_START" },
+        config,
+        rng,
+      );
+      ({ state } = transitionSlotSpin(state, { type: "REEL_STOP", reelIndex: 0 }, config, rng));
+      ({ state } = transitionSlotSpin(state, { type: "REEL_STOP", reelIndex: 1 }, config, rng));
+      expect(state.reach).toBe(item.expectedReach);
       expect(state.vita.active).toBe(false);
       expect(state.cues.some((cue) => cue.type === "VITA_CHANCE")).toBe(false);
     }
-    expect(reachCount).toBeGreaterThan(0);
   });
 });
 
@@ -456,5 +468,28 @@ describe("slotSession REEL_RESPIN extension point", () => {
     );
     expect(onlyStoppedRespin.state).toBe(afterFirst.state);
     expect(onlyStoppedRespin.emittedCues).toEqual([]);
+  });
+
+  it("既発カットイン公約を満たす候補がないREEL_RESPINは状態とキューを変更せず拒否する", () => {
+    const completedWithRainbowMiss: SlotSpinState = {
+      ...createInitialSlotSpinState(),
+      phase: "completed",
+      plannedSequence: [1, 1, 1],
+      stoppedReels: [1, 1, 2],
+      stopOrder: [0, 1, 2],
+      activeCutins: ["rainbow"],
+      reach: "PINZORO",
+      finalDice: [1, 1, 2],
+      finalHand: evaluateHand([1, 1, 2]),
+    };
+
+    const rejected = transitionSlotSpin(
+      completedWithRainbowMiss,
+      { type: "REEL_RESPIN", reelIndices: [0], reason: "reversal", mode: "override_stopped" },
+      { allowVita: false, vitaTriggerRate: 0 },
+    );
+
+    expect(rejected.state).toBe(completedWithRainbowMiss);
+    expect(rejected.emittedCues).toEqual([]);
   });
 });
