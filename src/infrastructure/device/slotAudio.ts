@@ -34,15 +34,21 @@ const SOUND_KEYS: readonly SlotSoundEffect[] = [
   "win",
 ];
 
-let audioModeConfigured = false;
+let audioModeState: "idle" | "pending" | "ready" = "idle";
 
 function configureSlotAudioMode(): void {
-  if (audioModeConfigured) return;
-  audioModeConfigured = true;
+  if (audioModeState !== "idle") return;
+  audioModeState = "pending";
   void setAudioModeAsync({
     playsInSilentMode: true,
     interruptionMode: "mixWithOthers",
-  }).catch(() => undefined);
+  })
+    .then(() => {
+      audioModeState = "ready";
+    })
+    .catch(() => {
+      audioModeState = "idle";
+    });
 }
 
 function tryCreatePlayer(key: SlotSoundEffect): AudioPlayer | null {
