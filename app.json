@@ -43,7 +43,18 @@
         {
           "cameraPermission": "オンラインルームの招待QRコードを読み取るためにカメラを使用します。"
         }
-      ]
+      ],
+      "expo-video",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
+        }
+      ],
+      "expo-asset"
     ],
     "extra": {
       "eas": {

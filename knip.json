@@ -2,6 +2,11 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": ["src/app/**/*.{ts,tsx}", "scripts/*.mjs"],
   "project": ["src/**/*.{ts,tsx}"],
-  "ignoreDependencies": ["expo-updates", "expo-system-ui"],
+  "ignoreDependencies": [
+    "@shopify/react-native-skia",
+    "expo-haptics",
+    "expo-updates",
+    "expo-system-ui"
+  ],
   "ignoreBinaries": ["atlas", "psql"]
 }
