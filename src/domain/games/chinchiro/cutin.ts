@@ -203,6 +203,85 @@ export function resolveVitaSpinMsPerFace(kind: CutinKind | null, rng: Rng = Math
   return speed.minMsPerFace + offset;
 }
 
+export interface CutinObservation {
+  readonly timing: CutinTiming;
+  readonly stoppedReels: StoppedReels;
+  readonly triggered: CutinKind | null;
+}
+
+interface PrecomputedCutinObservation {
+  readonly scale: number;
+  readonly reachableKinds: readonly CutinKind[];
+  readonly triggered: CutinKind | null;
+}
+
+const reachableKindsCache = new Map<string, readonly CutinKind[]>();
+
+function getReachableCutinKinds(stoppedReels: StoppedReels): readonly CutinKind[] {
+  const key = `${stoppedReels[0] ?? 0},${stoppedReels[1] ?? 0},${stoppedReels[2] ?? 0}`;
+  const cached = reachableKindsCache.get(key);
+  if (cached !== undefined) return cached;
+  const computed =
+    stoppedReels[0] === null && stoppedReels[1] === null && stoppedReels[2] === null
+      ? CUTIN_KINDS
+      : CUTIN_KINDS.filter((kind) => isCutinReachable(stoppedReels, kind));
+  reachableKindsCache.set(key, computed);
+  return computed;
+}
+
+function precomputeCutinObservations(
+  observations: readonly CutinObservation[],
+): readonly PrecomputedCutinObservation[] {
+  return observations.map((observation) => ({
+    scale: CUTIN_TIMING_SCALE[observation.timing],
+    reachableKinds: getReachableCutinKinds(observation.stoppedReels),
+    triggered: observation.triggered,
+  }));
+}
+
+function computeTimingObservationLikelihood(
+  hand: ChinchiroHand,
+  observation: PrecomputedCutinObservation,
+  latestActive: CutinKind | null,
+): number {
+  if (observation.triggered !== null) {
+    if (
+      !observation.reachableKinds.includes(observation.triggered) ||
+      !satisfiesCutinPromise(hand, observation.triggered) ||
+      !canEscalateCutin(latestActive, observation.triggered, hand)
+    ) {
+      return 0;
+    }
+    return getCutinBaseProbabilityForHand(hand, observation.triggered) * observation.scale;
+  }
+  let triggeredTotal = 0;
+  for (const kind of observation.reachableKinds) {
+    if (!satisfiesCutinPromise(hand, kind) || !canEscalateCutin(latestActive, kind, hand)) {
+      continue;
+    }
+    const baseProb = getCutinBaseProbabilityForHand(hand, kind);
+    if (baseProb > 0) triggeredTotal += baseProb * observation.scale;
+  }
+  return Math.max(0, 1 - triggeredTotal);
+}
+
+function computeRollObservationLikelihood(
+  roll: DiceRoll,
+  observations: readonly PrecomputedCutinObservation[],
+): number {
+  const hand = evaluateHand(roll);
+  let weight = 1;
+  let latestActive: CutinKind | null = null;
+  for (const observation of observations) {
+    weight *= computeTimingObservationLikelihood(hand, observation, latestActive);
+    if (weight <= 0) return 0;
+    if (observation.triggered !== null) {
+      latestActive = observation.triggered;
+    }
+  }
+  return weight;
+}
+
 function computeRollCutinLikelihood(roll: DiceRoll, activeCutins: readonly CutinKind[]): number {
   const hand = evaluateHand(roll);
   let weight = 1;
@@ -212,25 +291,39 @@ function computeRollCutinLikelihood(roll: DiceRoll, activeCutins: readonly Cutin
   return weight;
 }
 
+function pickWeightedRoll(
+  pool: readonly DiceRoll[],
+  weights: readonly number[],
+  rng: Rng,
+): DiceRoll | null {
+  const totalWeight = weights.reduce((acc, w) => acc + w, 0);
+  if (totalWeight <= 0) return null;
+  const target = rng() * totalWeight;
+  let cumulative = 0;
+  for (let i = 0; i < pool.length; i += 1) {
+    cumulative += weights[i] ?? 0;
+    if (target < cumulative) {
+      return pool[i] ?? [1, 1, 1];
+    }
+  }
+  return pool[pool.length - 1] ?? [1, 1, 1];
+}
+
 export function pickBayesianCompatibleRoll(
   pool: readonly DiceRoll[],
   activeCutins: readonly CutinKind[],
   rng: Rng = Math.random,
+  observations?: readonly CutinObservation[],
 ): DiceRoll {
-  if (activeCutins.length > 0) {
+  if (observations && observations.length > 0) {
+    const precomputed = precomputeCutinObservations(observations);
+    const weights = pool.map((roll) => computeRollObservationLikelihood(roll, precomputed));
+    const picked = pickWeightedRoll(pool, weights, rng);
+    if (picked !== null) return picked;
+  } else if (activeCutins.length > 0) {
     const weights = pool.map((roll) => computeRollCutinLikelihood(roll, activeCutins));
-    const totalWeight = weights.reduce((acc, w) => acc + w, 0);
-    if (totalWeight > 0) {
-      const target = rng() * totalWeight;
-      let cumulative = 0;
-      for (let i = 0; i < pool.length; i += 1) {
-        cumulative += weights[i] ?? 0;
-        if (target < cumulative) {
-          return pool[i] ?? [1, 1, 1];
-        }
-      }
-      return pool[pool.length - 1] ?? [1, 1, 1];
-    }
+    const picked = pickWeightedRoll(pool, weights, rng);
+    if (picked !== null) return picked;
   }
   const idx = Math.min(pool.length - 1, Math.max(0, Math.floor(rng() * pool.length)));
   return pool[idx] ?? [1, 1, 1];
