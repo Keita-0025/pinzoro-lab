@@ -49,14 +49,17 @@ function TurnCardContent({
   const turnOwnerText = `${activePlayer?.displayName ?? "-"} の番${isMyTurn ? "（あなた！）" : ""}`;
 
   if (activeRound.gameType === "chinchiro") {
-    const turnPhaseLabel = activeRound.state.phase === "PARENT_TURN" ? "親のターン" : "子のターン";
+    const roleLabel = activeRound.state.phase === "PARENT_TURN" ? "親" : "子";
     const remainingRolls = activeRound.state.maxRolls - activeRound.state.rollsUsed;
     return (
-      <>
-        <Text style={styles.badge}>
-          {turnPhaseLabel} ・ 残り{remainingRolls}回
-        </Text>
-        <Text style={styles.turnHeading}>{turnOwnerText}</Text>
+      <View style={styles.compactRow}>
+        <View style={styles.compactMain}>
+          <Text style={styles.compactRole}>{roleLabel}</Text>
+          <Text numberOfLines={1} style={styles.compactOwner}>
+            {turnOwnerText}
+          </Text>
+          <Text style={styles.compactRemain}>残り{remainingRolls}回</Text>
+        </View>
         {activeRound.state.parentHand && (
           <Text
             style={[
@@ -64,10 +67,10 @@ function TurnCardContent({
               { color: getHandAccentColor(activeRound.state.parentHand) },
             ]}
           >
-            親の役：{formatHandLabel(activeRound.state.parentHand)}
+            親：{formatHandLabel(activeRound.state.parentHand)}
           </Text>
         )}
-      </>
+      </View>
     );
   }
 
@@ -77,6 +80,11 @@ function TurnCardContent({
       <Text style={styles.turnHeading}>{turnOwnerText}</Text>
     </>
   );
+}
+
+function resolveOnlineTableLabel(activeRound: ActiveRound): string | undefined {
+  if (activeRound.gameType !== "chinchiro") return undefined;
+  return activeRound.state.phase === "PARENT_TURN" ? "親ターン" : "子ターン";
 }
 
 export function OnlineActiveRoundSection({
@@ -91,9 +99,16 @@ export function OnlineActiveRoundSection({
   onBlackjackAction,
   onFinishGame,
 }: OnlineActiveRoundSectionProps) {
+  const isActiveChinchiro = !isSettled && activeRound.gameType === "chinchiro";
+  const remainingRolls =
+    activeRound.gameType === "chinchiro"
+      ? activeRound.state.maxRolls - activeRound.state.rollsUsed
+      : undefined;
+  const tableLabel = resolveOnlineTableLabel(activeRound);
+
   return (
     <>
-      <View style={styles.turnCard}>
+      <View style={[styles.turnCard, isActiveChinchiro && styles.compactTurnCard]}>
         <TurnCardContent
           activeRound={activeRound}
           activePlayer={activePlayer}
@@ -105,12 +120,17 @@ export function OnlineActiveRoundSection({
       </View>
 
       {activeRound.gameType === "chinchiro" ? (
-        <SlotMachineRenderer
-          disabled={!isMyTurn}
-          allowVita={false}
-          vitaTriggerRate={0}
-          onRollComplete={onRollComplete}
-        />
+        <View style={styles.slotStageExpand}>
+          <SlotMachineRenderer
+            disabled={!isMyTurn}
+            allowVita={false}
+            vitaTriggerRate={0}
+            playerName={activePlayer?.displayName}
+            remainingRolls={remainingRolls}
+            tableLabel={tableLabel}
+            onRollComplete={onRollComplete}
+          />
+        </View>
       ) : (
         <BlackjackTableView
           round={activeRound.state}
@@ -144,13 +164,57 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 8,
   },
+  compactTurnCard: {
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 4,
+  },
+  compactRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  compactMain: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  compactRole: {
+    backgroundColor: "#4A1525",
+    color: "#F6D395",
+    fontSize: 11,
+    fontWeight: "800",
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    overflow: "hidden",
+  },
+  compactOwner: {
+    flexShrink: 1,
+    color: "#F9FAFB",
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  compactRemain: {
+    color: "#D4AF37",
+    fontSize: 12,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  slotStageExpand: {
+    marginHorizontal: -8,
+  },
   turnHeading: {
     color: "#F9FAFB",
     fontSize: 19,
     fontWeight: "900",
   },
   parentHandText: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "800",
   },
   waitingText: {

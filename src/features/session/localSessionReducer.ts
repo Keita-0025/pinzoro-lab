@@ -68,7 +68,7 @@ export const INITIAL_LOCAL_SESSION_STATE: LocalSessionStoreState = {
     baseBet: 100,
     maxRolls: 3,
     allowVita: true,
-    vitaTriggerRate: 0.25,
+    vitaTriggerRate: 0.2,
   },
   session: null,
   betPhase: null,
