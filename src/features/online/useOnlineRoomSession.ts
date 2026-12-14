@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type ActiveRound,
   getActiveRoundParentId,
@@ -12,7 +12,17 @@ import {
   createBlackjackRound,
 } from "@/domain/games/blackjack/roundState";
 import { getGameCatalogEntry } from "@/domain/games/catalog.data";
-import { applyRollToRound, createChinchiroRound } from "@/domain/games/chinchiro/roundState";
+import {
+  resolveSubmittedRollAttempt,
+  resolveTrackedRoundForSnapshot,
+  type TrackedActiveRound,
+} from "@/domain/games/chinchiro/onlineRollSync";
+import {
+  applyVerifiedRollToRound,
+  type ChinchiroRollAttempt,
+  createChinchiroRound,
+  formatChinchiroRollAttemptKey,
+} from "@/domain/games/chinchiro/roundState";
 import type { DiceRoll } from "@/domain/games/chinchiro/rules";
 import type { GameType } from "@/domain/session/session";
 import { useAuth } from "@/features/auth/AuthContext";
@@ -72,14 +82,16 @@ interface OnlineRoomSessionState {
   readonly error: string | null;
   readonly isHost: boolean;
   readonly isSettled: boolean;
+  readonly isSettling: boolean;
   readonly isMyTurn: boolean;
   readonly activePlayerId: string | null;
   readonly activePlayer: ParticipantRecord | undefined;
+  readonly rollAttemptKey: string | undefined;
   readonly cycleNo: number;
   startGame(): Promise<void>;
   nextRound(): Promise<void>;
   switchGame(gameType: GameType): Promise<void>;
-  submitMyRoll(dice: DiceRoll): void;
+  submitMyRoll(dice: DiceRoll, attemptKey?: string): boolean;
   submitBlackjackAction(action: BlackjackAction): void;
   addChips(participantId: string, amount: number): Promise<void>;
   finishGame(): Promise<void>;
@@ -88,56 +100,82 @@ interface OnlineRoomSessionState {
 export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState {
   const { user } = useAuth();
   const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
-  const [activeRound, setActiveRound] = useState<ActiveRound | null>(null);
+  const [trackedRound, setTrackedRound] = useState<TrackedActiveRound | null>(null);
+  const [isSettling, setIsSettling] = useState(false);
   const [lastEventText, setLastEventText] = useState<string>("ルーム待機中");
   const [error, setError] = useState<string | null>(null);
 
   const channelRef = useRef<RoomChannel | null>(null);
   const snapshotRef = useRef<RoomSnapshot | null>(null);
-  const activeRoundRef = useRef<ActiveRound | null>(null);
+  const trackedRoundRef = useRef<TrackedActiveRound | null>(null);
+  const refreshSeqRef = useRef(0);
+  const isSettlingRef = useRef(false);
   const isHostRef = useRef(false);
 
-  snapshotRef.current = snapshot;
-  activeRoundRef.current = activeRound;
-  isHostRef.current = Boolean(user && snapshot && user.id === snapshot.session.hostUserId);
+  const isHost = Boolean(user && snapshot && user.id === snapshot.session.hostUserId);
+
+  useLayoutEffect(() => {
+    isHostRef.current = isHost;
+  }, [isHost]);
+
+  const updateSnapshot = useCallback((nextSnapshot: RoomSnapshot | null) => {
+    snapshotRef.current = nextSnapshot;
+    setSnapshot(nextSnapshot);
+  }, []);
+
+  const updateTrackedRound = useCallback((nextRound: TrackedActiveRound | null) => {
+    trackedRoundRef.current = nextRound;
+    setTrackedRound(nextRound);
+  }, []);
 
   const refresh = useCallback(async (): Promise<RoomSnapshot | null> => {
     if (!sessionId) {
       setError("無効なルームIDです");
       return null;
     }
+    const seq = refreshSeqRef.current + 1;
+    refreshSeqRef.current = seq;
     try {
       const next = await supabaseSessionRepository.loadRoomSnapshot(sessionId);
-      setSnapshot(next);
-      setActiveRound((prev) => {
-        if (next.session.status !== "playing") return null;
-        if (prev && prev.gameType === next.session.settings.gameType) return prev;
-        if (next.session.settings.gameType === "chinchiro") {
-          return buildChinchiroRoundFromSnapshot(next);
-        }
-        return null;
-      });
+      if (seq !== refreshSeqRef.current) return null;
+      updateSnapshot(next);
+      const nextTracked = resolveTrackedRoundForSnapshot(
+        trackedRoundRef.current,
+        {
+          sessionStatus: next.session.status,
+          gameType: next.session.settings.gameType,
+          roundCount: next.roundCount,
+        },
+        () => buildChinchiroRoundFromSnapshot(next),
+      );
+      updateTrackedRound(nextTracked);
       setError(null);
       return next;
     } catch (err: unknown) {
+      if (seq !== refreshSeqRef.current) return null;
       setError(err instanceof Error ? err.message : "ルーム情報の取得に失敗しました");
       return null;
     }
-  }, [sessionId]);
+  }, [sessionId, updateSnapshot, updateTrackedRound]);
 
   const settleIfHost = useCallback(
-    (round: ActiveRound, currentSnap: RoomSnapshot) => {
-      if (!isActiveRoundSettled(round) || !isHostRef.current) return;
-      const nextRoundNo = currentSnap.roundCount + 1;
-      const nextCycleNo = Math.floor(currentSnap.roundCount / currentSnap.participants.length) + 1;
+    (tracked: TrackedActiveRound, currentSnap: RoomSnapshot) => {
+      if (!isActiveRoundSettled(tracked.round) || !isHostRef.current || isSettlingRef.current) {
+        return;
+      }
+      isSettlingRef.current = true;
+      setIsSettling(true);
+      const nextRoundNo = tracked.roundNo;
+      const nextCycleNo =
+        Math.floor(Math.max(0, nextRoundNo - 1) / currentSnap.participants.length) + 1;
       void supabaseSessionRepository
         .recordOnlineRound({
           sessionId,
-          gameType: round.gameType,
+          gameType: tracked.round.gameType,
           cycleNo: nextCycleNo,
           roundNo: nextRoundNo,
-          parentParticipantId: getActiveRoundParentId(round),
-          chipDeltas: round.state.chipDeltas,
+          parentParticipantId: getActiveRoundParentId(tracked.round),
+          chipDeltas: tracked.round.state.chipDeltas,
           participants: currentSnap.participants,
         })
         .then(async () => {
@@ -145,66 +183,81 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
             type: "ROUND_SETTLED",
             roundNo: nextRoundNo,
             cycleNo: nextCycleNo,
-            chipDeltas: round.state.chipDeltas,
+            chipDeltas: tracked.round.state.chipDeltas,
           });
           await refresh();
         })
         .catch((err: unknown) => {
           setError(err instanceof Error ? err.message : "精算の保存に失敗しました");
+        })
+        .finally(() => {
+          isSettlingRef.current = false;
+          setIsSettling(false);
         });
     },
     [sessionId, refresh],
   );
 
   const applySyncedRoll = useCallback(
-    (dice: DiceRoll, actorParticipantId: string) => {
-      const currentRound = activeRoundRef.current;
+    (dice: DiceRoll, attempt: ChinchiroRollAttempt): boolean => {
+      const currentTracked = trackedRoundRef.current;
       const currentSnap = snapshotRef.current;
-      if (
-        !currentRound ||
-        !currentSnap ||
-        currentRound.gameType !== "chinchiro" ||
-        currentRound.state.phase === "SETTLED"
-      ) {
-        return;
+      if (!currentTracked || !currentSnap || currentTracked.round.gameType !== "chinchiro") {
+        return false;
       }
 
-      const nextState = applyRollToRound(currentRound.state, dice);
-      const nextRound: ActiveRound = { gameType: "chinchiro", state: nextState };
-      setActiveRound(nextRound);
+      const verified = applyVerifiedRollToRound(
+        currentTracked.round.state,
+        dice,
+        attempt,
+        currentTracked.roundNo,
+      );
+      if (!verified.accepted) {
+        return false;
+      }
 
-      const actor = currentSnap.participants.find((p) => p.id === actorParticipantId);
+      const nextTracked: TrackedActiveRound = {
+        roundNo: currentTracked.roundNo,
+        round: { gameType: "chinchiro", state: verified.state },
+      };
+      updateTrackedRound(nextTracked);
+
+      const actor = currentSnap.participants.find((p) => p.id === attempt.actorParticipantId);
       setLastEventText(`${actor?.displayName ?? "プレイヤー"} の出目：[${dice.join("・")}]`);
 
-      settleIfHost(nextRound, currentSnap);
+      settleIfHost(nextTracked, currentSnap);
+      return true;
     },
-    [settleIfHost],
+    [settleIfHost, updateTrackedRound],
   );
 
   const applySyncedBlackjackAction = useCallback(
     (action: BlackjackAction, actorParticipantId: string) => {
-      const currentRound = activeRoundRef.current;
+      const currentTracked = trackedRoundRef.current;
       const currentSnap = snapshotRef.current;
       if (
-        !currentRound ||
+        !currentTracked ||
         !currentSnap ||
-        currentRound.gameType !== "blackjack" ||
-        currentRound.state.phase === "SETTLED"
+        currentTracked.round.gameType !== "blackjack" ||
+        currentTracked.round.state.phase === "SETTLED"
       ) {
         return;
       }
 
-      const nextState = applyBlackjackAction(currentRound.state, action);
-      const nextRound: ActiveRound = { gameType: "blackjack", state: nextState };
-      setActiveRound(nextRound);
+      const nextState = applyBlackjackAction(currentTracked.round.state, action);
+      const nextTracked: TrackedActiveRound = {
+        roundNo: currentTracked.roundNo,
+        round: { gameType: "blackjack", state: nextState },
+      };
+      updateTrackedRound(nextTracked);
 
       const actor = currentSnap.participants.find((p) => p.id === actorParticipantId);
       const actionLabel = action === "HIT" ? "ヒット" : "スタンド";
       setLastEventText(`${actor?.displayName ?? "プレイヤー"} が ${actionLabel}`);
 
-      settleIfHost(nextRound, currentSnap);
+      settleIfHost(nextTracked, currentSnap);
     },
-    [settleIfHost],
+    [settleIfHost, updateTrackedRound],
   );
 
   const handleBlackjackRoundStarted = useCallback(
@@ -213,7 +266,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
       const applyFromSnapshot = (snap: RoomSnapshot | null) => {
         if (!snap) return;
         const round = buildBlackjackRoundFromSnapshot(snap, event.deck);
-        if (round) setActiveRound(round);
+        if (round) updateTrackedRound({ roundNo: event.roundNo, round });
       };
       if (snapshotRef.current) {
         applyFromSnapshot(snapshotRef.current);
@@ -221,7 +274,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
       }
       void refresh().then(applyFromSnapshot);
     },
-    [refresh],
+    [refresh, updateTrackedRound],
   );
 
   useEffect(() => {
@@ -231,7 +284,11 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
       onEvent(event: RoomEvent) {
         switch (event.type) {
           case "ROLL_COMPLETED":
-            applySyncedRoll(event.dice, event.actorParticipantId);
+            applySyncedRoll(event.dice, {
+              actorParticipantId: event.actorParticipantId,
+              roundNo: event.roundNo,
+              rollIndex: event.rollIndex,
+            });
             return;
           case "BLACKJACK_ACTION":
             applySyncedBlackjackAction(event.action, event.actorParticipantId);
@@ -242,7 +299,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
           case "GAME_CHANGED": {
             const entry = getGameCatalogEntry(event.gameType);
             setLastEventText(`ゲームを「${entry.shortLabel}」に切り替えました`);
-            setActiveRound(null);
+            updateTrackedRound(null);
             void refresh();
             return;
           }
@@ -252,7 +309,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
             return;
           case "NEXT_ROUND_STARTED":
             setLastEventText(`${event.cycleNo}周目・${event.roundNo}局目 スタート！`);
-            setActiveRound(null);
+            updateTrackedRound(null);
             void refresh();
             return;
           case "CHIPS_ADDED":
@@ -276,9 +333,10 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
     applySyncedRoll,
     applySyncedBlackjackAction,
     handleBlackjackRoundStarted,
+    updateTrackedRound,
   ]);
 
-  const isHost = Boolean(user && snapshot && user.id === snapshot.session.hostUserId);
+  const activeRound = trackedRound?.round ?? null;
   const currentGameType: GameType =
     activeRound?.gameType ?? snapshot?.session.settings.gameType ?? "chinchiro";
   const selfParticipant = user
@@ -288,6 +346,17 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
   const activePlayerId = activeRound ? getActiveRoundTurnPlayerId(activeRound) : null;
   const isMyTurn = Boolean(selfParticipant && activePlayerId === selfParticipant.id && !isSettled);
   const activePlayer = snapshot?.participants.find((p) => p.id === activePlayerId);
+  const rollAttemptKey =
+    trackedRound &&
+    trackedRound.round.gameType === "chinchiro" &&
+    trackedRound.round.state.phase !== "SETTLED" &&
+    activePlayerId !== null
+      ? formatChinchiroRollAttemptKey({
+          roundNo: trackedRound.roundNo,
+          actorParticipantId: activePlayerId,
+          rollIndex: trackedRound.round.state.rollsUsed,
+        })
+      : undefined;
   const cycleNo =
     snapshot && snapshot.participants.length > 0
       ? Math.floor(snapshot.roundCount / snapshot.participants.length) + 1
@@ -302,27 +371,29 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
       if (gameType === "blackjack") {
         const deck = shuffleDeck(createStandardDeck());
         const round = buildBlackjackRoundFromSnapshot(snap, deck);
-        setActiveRound(round);
+        const nextTracked = round ? { roundNo: nextRoundNo, round } : null;
+        updateTrackedRound(nextTracked);
         await channelRef.current?.broadcast({
           type: "BLACKJACK_ROUND_STARTED",
           roundNo: nextRoundNo,
           cycleNo: nextCycleNo,
           deck,
         });
-        if (round) {
-          settleIfHost(round, snap);
+        if (nextTracked) {
+          settleIfHost(nextTracked, snap);
         }
         return;
       }
 
-      setActiveRound(buildChinchiroRoundFromSnapshot(snap));
+      const nextRound = buildChinchiroRoundFromSnapshot(snap);
+      updateTrackedRound(nextRound ? { roundNo: nextRoundNo, round: nextRound } : null);
       await channelRef.current?.broadcast({
         type: "NEXT_ROUND_STARTED",
         roundNo: nextRoundNo,
         cycleNo: nextCycleNo,
       });
     },
-    [settleIfHost],
+    [settleIfHost, updateTrackedRound],
   );
 
   const startGame = useCallback(async () => {
@@ -339,7 +410,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
 
   const nextRound = useCallback(async () => {
     const currentSnap = snapshotRef.current;
-    if (!currentSnap || currentSnap.participants.length === 0) return;
+    if (!currentSnap || currentSnap.participants.length === 0 || isSettlingRef.current) return;
     try {
       await dealNewRoundAsHost(currentSnap, currentSnap.session.settings.gameType);
     } catch (err: unknown) {
@@ -350,7 +421,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
   const switchGame = useCallback(
     async (gameType: GameType) => {
       const currentSnap = snapshotRef.current;
-      if (!currentSnap || !isHostRef.current) return;
+      if (!currentSnap || !isHostRef.current || isSettlingRef.current) return;
       try {
         await supabaseSessionRepository.updateSessionGameType(
           sessionId,
@@ -373,18 +444,30 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
   );
 
   const submitMyRoll = useCallback(
-    (dice: DiceRoll) => {
-      if (!selfParticipant) return;
-      applySyncedRoll(dice, selfParticipant.id);
+    (dice: DiceRoll, attemptKey?: string): boolean => {
+      if (!selfParticipant) return false;
+      const attempt = resolveSubmittedRollAttempt({
+        selfParticipantId: selfParticipant.id,
+        trackedRound: trackedRoundRef.current,
+        attemptKey,
+      });
+      if (!attempt) return false;
+
+      const applied = applySyncedRoll(dice, attempt);
+      if (!applied) return false;
+
       void channelRef.current
         ?.broadcast({
           type: "ROLL_COMPLETED",
-          actorParticipantId: selfParticipant.id,
+          actorParticipantId: attempt.actorParticipantId,
+          roundNo: attempt.roundNo,
+          rollIndex: attempt.rollIndex,
           dice: [dice[0], dice[1], dice[2]],
         })
         .catch((err: unknown) => {
           setError(err instanceof Error ? err.message : "出目の送信に失敗しました");
         });
+      return true;
     },
     [selfParticipant, applySyncedRoll],
   );
@@ -447,9 +530,11 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
     error,
     isHost,
     isSettled,
+    isSettling,
     isMyTurn,
     activePlayerId,
     activePlayer,
+    rollAttemptKey,
     cycleNo,
     startGame,
     nextRound,

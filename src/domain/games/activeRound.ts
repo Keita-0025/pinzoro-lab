@@ -1,5 +1,8 @@
 import type { BlackjackRoundState } from "@/domain/games/blackjack/roundState";
-import type { ChinchiroRoundState } from "@/domain/games/chinchiro/roundState";
+import {
+  type ChinchiroRoundState,
+  getChinchiroTurnPlayerId,
+} from "@/domain/games/chinchiro/roundState";
 
 export type ActiveRound =
   | { readonly gameType: "chinchiro"; readonly state: ChinchiroRoundState }
@@ -18,10 +21,7 @@ export function getActiveRoundTurnPlayerId(round: ActiveRound): string | null {
     return null;
   }
   if (round.gameType === "chinchiro") {
-    if (round.state.phase === "PARENT_TURN") {
-      return round.state.parentId;
-    }
-    return round.state.childIds[round.state.activeChildIndex] ?? null;
+    return getChinchiroTurnPlayerId(round.state);
   }
   return round.state.childIds[round.state.activeChildIndex] ?? null;
 }

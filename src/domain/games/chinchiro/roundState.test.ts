@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { applyRollToRound, createChinchiroRound } from "@/domain/games/chinchiro/roundState";
+import {
+  applyRollToRound,
+  applyVerifiedRollToRound,
+  createChinchiroRound,
+  formatChinchiroRollAttemptKey,
+  getChinchiroTurnPlayerId,
+  parseChinchiroRollAttemptKey,
+} from "@/domain/games/chinchiro/roundState";
 
 describe("chinchiro roundState", () => {
   it("親のピンゾロで全員から5倍を即回収して精算する", () => {
@@ -130,6 +137,123 @@ describe("chinchiro roundState", () => {
           childBets: { p2: invalidBet },
         }),
       ).toThrow("子のベットは正の整数である必要があります");
+    }
+  });
+
+  it("保留中に同参加者の別端末から目なしが先に反映された場合、古い試行番号の保留結果を拒否する", () => {
+    const initial = createChinchiroRound({
+      parentId: "p1",
+      childIds: ["p2", "p3"],
+      baseBet: 100,
+    });
+
+    const firstFromOtherDevice = applyVerifiedRollToRound(
+      initial,
+      [1, 4, 6],
+      { roundNo: 1, actorParticipantId: "p1", rollIndex: 0 },
+      1,
+    );
+    expect(firstFromOtherDevice.accepted).toBe(true);
+    if (!firstFromOtherDevice.accepted) return;
+    expect(firstFromOtherDevice.state.phase).toBe("PARENT_TURN");
+    expect(firstFromOtherDevice.state.rollsUsed).toBe(1);
+
+    const stalePendingFreeze = applyVerifiedRollToRound(
+      firstFromOtherDevice.state,
+      [1, 1, 1],
+      { roundNo: 1, actorParticipantId: "p1", rollIndex: 0 },
+      1,
+    );
+    expect(stalePendingFreeze).toEqual({ accepted: false, reason: "ATTEMPT_MISMATCH" });
+    expect(firstFromOtherDevice.state.rollsUsed).toBe(1);
+    expect(firstFromOtherDevice.state.chipDeltas).toEqual({});
+  });
+
+  it("保留中に別端末の有効な出目で手番や局が進んだ場合、古い保留結果が別参加者の手番や精算を汚染しない", () => {
+    const initial = createChinchiroRound({
+      parentId: "p1",
+      childIds: ["p2", "p3"],
+      baseBet: 100,
+    });
+
+    const parentCommitted = applyVerifiedRollToRound(
+      initial,
+      [2, 2, 4],
+      { roundNo: 1, actorParticipantId: "p1", rollIndex: 0 },
+      1,
+    );
+    expect(parentCommitted.accepted).toBe(true);
+    if (!parentCommitted.accepted) return;
+    expect(getChinchiroTurnPlayerId(parentCommitted.state)).toBe("p2");
+
+    const staleParentRoll = applyVerifiedRollToRound(
+      parentCommitted.state,
+      [1, 1, 1],
+      { roundNo: 1, actorParticipantId: "p1", rollIndex: 0 },
+      1,
+    );
+    expect(staleParentRoll).toEqual({ accepted: false, reason: "TURN_MISMATCH" });
+
+    const legacyWrongTurnRoll = applyVerifiedRollToRound(
+      parentCommitted.state,
+      [1, 1, 1],
+      { actorParticipantId: "p1" },
+      1,
+    );
+    expect(legacyWrongTurnRoll).toEqual({ accepted: false, reason: "TURN_MISMATCH" });
+
+    const wrongRoundRoll = applyVerifiedRollToRound(
+      parentCommitted.state,
+      [4, 5, 6],
+      { roundNo: 1, actorParticipantId: "p2", rollIndex: 0 },
+      2,
+    );
+    expect(wrongRoundRoll).toEqual({ accepted: false, reason: "ROUND_MISMATCH" });
+
+    const child1Committed = applyVerifiedRollToRound(
+      parentCommitted.state,
+      [4, 5, 6],
+      { roundNo: 1, actorParticipantId: "p2", rollIndex: 0 },
+      1,
+    );
+    expect(child1Committed.accepted).toBe(true);
+    if (!child1Committed.accepted) return;
+
+    const settled = applyVerifiedRollToRound(
+      child1Committed.state,
+      [5, 5, 2],
+      { roundNo: 1, actorParticipantId: "p3", rollIndex: 0 },
+      1,
+    );
+    expect(settled.accepted).toBe(true);
+    if (!settled.accepted) return;
+    expect(settled.state.phase).toBe("SETTLED");
+    expect(getChinchiroTurnPlayerId(settled.state)).toBeNull();
+
+    const afterSettled = applyVerifiedRollToRound(
+      settled.state,
+      [1, 1, 1],
+      { roundNo: 1, actorParticipantId: "p3", rollIndex: 0 },
+      1,
+    );
+    expect(afterSettled).toEqual({ accepted: false, reason: "ROUND_SETTLED" });
+  });
+
+  it("試行キーの生成とパースが往復一致し、不正形式を拒否する", () => {
+    const key = formatChinchiroRollAttemptKey({
+      roundNo: 3,
+      actorParticipantId: "11111111-1111-4111-8111-111111111111",
+      rollIndex: 2,
+    });
+    expect(key).toBe("3:11111111-1111-4111-8111-111111111111:2");
+    expect(parseChinchiroRollAttemptKey(key)).toEqual({
+      roundNo: 3,
+      actorParticipantId: "11111111-1111-4111-8111-111111111111",
+      rollIndex: 2,
+    });
+
+    for (const bad of ["", "0:p1:0", "1::0", "1:p1:-1", "1:p1:abc", "abc:p1:0", "1:p1"]) {
+      expect(parseChinchiroRollAttemptKey(bad)).toBeNull();
     }
   });
 });
