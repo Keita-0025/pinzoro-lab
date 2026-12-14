@@ -20,7 +20,7 @@ export default function HomeScreen() {
             <Text style={styles.brandChipText}>PRIVATE SALON</Text>
           </View>
           <Pressable style={styles.accountPill} onPress={() => router.push("/profile")}>
-            <Text style={styles.accountPillText}>
+            <Text numberOfLines={1} style={styles.accountPillText}>
               {user ? user.displayName : "ログイン / 設定"}
             </Text>
           </Pressable>
@@ -94,6 +94,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 8,
     paddingHorizontal: 20,
     paddingTop: 10,
     paddingBottom: 6,
@@ -113,6 +114,7 @@ const styles = StyleSheet.create({
     letterSpacing: 2,
   },
   accountPill: {
+    flexShrink: 1,
     backgroundColor: CASINO_THEME.cardBg,
     borderRadius: 999,
     borderWidth: 1,

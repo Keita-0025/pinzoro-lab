@@ -163,7 +163,9 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
             </Pressable>
           ))}
         </View>
-        <Text style={styles.helperText}>各局ごとに 50〜5,000 の範囲で個別BETも調整できます</Text>
+        {gameType === "chinchiro" && (
+          <Text style={styles.helperText}>各局ごとに 50〜5,000 の範囲で個別BETも調整できます</Text>
+        )}
       </View>
 
       {gameType === "chinchiro" && (

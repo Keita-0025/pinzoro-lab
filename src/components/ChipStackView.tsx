@@ -42,13 +42,21 @@ function TitaniumChipToken({
   }, [chipIndex, stackDepth]);
 
   return (
-    <View style={styles.tokenGroup}>
+    <View
+      style={styles.tokenGroup}
+      accessible
+      accessibilityLabel={`${denomination.value}のチップ、${count}枚`}
+    >
       <Canvas style={{ width: displaySize, height: displaySize }}>
         <Group transform={[{ scale }]}>
           <Picture picture={picture} />
         </Group>
       </Canvas>
-      <View style={styles.countPill}>
+      <View
+        style={styles.countPill}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
         <Text style={styles.countText}>×{count}</Text>
       </View>
     </View>

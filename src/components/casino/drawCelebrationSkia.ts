@@ -137,8 +137,10 @@ function drawSweepingBeams(
   afterEndSec: number,
   baseY: number,
   hue: string,
+  opacity: number,
 ): void {
   "worklet";
+  if (opacity <= 0.001) return;
   for (let beam = 0; beam < 5; beam += 1) {
     const originX = STAGE_CENTER_X + side * (118 + beam * 59);
     const swayX = Math.sin((afterEndSec + 0.12) * 5 + beam * 0.45) * 101;
@@ -155,7 +157,7 @@ function drawSweepingBeams(
       `${hue}07`,
       "#ffd06500",
     ]);
-    canvas.drawPath(beamPath, makeFillPaint(beamShader, 1, BlendMode.Screen));
+    canvas.drawPath(beamPath, makeFillPaint(beamShader, opacity, BlendMode.Screen));
   }
 }
 
@@ -260,7 +262,7 @@ function drawTierFourAndFiveEffects(
       BlendMode.Screen,
     );
     drawFountainJets(canvas, show, side, afterEndSec, baseY, isHighTier, hue);
-    drawSweepingBeams(canvas, side, afterEndSec, baseY, hue);
+    drawSweepingBeams(canvas, side, afterEndSec, baseY, hue, wallFactor);
   }
 
   drawCelebrationSparklers(canvas, show, afterEndSec, tableCenterY, isHighTier ? 95 : 54);
