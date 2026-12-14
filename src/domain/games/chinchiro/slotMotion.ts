@@ -79,24 +79,24 @@ export function detectTenpaiPair(stoppedReels: StoppedReels): TenpaiPairInfo | n
 
 export function evaluateStopBounceOffset(
   elapsedMs: number,
-  durationMs = STOP_BOUNCE_DURATION_MS,
-  amplitudePx = STOP_BOUNCE_AMPLITUDE_PX,
+  durationMs?: number,
+  amplitudePx?: number,
 ): number {
   "worklet";
-  if (elapsedMs <= 0 || elapsedMs >= durationMs || durationMs <= 0) return 0;
-  const t = elapsedMs / durationMs;
+  const resolvedDurationMs = durationMs ?? STOP_BOUNCE_DURATION_MS;
+  const resolvedAmplitudePx = amplitudePx ?? STOP_BOUNCE_AMPLITUDE_PX;
+  if (elapsedMs <= 0 || elapsedMs >= resolvedDurationMs || resolvedDurationMs <= 0) return 0;
+  const t = elapsedMs / resolvedDurationMs;
   const decay = Math.exp(-4.4 * t);
   const wave = Math.sin(t * Math.PI * 2.25);
-  return wave * decay * amplitudePx;
+  return wave * decay * resolvedAmplitudePx;
 }
 
-export function evaluateLeverPullProgress(
-  elapsedMs: number,
-  durationMs = LEVER_PULL_DURATION_MS,
-): number {
+export function evaluateLeverPullProgress(elapsedMs: number, durationMs?: number): number {
   "worklet";
-  if (elapsedMs <= 0 || elapsedMs >= durationMs || durationMs <= 0) return 0;
-  const t = elapsedMs / durationMs;
+  const resolvedDurationMs = durationMs ?? LEVER_PULL_DURATION_MS;
+  if (elapsedMs <= 0 || elapsedMs >= resolvedDurationMs || resolvedDurationMs <= 0) return 0;
+  const t = elapsedMs / resolvedDurationMs;
   if (t < 0.34) {
     const down = t / 0.34;
     return 1 - (1 - down) * (1 - down);
@@ -110,10 +110,11 @@ export function projectDrumSlot(
   slotDelta: number,
   face: DieValue,
   radiusPx: number,
-  faceStepRad = DRUM_FACE_STEP_RAD,
+  faceStepRad?: number,
 ): DrumSlotProjection | null {
   "worklet";
-  const theta = slotDelta * faceStepRad;
+  const resolvedFaceStepRad = faceStepRad ?? DRUM_FACE_STEP_RAD;
+  const theta = slotDelta * resolvedFaceStepRad;
   if (Math.abs(theta) >= DRUM_VISIBLE_MAX_THETA) return null;
   const scaleY = Math.cos(theta);
   const yOffset = Math.sin(theta) * radiusPx;
@@ -127,16 +128,17 @@ export function resolveDrumVisibleSlots(
   centerFace: DieValue,
   centeredOffset: number,
   radiusPx: number,
-  faceStepRad = DRUM_FACE_STEP_RAD,
+  faceStepRad?: number,
 ): DrumSlotProjection[] {
   "worklet";
+  const resolvedFaceStepRad = faceStepRad ?? DRUM_FACE_STEP_RAD;
   const slots: DrumSlotProjection[] = [];
   const centerZeroBased = centerFace - 1;
   for (let i = 0; i < DRUM_SLOT_OFFSETS.length; i += 1) {
     const k = DRUM_SLOT_OFFSETS[i];
     if (k === undefined) continue;
     const face = normalizeDieFace(centerZeroBased - k);
-    const projected = projectDrumSlot(k + centeredOffset, face, radiusPx, faceStepRad);
+    const projected = projectDrumSlot(k + centeredOffset, face, radiusPx, resolvedFaceStepRad);
     if (projected !== null) {
       slots.push(projected);
     }
@@ -165,13 +167,14 @@ export function createIdlePinzoroFreezeClock(): PinzoroFreezeClockState {
 
 export function startPinzoroFreezeClock(
   generation: number,
-  durationMs = PINZORO_FREEZE_DURATION_MS,
+  durationMs?: number,
 ): PinzoroFreezeClockState {
   "worklet";
-  if (!Number.isFinite(durationMs) || durationMs <= 0) {
+  const resolvedDurationMs = durationMs ?? PINZORO_FREEZE_DURATION_MS;
+  if (!Number.isFinite(resolvedDurationMs) || resolvedDurationMs <= 0) {
     return { phase: "idle", remainingMs: 0, generation };
   }
-  return { phase: "running", remainingMs: durationMs, generation };
+  return { phase: "running", remainingMs: resolvedDurationMs, generation };
 }
 
 export function stepPinzoroFreezeClock(

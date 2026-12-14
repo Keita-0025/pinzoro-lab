@@ -129,7 +129,7 @@ export function triggerHipEntry(
   state: StartScreenState,
   nowMs: number,
   reducedMotion: boolean,
-  tapPoint: NormalizedPoint = DEFAULT_TAP_POINT,
+  tapPoint?: NormalizedPoint,
 ): StartScreenTapResult {
   "worklet";
   if (state.phase === "jiggle" || state.phase === "zoom_out" || state.phase === "completed") {
@@ -139,7 +139,7 @@ export function triggerHipEntry(
     state: {
       phase: reducedMotion ? "zoom_out" : "jiggle",
       phaseStartedAtMs: nowMs,
-      tapPoint,
+      tapPoint: tapPoint ?? DEFAULT_TAP_POINT,
     },
     action: "trigger_hip",
   };
