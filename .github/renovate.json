@@ -2,20 +2,25 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", ":enableVulnerabilityAlerts", ":semanticCommits"],
   "timezone": "Asia/Tokyo",
+  "schedule": ["* 0-4 */3 * *"],
+  "automergeSchedule": ["* 0-4 */3 * *"],
   "dependencyDashboard": {
     "enabled": true
   },
   "minimumReleaseAge": "3 days",
   "prConcurrentLimit": 5,
   "automerge": true,
-  "platformAutomerge": true,
+  "platformAutomerge": false,
   "automergeStrategy": "squash",
   "vulnerabilityAlerts": {
     "enabled": true,
     "labels": ["security"],
+    "schedule": ["at any time"],
+    "automergeSchedule": ["at any time"],
     "minimumReleaseAge": null,
     "dependencyDashboardApproval": false,
-    "automerge": true
+    "automerge": true,
+    "platformAutomerge": true
   },
   "packageRules": [
     {
