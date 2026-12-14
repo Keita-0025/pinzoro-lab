@@ -34,13 +34,15 @@ import {
 
 type RerollConstraintMode = "preserve_stopped" | "override_stopped";
 
+export const MAX_VITA_TRIGGER_RATE = 0.4;
+
 export interface VitaTargetSpec {
   readonly mode: VitaRuleMode;
   readonly faces: readonly DieValue[];
   readonly reach: ReachType;
 }
 
-export interface SlotVitaState {
+interface SlotVitaState {
   readonly active: boolean;
   readonly msPerFace: number;
   readonly target: VitaTargetSpec | null;
@@ -88,54 +90,71 @@ interface CutinSnapshot {
   readonly latestCutin: CutinTrigger | null;
 }
 
-const DEFAULT_FIRST_STOP_REROLL_RATE = 0.35;
-const DEFAULT_SECOND_STOP_REROLL_RATE = 0.35;
+const DEFAULT_REROLL_RATE = 0.35;
 const ALL_DIE_VALUES: readonly DieValue[] = [1, 2, 3, 4, 5, 6];
+const ALL_REEL_INDICES: readonly ReelIndex[] = [0, 1, 2];
 
-function createInactiveVitaState(): SlotVitaState {
-  return { active: false, msPerFace: DEFAULT_VITA_MS_PER_FACE, target: null, missed: false };
+export function clampVitaTriggerRate(rate: number): number {
+  if (Number.isNaN(rate) || rate <= 0) return 0;
+  return Math.min(MAX_VITA_TRIGGER_RATE, rate);
+}
+
+const INACTIVE_VITA_STATE: SlotVitaState = {
+  active: false,
+  msPerFace: DEFAULT_VITA_MS_PER_FACE,
+  target: null,
+  missed: false,
+};
+
+const INITIAL_SLOT_SPIN_STATE: SlotSpinState = {
+  phase: "idle",
+  plannedSequence: [1, 1, 1],
+  stoppedReels: [null, null, null],
+  stopOrder: [],
+  activeCutins: [],
+  latestCutin: null,
+  reach: "NONE",
+  vita: INACTIVE_VITA_STATE,
+  finalDice: null,
+  finalHand: null,
+  cues: [],
+};
+
+export function createInitialSlotSpinState(): SlotSpinState {
+  return INITIAL_SLOT_SPIN_STATE;
 }
 
 function noOp(state: SlotSpinState): SlotSpinTransitionResult {
   return { state, emittedCues: [] };
 }
 
-export function createInitialSlotSpinState(): SlotSpinState {
-  return {
-    phase: "idle",
-    plannedSequence: [1, 1, 1],
-    stoppedReels: [null, null, null],
-    stopOrder: [],
-    activeCutins: [],
-    latestCutin: null,
-    reach: "NONE",
-    vita: createInactiveVitaState(),
-    finalDice: null,
-    finalHand: null,
-    cues: [],
-  };
-}
-
 function shouldTriggerRate(rate: number, rng: Rng): boolean {
-  if (rate <= 0) return false;
-  if (rate >= 1) return true;
-  return rng() < rate;
+  return rate > 0 && (rate >= 1 || rng() < rate);
 }
 
 function setStoppedReel(
-  stoppedReels: StoppedReels,
-  reelIndex: ReelIndex,
+  stopped: StoppedReels,
+  index: ReelIndex,
   value: DieValue | null,
 ): StoppedReels {
-  if (reelIndex === 0) return [value, stoppedReels[1], stoppedReels[2]];
-  if (reelIndex === 1) return [stoppedReels[0], value, stoppedReels[2]];
-  return [stoppedReels[0], stoppedReels[1], value];
+  if (index === 0) return [value, stopped[1], stopped[2]];
+  if (index === 1) return [stopped[0], value, stopped[2]];
+  return [stopped[0], stopped[1], value];
+}
+
+function alignPlannedToStopOrder(roll: DiceRoll, stopOrder: readonly ReelIndex[]): DiceRoll {
+  const ordered: DieValue[] = [];
+  for (const idx of stopOrder) ordered.push(roll[idx]);
+  for (const idx of ALL_REEL_INDICES) {
+    if (!stopOrder.includes(idx)) ordered.push(roll[idx]);
+  }
+  return [ordered[0] ?? roll[0], ordered[1] ?? roll[1], ordered[2] ?? roll[2]];
 }
 
 function applyCutinCheck(
   timing: CutinTiming,
   stoppedReels: StoppedReels,
-  plannedSequence: DiceRoll,
+  planned: DiceRoll,
   prev: CutinSnapshot,
   emittedCues: PresentationCue[],
   rng: Rng,
@@ -143,29 +162,27 @@ function applyCutinCheck(
   const cutin = rollCutinForTiming(
     timing,
     stoppedReels,
-    evaluateHand(plannedSequence),
+    evaluateHand(planned),
     prev.activeCutins,
     rng,
   );
-  if (cutin === null) {
-    return { activeCutins: prev.activeCutins, latestCutin: prev.latestCutin };
-  }
+  if (cutin === null) return { activeCutins: prev.activeCutins, latestCutin: prev.latestCutin };
   emittedCues.push({ type: "CUT_IN", ...cutin });
   return { activeCutins: [...prev.activeCutins, cutin.kind], latestCutin: cutin };
 }
 
 function tryRerollInternalDice(
-  stoppedSequence: readonly DieValue[],
+  stoppedReels: StoppedReels,
+  stopOrder: readonly ReelIndex[],
   activeCutins: readonly CutinKind[],
-  mode: RerollConstraintMode,
   rng: Rng = Math.random,
 ): DiceRoll | null {
-  const fixed = mode === "override_stopped" ? [] : stoppedSequence;
-  const stopped: StoppedReels = [fixed[0] ?? null, fixed[1] ?? null, fixed[2] ?? null];
-  const compatible = enumeratePossibleRolls(stopped).filter((roll) =>
+  const compatible = enumeratePossibleRolls(stoppedReels).filter((roll) =>
     satisfiesAllCutinPromises(evaluateHand(roll), activeCutins),
   );
-  return compatible.length === 0 ? null : pickBayesianCompatibleRoll(compatible, activeCutins, rng);
+  if (compatible.length === 0) return null;
+  const picked = pickBayesianCompatibleRoll(compatible, activeCutins, rng);
+  return alignPlannedToStopOrder(picked, stopOrder);
 }
 
 export function resolveVitaTarget(
@@ -176,7 +193,6 @@ export function resolveVitaTarget(
   const [d0, d1] = firstTwo;
   const reach = detectReach(d0, d1);
   const hasGuaranteedPositive = activeCutins.some((kind) => kind === "red" || kind === "rainbow");
-
   if (reach === "HIFUMI" && !hasGuaranteedPositive) {
     return { mode: "avoid", faces: [(6 - d0 - d1) as DieValue], reach };
   }
@@ -185,16 +201,15 @@ export function resolveVitaTarget(
   if (reach === "SHIGORO") return { mode: "hit", faces: [(15 - d0 - d1) as DieValue], reach };
 
   const latestKind = activeCutins[activeCutins.length - 1];
-  if (latestKind === undefined || CUTIN_DEFINITIONS[latestKind].track !== "positive") {
-    return null;
-  }
+  if (latestKind === undefined || CUTIN_DEFINITIONS[latestKind].track !== "positive") return null;
 
   const faces = ALL_DIE_VALUES.filter((face) => {
     const hand = evaluateHand([d0, d1, face]);
     return hand.rank >= 11 && satisfiesAllCutinPromises(hand, activeCutins);
   });
-  if (faces.length === 0 || faces.length === ALL_DIE_VALUES.length) return null;
-  return { mode: "hit", faces, reach };
+  return faces.length === 0 || faces.length === ALL_DIE_VALUES.length
+    ? null
+    : { mode: "hit", faces, reach };
 }
 
 export function evaluateVitaMissed(target: VitaTargetSpec, actualFace: DieValue): boolean {
@@ -215,22 +230,37 @@ function handleSpinStart(rng: Rng): SlotSpinTransitionResult {
     emittedCues,
     rng,
   );
-
   return {
     state: {
+      ...INITIAL_SLOT_SPIN_STATE,
       phase: "spinning",
       plannedSequence,
       stoppedReels,
-      stopOrder: [],
       ...cutin,
-      reach: "NONE",
-      vita: createInactiveVitaState(),
-      finalDice: null,
-      finalHand: null,
       cues: emittedCues,
     },
     emittedCues,
   };
+}
+
+function advanceEarlyStop(
+  state: SlotSpinState,
+  reelIndex: ReelIndex,
+  stopOrderIndex: 0 | 1,
+  value: DieValue,
+  rerollRate: number,
+  timing: CutinTiming,
+  rng: Rng,
+) {
+  const stoppedReels = setStoppedReel(state.stoppedReels, reelIndex, value);
+  const stopOrder: readonly ReelIndex[] = [...state.stopOrder, reelIndex];
+  const emittedCues: PresentationCue[] = [{ type: "REEL_STOP", reelIndex, value, stopOrderIndex }];
+  const plannedSequence = shouldTriggerRate(rerollRate, rng)
+    ? (tryRerollInternalDice(stoppedReels, stopOrder, state.activeCutins, rng) ??
+      state.plannedSequence)
+    : state.plannedSequence;
+  const cutin = applyCutinCheck(timing, stoppedReels, plannedSequence, state, emittedCues, rng);
+  return { stoppedReels, stopOrder, plannedSequence, cutin, emittedCues };
 }
 
 function handleFirstStop(
@@ -239,63 +269,50 @@ function handleFirstStop(
   config: SlotSpinConfig,
   rng: Rng,
 ): SlotSpinTransitionResult {
-  if (reelIndex === 2 || state.stoppedReels[reelIndex] !== null) return noOp(state);
-
-  const value = state.plannedSequence[0];
-  const nextStoppedReels = setStoppedReel(state.stoppedReels, reelIndex, value);
-  const emittedCues: PresentationCue[] = [
-    { type: "REEL_STOP", reelIndex, value, stopOrderIndex: 0 },
-  ];
-
-  const rerollRate = config.firstStopRerollRate ?? DEFAULT_FIRST_STOP_REROLL_RATE;
-  const nextPlanned = shouldTriggerRate(rerollRate, rng)
-    ? (tryRerollInternalDice([value], state.activeCutins, "preserve_stopped", rng) ??
-      state.plannedSequence)
-    : state.plannedSequence;
-
-  const cutin = applyCutinCheck(
-    "after_first_stop",
-    nextStoppedReels,
-    nextPlanned,
+  if (state.stoppedReels[reelIndex] !== null) return noOp(state);
+  const step = advanceEarlyStop(
     state,
-    emittedCues,
+    reelIndex,
+    0,
+    state.plannedSequence[0],
+    config.firstStopRerollRate ?? DEFAULT_REROLL_RATE,
+    "after_first_stop",
     rng,
   );
-
   return {
     state: {
       ...state,
-      plannedSequence: nextPlanned,
-      stoppedReels: nextStoppedReels,
-      stopOrder: [reelIndex],
-      ...cutin,
-      cues: [...state.cues, ...emittedCues],
+      plannedSequence: step.plannedSequence,
+      stoppedReels: step.stoppedReels,
+      stopOrder: step.stopOrder,
+      ...step.cutin,
+      cues: [...state.cues, ...step.emittedCues],
     },
-    emittedCues,
+    emittedCues: step.emittedCues,
   };
 }
 
 function maybeActivateVita(
   firstTwo: readonly [DieValue, DieValue],
   plannedThird: DieValue,
+  reach: ReachType,
   cutin: CutinSnapshot,
   config: SlotSpinConfig,
   emittedCues: PresentationCue[],
   rng: Rng,
 ): SlotVitaState {
-  const target = resolveVitaTarget(firstTwo, plannedThird, cutin.activeCutins);
-  if (!config.allowVita || target === null || !shouldTriggerRate(config.vitaTriggerRate, rng)) {
-    return createInactiveVitaState();
+  if (!config.allowVita || !shouldTriggerRate(clampVitaTriggerRate(config.vitaTriggerRate), rng)) {
+    return INACTIVE_VITA_STATE;
   }
-
+  const target = resolveVitaTarget(firstTwo, plannedThird, cutin.activeCutins);
   const cutinKind = cutin.latestCutin?.kind ?? null;
   const msPerFace = resolveVitaSpinMsPerFace(cutinKind, rng);
   emittedCues.push({
     type: "VITA_CHANCE",
-    reach: target.reach,
+    reach: target?.reach ?? reach,
     msPerFace,
-    mode: target.mode,
-    targetFaces: target.faces,
+    mode: target?.mode ?? "hit",
+    targetFaces: target?.faces ?? [],
     cutinKind,
   });
   return { active: true, msPerFace, target, missed: false };
@@ -307,57 +324,45 @@ function handleSecondStop(
   config: SlotSpinConfig,
   rng: Rng,
 ): SlotSpinTransitionResult {
-  if (reelIndex === 2 || state.stoppedReels[reelIndex] !== null) return noOp(state);
-
-  const [firstValue, secondValue] = state.plannedSequence;
-  const nextStoppedReels = setStoppedReel(state.stoppedReels, reelIndex, secondValue);
-  const emittedCues: PresentationCue[] = [
-    { type: "REEL_STOP", reelIndex, value: secondValue, stopOrderIndex: 1 },
-  ];
-
-  const rerollRate = config.secondStopRerollRate ?? DEFAULT_SECOND_STOP_REROLL_RATE;
-  const nextPlanned = shouldTriggerRate(rerollRate, rng)
-    ? (tryRerollInternalDice(
-        [firstValue, secondValue],
-        state.activeCutins,
-        "preserve_stopped",
-        rng,
-      ) ?? state.plannedSequence)
-    : state.plannedSequence;
-
-  const cutin = applyCutinCheck(
-    "after_second_stop",
-    nextStoppedReels,
-    nextPlanned,
+  if (state.stoppedReels[reelIndex] !== null) return noOp(state);
+  const firstIndex = state.stopOrder[0];
+  const firstValue =
+    firstIndex !== undefined
+      ? (state.stoppedReels[firstIndex] ?? state.plannedSequence[0])
+      : state.plannedSequence[0];
+  const secondValue = state.plannedSequence[1];
+  const step = advanceEarlyStop(
     state,
-    emittedCues,
+    reelIndex,
+    1,
+    secondValue,
+    config.secondStopRerollRate ?? DEFAULT_REROLL_RATE,
+    "after_second_stop",
     rng,
   );
-
   const reach = detectReach(firstValue, secondValue);
-  if (reach !== "NONE") emittedCues.push({ type: "REACH_ALERT", reach });
-
-  const nextVita = maybeActivateVita(
+  if (reach !== "NONE") step.emittedCues.push({ type: "REACH_ALERT", reach });
+  const vita = maybeActivateVita(
     [firstValue, secondValue],
-    nextPlanned[2],
-    cutin,
+    step.plannedSequence[2],
+    reach,
+    step.cutin,
     config,
-    emittedCues,
+    step.emittedCues,
     rng,
   );
-
   return {
     state: {
       ...state,
-      plannedSequence: nextPlanned,
-      stoppedReels: nextStoppedReels,
-      stopOrder: [...state.stopOrder, reelIndex],
-      ...cutin,
+      plannedSequence: step.plannedSequence,
+      stoppedReels: step.stoppedReels,
+      stopOrder: step.stopOrder,
+      ...step.cutin,
       reach,
-      vita: nextVita,
-      cues: [...state.cues, ...emittedCues],
+      vita,
+      cues: [...state.cues, ...step.emittedCues],
     },
-    emittedCues,
+    emittedCues: step.emittedCues,
   };
 }
 
@@ -367,7 +372,6 @@ function handleThirdStop(
   observedFace: DieValue | undefined,
 ): SlotSpinTransitionResult {
   if (state.stoppedReels[reelIndex] !== null) return noOp(state);
-
   const actualFace = state.vita.active
     ? (observedFace ?? state.plannedSequence[2])
     : state.plannedSequence[2];
@@ -381,12 +385,10 @@ function handleThirdStop(
   const emittedCues: PresentationCue[] = [
     { type: "REEL_STOP", reelIndex, value: actualFace, stopOrderIndex: 2 },
   ];
-
   const missed =
     state.vita.active && state.vita.target !== null
       ? evaluateVitaMissed(state.vita.target, actualFace)
       : false;
-
   if (missed && state.vita.target !== null) {
     emittedCues.push({
       type: "VITA_MISS",
@@ -397,7 +399,6 @@ function handleThirdStop(
   }
   if (finalHand.kind === "PINZORO") emittedCues.push({ type: "FREEZE" });
   emittedCues.push({ type: "HAND_BANNER", hand: finalHand });
-
   return {
     state: {
       ...state,
@@ -421,7 +422,6 @@ function handleReelRespin(
   rng: Rng,
 ): SlotSpinTransitionResult {
   if (state.phase === "idle" || reelIndices.length === 0) return noOp(state);
-
   const uniqueIndices = Array.from(new Set(reelIndices));
   const effectiveIndices =
     mode === "override_stopped"
@@ -432,28 +432,29 @@ function handleReelRespin(
   const unlockSet = new Set<ReelIndex>(effectiveIndices);
   let nextStoppedReels = state.stoppedReels;
   let nextStopOrder = state.stopOrder;
-
   if (mode === "override_stopped") {
-    for (const idx of effectiveIndices) {
+    for (const idx of effectiveIndices)
       nextStoppedReels = setStoppedReel(nextStoppedReels, idx, null);
-    }
     nextStopOrder = state.stopOrder.filter((idx) => !unlockSet.has(idx));
   }
+
+  const nextPlanned = tryRerollInternalDice(
+    nextStoppedReels,
+    nextStopOrder,
+    state.activeCutins,
+    rng,
+  );
+  if (nextPlanned === null) return noOp(state);
 
   const fixed = nextStopOrder
     .map((idx) => nextStoppedReels[idx])
     .filter((val): val is DieValue => val !== null);
-
-  const nextPlanned = tryRerollInternalDice(fixed, state.activeCutins, "preserve_stopped", rng);
-  if (nextPlanned === null) return noOp(state);
   const reach: ReachType =
     fixed[0] !== undefined && fixed[1] !== undefined ? detectReach(fixed[0], fixed[1]) : "NONE";
-
   const isCompleted = nextStopOrder.length === 3;
   const emittedCues: PresentationCue[] = [
     { type: "REEL_RESPIN", reelIndices: effectiveIndices, reason, nextPlannedDice: nextPlanned },
   ];
-
   return {
     state: {
       ...state,
@@ -462,7 +463,7 @@ function handleReelRespin(
       stoppedReels: nextStoppedReels,
       stopOrder: nextStopOrder,
       reach,
-      vita: isCompleted ? state.vita : createInactiveVitaState(),
+      vita: isCompleted ? state.vita : INACTIVE_VITA_STATE,
       finalDice: isCompleted ? state.finalDice : null,
       finalHand: isCompleted ? state.finalHand : null,
       cues: [...state.cues, ...emittedCues],
@@ -477,12 +478,10 @@ export function transitionSlotSpin(
   config: SlotSpinConfig,
   rng: Rng = Math.random,
 ): SlotSpinTransitionResult {
-  if (event.type === "SPIN_START") {
+  if (event.type === "SPIN_START")
     return state.phase === "spinning" ? noOp(state) : handleSpinStart(rng);
-  }
-  if (event.type === "REEL_RESPIN") {
+  if (event.type === "REEL_RESPIN")
     return handleReelRespin(state, event.reelIndices, event.reason, event.mode, rng);
-  }
   if (state.phase !== "spinning") return noOp(state);
   if (state.stopOrder.length === 0) return handleFirstStop(state, event.reelIndex, config, rng);
   if (state.stopOrder.length === 1) return handleSecondStop(state, event.reelIndex, config, rng);

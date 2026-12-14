@@ -18,6 +18,7 @@ import {
   type CutinKind,
   DEFAULT_VITA_MS_PER_FACE,
   NORMAL_REEL_MS_PER_FACE,
+  VITA_SYMBOLS_PER_SEC,
 } from "@/domain/games/chinchiro/cutin.data";
 import { type DiceRoll, type DieValue, evaluateHand } from "@/domain/games/chinchiro/rules";
 
@@ -38,7 +39,8 @@ describe("cutin.data definitions and repertoires", () => {
     expect(CUTIN_KINDS).toHaveLength(11);
     expect(CUTIN_INPUT_GUARD_MS).toBe(350);
     expect(NORMAL_REEL_MS_PER_FACE).toBe(75);
-    expect(DEFAULT_VITA_MS_PER_FACE).toBe(135);
+    expect(VITA_SYMBOLS_PER_SEC).toBe(7.0);
+    expect(DEFAULT_VITA_MS_PER_FACE).toBe(143);
 
     for (const kind of CUTIN_KINDS) {
       const def = CUTIN_DEFINITIONS[kind];
