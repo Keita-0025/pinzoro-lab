@@ -1,0 +1,290 @@
+import { Canvas, Group, Picture } from "@shopify/react-native-skia";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type LayoutChangeEvent, StyleSheet, Text, View } from "react-native";
+import {
+  useDerivedValue,
+  useFrameCallback,
+  useReducedMotion,
+  useSharedValue,
+} from "react-native-reanimated";
+import {
+  createBetShow,
+  evaluateShowPlaybackTime,
+  formatBetChipBreakdown,
+  pickNextThrowStyle,
+} from "@/domain/chips/betMotion";
+import {
+  BET_AMOUNTS,
+  STAGE_LOGICAL_WIDTH,
+  type StageModeId,
+  type ThrowStyleId,
+} from "@/domain/chips/betMotion.data";
+import type { BetShow } from "@/domain/chips/betShowBuilder";
+import { BetDeckControls } from "./BetDeckControls";
+import { createBackdropPicture } from "./drawBackdropSkia";
+import { createRackChipPicture } from "./drawChipSkia";
+import { createShowFramePicture } from "./drawShowEffectsSkia";
+import { TIER_LOOKS } from "./palette.data";
+import { getSharedCasinoSkiaFonts, getSharedChipSpadePath } from "./skiaPrimitives";
+import { CASINO_THEME } from "./theme.data";
+
+export interface BetTableStageProps {
+  readonly initialAmount?: number;
+  readonly startWithOpening?: boolean;
+  readonly playerBadge?: string;
+  readonly playerName?: string;
+  readonly playerChips?: number;
+  readonly confirmButtonLabel?: string;
+  readonly onAmountChange?: (amount: number) => void;
+  readonly onConfirmBet?: (amount: number) => void;
+  readonly quickStartLabel?: string;
+  readonly onQuickStart?: () => void;
+}
+
+function resolveInitialBetAmount(candidate: number | undefined): number {
+  if (candidate !== undefined && candidate > 0) {
+    return candidate;
+  }
+  return 5000;
+}
+
+export function BetTableStage({
+  initialAmount,
+  startWithOpening = false,
+  playerBadge,
+  playerName,
+  playerChips,
+  confirmButtonLabel,
+  onAmountChange,
+  onConfirmBet,
+  quickStartLabel,
+  onQuickStart,
+}: BetTableStageProps) {
+  const reducedMotion = useReducedMotion();
+  const resolvedInitial = resolveInitialBetAmount(initialAmount);
+  const styleBagsRef = useRef<Map<number, ThrowStyleId[]>>(new Map());
+  const [stageWidth, setStageWidth] = useState(340);
+
+  const [amount, setAmount] = useState<number>(resolvedInitial);
+  const [mode, setMode] = useState<StageModeId>(startWithOpening ? "opening" : "stack");
+  const [show, setShow] = useState<BetShow>(() =>
+    createBetShow(resolvedInitial, startWithOpening ? "opening" : "stack"),
+  );
+
+  const isCompactStage = stageWidth <= 580;
+  const stageAspectRatio = isCompactStage ? 800 / 680 : 800 / 540;
+  const stageLogicalHeight = isCompactStage ? 680 : 540;
+  const viewHeight = Math.max(1, Math.round(stageWidth / stageAspectRatio));
+  const canvasScale = stageWidth / STAGE_LOGICAL_WIDTH;
+
+  const fonts = useMemo(() => getSharedCasinoSkiaFonts(), []);
+  const spadePath = useMemo(() => getSharedChipSpadePath(), []);
+
+  const rackPictures = useMemo(
+    () =>
+      BET_AMOUNTS.map((value) => ({
+        value,
+        picture: createRackChipPicture(value, fonts, spadePath),
+      })),
+    [fonts, spadePath],
+  );
+
+  const backdropPicture = useMemo(
+    () => createBackdropPicture(amount, stageLogicalHeight, fonts),
+    [amount, stageLogicalHeight, fonts],
+  );
+
+  const breakdownLabel = useMemo(
+    () => formatBetChipBreakdown(show.bodies.flatMap((body) => body.ids)),
+    [show],
+  );
+
+  const showShared = useSharedValue<BetShow>(show);
+  const breakdownShared = useSharedValue<string>(breakdownLabel);
+  const stageHeightShared = useSharedValue<number>(stageLogicalHeight);
+  const elapsedSecShared = useSharedValue<number>(0);
+  const speedShared = useSharedValue<number>(1);
+  const playbackSecShared = useSharedValue<number>(
+    startWithOpening || reducedMotion ? show.lengthSec + 1 : 0,
+  );
+  const isPlayingShared = useSharedValue<boolean>(!(startWithOpening || reducedMotion));
+
+  const startPlayback = useCallback(
+    (nextShow: BetShow, speed: number, snapToEnd: boolean) => {
+      showShared.value = nextShow;
+      breakdownShared.value = formatBetChipBreakdown(nextShow.bodies.flatMap((body) => body.ids));
+      speedShared.value = speed;
+      elapsedSecShared.value = 0;
+      if (snapToEnd || reducedMotion) {
+        playbackSecShared.value = nextShow.lengthSec + 1;
+        isPlayingShared.value = false;
+        return;
+      }
+      playbackSecShared.value = 0;
+      isPlayingShared.value = true;
+    },
+    [
+      breakdownShared,
+      elapsedSecShared,
+      isPlayingShared,
+      playbackSecShared,
+      reducedMotion,
+      showShared,
+      speedShared,
+    ],
+  );
+
+  useEffect(() => {
+    stageHeightShared.value = stageLogicalHeight;
+  }, [stageHeightShared, stageLogicalHeight]);
+
+  useFrameCallback((frameInfo) => {
+    if (!isPlayingShared.value) return;
+    const deltaMs = frameInfo.timeSincePreviousFrame ?? 16.67;
+    const deltaSec = Math.min(0.034, Math.max(0, deltaMs * 0.001));
+    elapsedSecShared.value += deltaSec;
+    const currentShow = showShared.value;
+    const nextTime = evaluateShowPlaybackTime(
+      elapsedSecShared.value,
+      currentShow.endSec,
+      speedShared.value,
+    );
+    playbackSecShared.value = nextTime;
+    if (nextTime >= currentShow.lengthSec) {
+      isPlayingShared.value = false;
+    }
+  });
+
+  const dynamicFramePicture = useDerivedValue(() => {
+    return createShowFramePicture(
+      showShared.value,
+      playbackSecShared.value,
+      stageHeightShared.value,
+      breakdownShared.value,
+      fonts,
+      spadePath,
+    );
+  }, [fonts, spadePath]);
+
+  const triggerThrow = useCallback(
+    (nextAmount: number, chosenStyle?: ThrowStyleId) => {
+      const nextStyle = chosenStyle ?? pickNextThrowStyle(nextAmount, mode, styleBagsRef.current);
+      const nextShow = createBetShow(nextAmount, nextStyle);
+      setAmount(nextAmount);
+      setMode(nextStyle);
+      setShow(nextShow);
+      onAmountChange?.(nextAmount);
+      startPlayback(nextShow, 1, false);
+    },
+    [mode, onAmountChange, startPlayback],
+  );
+
+  const handleSlowReplay = useCallback(() => {
+    if (mode === "opening" || reducedMotion) return;
+    startPlayback(show, 0.35, false);
+  }, [mode, reducedMotion, show, startPlayback]);
+
+  const handleStageLayout = useCallback((event: LayoutChangeEvent) => {
+    const measured = Math.round(event.nativeEvent.layout.width);
+    if (measured > 0) {
+      setStageWidth(measured);
+    }
+  }, []);
+
+  return (
+    <View style={styles.salon} onLayout={handleStageLayout}>
+      {playerName && (
+        <View style={styles.playerStrip}>
+          <View style={styles.playerStripLeft}>
+            {playerBadge && <Text style={styles.playerBadge}>{playerBadge}</Text>}
+            <Text style={styles.playerName}>{playerName} のBET</Text>
+          </View>
+          {playerChips !== undefined && (
+            <Text style={styles.playerChipsText}>
+              所持 {playerChips.toLocaleString("en-US")} CHIPS
+            </Text>
+          )}
+        </View>
+      )}
+
+      <View style={[styles.stageFrame, { height: viewHeight }]}>
+        <Canvas style={{ width: stageWidth, height: viewHeight }}>
+          <Group transform={[{ scale: canvasScale }]}>
+            <Picture picture={backdropPicture} />
+            <Picture picture={dynamicFramePicture} />
+          </Group>
+        </Canvas>
+      </View>
+
+      <BetDeckControls
+        amount={amount}
+        mode={mode}
+        tierLook={TIER_LOOKS[show.tier]}
+        stageWidth={stageWidth}
+        isSlowDisabled={mode === "opening" || reducedMotion}
+        rackPictures={rackPictures}
+        onSelectAmount={(value) => triggerThrow(value)}
+        onSelectStyle={(styleId) => triggerThrow(amount, styleId)}
+        onReplayRandom={() => triggerThrow(amount)}
+        onSlowReplay={handleSlowReplay}
+        confirmButtonLabel={confirmButtonLabel}
+        onConfirmBet={onConfirmBet}
+        quickStartLabel={quickStartLabel}
+        onQuickStart={onQuickStart}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  salon: {
+    borderRadius: 16,
+    overflow: "hidden",
+    backgroundColor: "#1e0c14",
+    borderWidth: 1,
+    borderColor: CASINO_THEME.goldBorder,
+  },
+  playerStrip: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    backgroundColor: "#14090e",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: "rgba(235, 197, 139, 0.2)",
+  },
+  playerStripLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  playerBadge: {
+    backgroundColor: CASINO_THEME.wineFelt,
+    color: CASINO_THEME.goldPrimary,
+    borderWidth: 1,
+    borderColor: CASINO_THEME.goldBorder,
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    fontSize: 11,
+    fontWeight: "800",
+    overflow: "hidden",
+  },
+  playerName: {
+    color: CASINO_THEME.ivoryText,
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  playerChipsText: {
+    color: CASINO_THEME.goldPrimary,
+    fontSize: 12,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  stageFrame: {
+    width: "100%",
+    overflow: "hidden",
+    backgroundColor: "#060312",
+  },
+});
