@@ -41,6 +41,8 @@ jobs:
       needs_android_build: ${{ steps.fingerprint.outputs.needs_android_build }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -79,7 +81,7 @@ jobs:
             RELEASE_ERR_FILE="${RUNNER_TEMP}/gh-release-view.err"
             if RELEASE_JSON=$(gh release view "$ANDROID_TAG" --json assets,url 2>"$RELEASE_ERR_FILE"); then
               RELEASE_URL=$(printf '%s' "$RELEASE_JSON" | jq -r '.url // ""')
-              HAS_APK=$(printf '%s' "$RELEASE_JSON" | jq -r '[.assets[]?.name | select(endswith(".apk"))] | length > 0')
+              HAS_APK=$(printf '%s' "$RELEASE_JSON" | jq -r '[.assets[]? | select(.name == "pinzoro-lab-preview.apk" and .state == "uploaded" and ((.size // 0) > 0))] | length > 0')
             else
               ERR_MSG=$(cat "$RELEASE_ERR_FILE")
               if printf '%s' "$ERR_MSG" | grep -qi "release not found"; then
@@ -138,6 +140,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
