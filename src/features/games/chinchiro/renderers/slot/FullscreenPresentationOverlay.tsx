@@ -1,0 +1,142 @@
+import type { ReactNode } from "react";
+import { useCallback, useEffect, useRef } from "react";
+import { Modal, Pressable, StyleSheet } from "react-native";
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
+import { CUTIN_INPUT_GUARD_MS } from "@/domain/games/chinchiro/cutin.data";
+
+type FullscreenPresentationMode = "cutin" | "freeze";
+
+interface FullscreenPresentationOverlayProps {
+  readonly visible: boolean;
+  readonly mode: FullscreenPresentationMode;
+  readonly durationMs: number;
+  readonly presentationKey: number;
+  readonly inputGuardMs?: number;
+  readonly allowSkip?: boolean;
+  readonly onDismiss: () => void;
+  readonly accessibilityLabel: string;
+  readonly children: ReactNode;
+}
+
+export function FullscreenPresentationOverlay({
+  visible,
+  mode,
+  durationMs,
+  presentationKey,
+  inputGuardMs = CUTIN_INPUT_GUARD_MS,
+  allowSkip,
+  onDismiss,
+  accessibilityLabel,
+  children,
+}: FullscreenPresentationOverlayProps) {
+  const reducedMotion = useReducedMotion();
+  const effectiveAllowSkip = allowSkip ?? mode === "cutin";
+  const guardElapsedRef = useRef(false);
+  const dismissedRef = useRef(false);
+  const onDismissRef = useRef(onDismiss);
+  const opacityShared = useSharedValue(0);
+
+  onDismissRef.current = onDismiss;
+
+  const finishOnce = useCallback(() => {
+    if (dismissedRef.current) return;
+    dismissedRef.current = true;
+    onDismissRef.current();
+  }, []);
+
+  useEffect(() => {
+    void presentationKey;
+    if (!visible) {
+      guardElapsedRef.current = false;
+      dismissedRef.current = false;
+      opacityShared.value = 0;
+      return;
+    }
+
+    guardElapsedRef.current = inputGuardMs <= 0;
+    dismissedRef.current = false;
+    opacityShared.value = reducedMotion ? 1 : 0;
+    if (!reducedMotion) {
+      opacityShared.value = withTiming(1, { duration: 110 });
+    }
+
+    const guardTimer =
+      inputGuardMs > 0
+        ? setTimeout(() => {
+            guardElapsedRef.current = true;
+          }, inputGuardMs)
+        : null;
+
+    const autoDismissTimer = setTimeout(
+      () => {
+        finishOnce();
+      },
+      Math.max(100, durationMs),
+    );
+
+    return () => {
+      if (guardTimer !== null) {
+        clearTimeout(guardTimer);
+      }
+      clearTimeout(autoDismissTimer);
+    };
+  }, [
+    durationMs,
+    finishOnce,
+    inputGuardMs,
+    opacityShared,
+    presentationKey,
+    reducedMotion,
+    visible,
+  ]);
+
+  const handleSkipRequest = useCallback(() => {
+    if (!effectiveAllowSkip || !guardElapsedRef.current) return;
+    finishOnce();
+  }, [effectiveAllowSkip, finishOnce]);
+
+  const containerStyle = useAnimatedStyle(() => ({
+    opacity: opacityShared.value,
+  }));
+
+  if (!visible) return null;
+
+  return (
+    <Modal
+      animationType="none"
+      onRequestClose={handleSkipRequest}
+      presentationStyle="overFullScreen"
+      statusBarTranslucent
+      transparent
+      visible={visible}
+    >
+      <Animated.View style={[styles.root, containerStyle]}>
+        <Pressable
+          accessibilityHint={
+            effectiveAllowSkip ? "タップすると演出をスキップします" : "演出の終了を待っています"
+          }
+          accessibilityLabel={accessibilityLabel}
+          accessibilityRole="button"
+          onPress={handleSkipRequest}
+          style={styles.pressable}
+        >
+          {children}
+        </Pressable>
+      </Animated.View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  pressable: {
+    flex: 1,
+  },
+});

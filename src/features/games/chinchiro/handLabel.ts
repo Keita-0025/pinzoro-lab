@@ -1,4 +1,3 @@
-import type { ReachType } from "@/domain/games/chinchiro/probability";
 import type { ChinchiroHand, DieValue } from "@/domain/games/chinchiro/rules";
 
 const DIE_SYMBOLS: Record<DieValue, string> = {
@@ -46,17 +45,4 @@ export function getHandAccentColor(hand: ChinchiroHand): string {
     case "HIFUMI":
       return "#F87171";
   }
-}
-
-export function formatReachBanner(reach: Exclude<ReachType, "NONE">, isVita: boolean): string {
-  if (reach === "HIFUMI") {
-    return isVita ? "危険！ヒフミ回避ビタ押し！" : "危険！ヒフミリーチ！";
-  }
-  if (reach === "PINZORO") {
-    return isVita ? "激アツ！ピンゾロ ビタ押しチャンス！" : "激アツ！ピンゾロリーチ！";
-  }
-  if (reach === "ARASHI") {
-    return isVita ? "アツい！アラシ ビタ押しチャンス！" : "アラシリーチ！";
-  }
-  return isVita ? "シゴロ ビタ押しチャンス！" : "シゴロリーチ！";
 }

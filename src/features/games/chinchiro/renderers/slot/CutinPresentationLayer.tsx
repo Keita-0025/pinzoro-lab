@@ -1,0 +1,212 @@
+import { useEffect } from "react";
+import { Platform, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from "react-native-reanimated";
+import { CUTIN_INPUT_GUARD_MS, type CutinKind } from "@/domain/games/chinchiro/cutin.data";
+import { CutinSkiaBackdrop } from "@/features/games/chinchiro/renderers/slot/CutinSkiaBackdrop";
+import {
+  CUTIN_VISUAL_SPECS,
+  type CutinVisualSpec,
+} from "@/features/games/chinchiro/renderers/slot/cutinVisuals.data";
+import { FullscreenPresentationOverlay } from "@/features/games/chinchiro/renderers/slot/FullscreenPresentationOverlay";
+import { playCutinHaptic } from "@/infrastructure/device/haptics";
+
+export interface ActiveCutinPresentation {
+  readonly id: number;
+  readonly kind: CutinKind;
+  readonly message: string;
+  readonly durationMs: number;
+}
+
+interface CutinPresentationLayerProps {
+  readonly cutin: ActiveCutinPresentation | null;
+  readonly onDismiss: () => void;
+}
+
+function resolveCutinFontFamily(kind: "mincho" | "gothic"): string | undefined {
+  if (kind === "mincho") {
+    return Platform.select({ ios: "Hiragino Mincho ProN", default: "serif" });
+  }
+  return Platform.select({ ios: "Hiragino Sans", default: "sans-serif" });
+}
+
+interface CutinTypographyStageProps {
+  readonly message: string;
+  readonly spec: CutinVisualSpec;
+  readonly presentationKey: number;
+  readonly reducedMotion: boolean;
+}
+
+function CutinTypographyStage({
+  message,
+  spec,
+  presentationKey,
+  reducedMotion,
+}: CutinTypographyStageProps) {
+  const scaleShared = useSharedValue(1);
+  const translateXShared = useSharedValue(0);
+  const opacityShared = useSharedValue(1);
+
+  useEffect(() => {
+    void presentationKey;
+    if (reducedMotion) {
+      scaleShared.value = 1;
+      translateXShared.value = 0;
+      opacityShared.value = 1;
+      return;
+    }
+
+    scaleShared.value = 0.88;
+    opacityShared.value = 0;
+    translateXShared.value = 0;
+
+    opacityShared.value = withTiming(1, { duration: 130, easing: Easing.out(Easing.cubic) });
+    scaleShared.value = withSequence(
+      withTiming(1.04, { duration: 150, easing: Easing.out(Easing.cubic) }),
+      withTiming(1, { duration: 160, easing: Easing.out(Easing.quad) }),
+    );
+
+    if (spec.isGlitch) {
+      translateXShared.value = withRepeat(
+        withSequence(
+          withTiming(-5, { duration: 36 }),
+          withTiming(6, { duration: 36 }),
+          withTiming(-3, { duration: 32 }),
+          withTiming(0, { duration: 120 }),
+        ),
+        -1,
+        false,
+      );
+    } else if (spec.isBloodPulse) {
+      scaleShared.value = withSequence(
+        withTiming(1.06, { duration: 150 }),
+        withRepeat(
+          withSequence(withTiming(0.98, { duration: 200 }), withTiming(1.03, { duration: 200 })),
+          -1,
+          true,
+        ),
+      );
+    }
+  }, [
+    opacityShared,
+    presentationKey,
+    reducedMotion,
+    scaleShared,
+    spec.isBloodPulse,
+    spec.isGlitch,
+    translateXShared,
+  ]);
+
+  const animatedTextStyle = useAnimatedStyle(() => ({
+    opacity: opacityShared.value,
+    transform: [{ translateX: translateXShared.value }, { scale: scaleShared.value }],
+  }));
+
+  const isVip = spec.stageMode === "fullscreen_vip";
+  const fontFamily = resolveCutinFontFamily(spec.typography.fontFamilyKind);
+
+  return (
+    <View
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, styles.textOverlay, isVip && styles.vipTextOverlay]}
+    >
+      <Animated.View style={[styles.textFrame, animatedTextStyle]}>
+        <Text
+          adjustsFontSizeToFit
+          minimumFontScale={0.72}
+          numberOfLines={2}
+          style={[
+            styles.mainMessage,
+            {
+              color: spec.typography.textColor,
+              fontFamily,
+              fontSize: spec.typography.fontSize,
+              fontStyle: spec.typography.fontStyle,
+              fontWeight: spec.typography.fontWeight,
+              letterSpacing: spec.typography.letterSpacing,
+              textShadowColor: spec.typography.glowColor,
+              textShadowRadius: spec.typography.glowRadius,
+            },
+          ]}
+        >
+          {message}
+        </Text>
+      </Animated.View>
+    </View>
+  );
+}
+
+export function CutinPresentationLayer({ cutin, onDismiss }: CutinPresentationLayerProps) {
+  const { width, height } = useWindowDimensions();
+  const reducedMotion = useReducedMotion();
+
+  useEffect(() => {
+    if (!cutin) return;
+    return playCutinHaptic(cutin.kind);
+  }, [cutin]);
+
+  if (!cutin) return null;
+
+  const spec = CUTIN_VISUAL_SPECS[cutin.kind];
+
+  return (
+    <FullscreenPresentationOverlay
+      accessibilityLabel={`カットイン演出: ${cutin.message}`}
+      allowSkip
+      durationMs={cutin.durationMs}
+      inputGuardMs={CUTIN_INPUT_GUARD_MS}
+      mode="cutin"
+      onDismiss={onDismiss}
+      presentationKey={cutin.id}
+      visible
+    >
+      <View style={styles.stage}>
+        <CutinSkiaBackdrop
+          durationMs={cutin.durationMs}
+          height={height}
+          kind={cutin.kind}
+          presentationKey={cutin.id}
+          reducedMotion={reducedMotion}
+          width={width}
+        />
+        <CutinTypographyStage
+          message={cutin.message}
+          presentationKey={cutin.id}
+          reducedMotion={reducedMotion}
+          spec={spec}
+        />
+      </View>
+    </FullscreenPresentationOverlay>
+  );
+}
+
+const styles = StyleSheet.create({
+  stage: {
+    flex: 1,
+  },
+  textOverlay: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 28,
+  },
+  vipTextOverlay: {
+    justifyContent: "flex-end",
+    paddingBottom: 92,
+  },
+  textFrame: {
+    alignItems: "center",
+    justifyContent: "center",
+    maxWidth: "92%",
+  },
+  mainMessage: {
+    textAlign: "center",
+    textShadowOffset: { width: 0, height: 0 },
+  },
+});
