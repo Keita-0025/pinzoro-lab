@@ -55,7 +55,7 @@ interface SlotVitaState {
   readonly missed: boolean;
 }
 
-export interface SlotFreezeState {
+interface SlotFreezeState {
   readonly triggered: boolean;
   readonly trigger: FreezeTrigger | null;
 }

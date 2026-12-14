@@ -18,6 +18,7 @@ interface FullscreenPresentationOverlayProps {
   readonly presentationKey: number;
   readonly inputGuardMs?: number;
   readonly allowSkip?: boolean;
+  readonly fadeInMs?: number;
   readonly onDismiss: () => void;
   readonly accessibilityLabel: string;
   readonly children: ReactNode;
@@ -30,6 +31,7 @@ export function FullscreenPresentationOverlay({
   presentationKey,
   inputGuardMs = CUTIN_INPUT_GUARD_MS,
   allowSkip,
+  fadeInMs = 110,
   onDismiss,
   accessibilityLabel,
   children,
@@ -60,9 +62,10 @@ export function FullscreenPresentationOverlay({
 
     guardElapsedRef.current = inputGuardMs <= 0;
     dismissedRef.current = false;
-    opacityShared.value = reducedMotion ? 1 : 0;
-    if (!reducedMotion) {
-      opacityShared.value = withTiming(1, { duration: 110 });
+    const skipFadeIn = reducedMotion || fadeInMs <= 0;
+    opacityShared.value = skipFadeIn ? 1 : 0;
+    if (!skipFadeIn) {
+      opacityShared.value = withTiming(1, { duration: fadeInMs });
     }
 
     const guardTimer =
@@ -87,6 +90,7 @@ export function FullscreenPresentationOverlay({
     };
   }, [
     durationMs,
+    fadeInMs,
     finishOnce,
     inputGuardMs,
     opacityShared,
