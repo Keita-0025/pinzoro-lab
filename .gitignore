@@ -40,3 +40,6 @@ coverage/
 # generated native folders
 /ios
 /android
+
+.gemini/
+gemini-artifacts/
