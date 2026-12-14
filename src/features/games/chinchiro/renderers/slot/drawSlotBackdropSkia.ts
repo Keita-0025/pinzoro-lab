@@ -1,4 +1,4 @@
-import { BlendMode, type SkCanvas, Skia, type SkPicture } from "@shopify/react-native-skia";
+import { BlendMode, ClipOp, type SkCanvas, Skia } from "@shopify/react-native-skia";
 import {
   createLinearShader,
   drawGlowSkia,
@@ -78,14 +78,11 @@ function drawChampagneBubbles(
   }
 }
 
-export function drawVipLoungeBackdrop(
+export function drawVipLoungeStaticBackdrop(
   canvas: SkCanvas,
   palette: SlotPalette,
-  ambientSec: number,
-  reducedMotion: boolean,
-  kissPicture: SkPicture,
+  isVitaActive: boolean,
 ): void {
-  "worklet";
   const w = SLOT_CANVAS_WIDTH;
   const h = SLOT_CANVAS_HEIGHT;
 
@@ -104,14 +101,38 @@ export function drawVipLoungeBackdrop(
     canvas.drawRect(Skia.XYWHRect(px, 0, pleatW, h), makeFillPaint(pleatShader));
   }
 
-  drawChandelierRays(canvas, palette, ambientSec, reducedMotion);
-  drawChampagneBubbles(canvas, palette, ambientSec, reducedMotion);
-
   for (let i = 0; i < BACKGROUND_KISS_PLACEMENTS.length; i += 1) {
     const placement = BACKGROUND_KISS_PLACEMENTS[i];
     if (!placement) continue;
-    drawKissMarkPlacement(canvas, placement, kissPicture);
+    drawKissMarkPlacement(canvas, placement, isVitaActive);
   }
+}
+
+export function drawVipLoungeAmbientEffects(
+  canvas: SkCanvas,
+  palette: SlotPalette,
+  ambientSec: number,
+  reducedMotion: boolean,
+  hasTopPill: boolean,
+): void {
+  "worklet";
+  const cab = SLOT_LAYOUT.cabinet;
+  const cabRRect = Skia.RRectXY(Skia.XYWHRect(cab.x, cab.y, cab.w, cab.h), 32, 32);
+
+  canvas.save();
+  canvas.clipRRect(cabRRect, ClipOp.Difference, true);
+  if (hasTopPill) {
+    const pill = SLOT_LAYOUT.topPill;
+    const pillRRect = Skia.RRectXY(
+      Skia.XYWHRect(pill.x, pill.y, pill.w, pill.h),
+      pill.h * 0.5,
+      pill.h * 0.5,
+    );
+    canvas.clipRRect(pillRRect, ClipOp.Difference, true);
+  }
+  drawChandelierRays(canvas, palette, ambientSec, reducedMotion);
+  drawChampagneBubbles(canvas, palette, ambientSec, reducedMotion);
+  canvas.restore();
 }
 
 export function drawPinzoroFreezeOverlay(

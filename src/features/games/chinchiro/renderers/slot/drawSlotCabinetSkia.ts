@@ -28,17 +28,17 @@ import {
   SLOT_CANVAS_WIDTH,
   SLOT_LAYOUT,
 } from "@/domain/games/chinchiro/slotMotion.data";
-import {
-  drawKissMarkPlacement,
-  getSharedKissMarkPicture,
-} from "@/features/games/chinchiro/renderers/slot/drawKissMarkSkia";
+import { drawKissMarkPlacement } from "@/features/games/chinchiro/renderers/slot/drawKissMarkSkia";
 import {
   drawPinzoroFreezeOverlay,
-  drawVipLoungeBackdrop,
+  drawVipLoungeAmbientEffects,
+  drawVipLoungeStaticBackdrop,
 } from "@/features/games/chinchiro/renderers/slot/drawSlotBackdropSkia";
 import {
-  drawButtonDeckSkia,
-  drawMidStripSkia,
+  drawButtonDeckDynamicSkia,
+  drawButtonDeckStaticBase,
+  drawMidStripDynamicSkia,
+  drawMidStripStaticBase,
   type SlotControlsDrawState,
 } from "@/features/games/chinchiro/renderers/slot/drawSlotControlsSkia";
 import {
@@ -59,10 +59,7 @@ interface CompiledSlotSignaturePath {
   readonly width: number;
 }
 
-export interface SlotSkiaResources {
-  readonly signaturePaths: readonly CompiledSlotSignaturePath[];
-  readonly normalKissPicture: SkPicture;
-  readonly vitaKissPicture: SkPicture;
+export interface SlotSkiaFonts {
   readonly marqueeEyebrowFont: SkFont;
   readonly marqueeMultiplierFont: SkFont;
   readonly marqueeSubtitleFont: SkFont;
@@ -70,6 +67,13 @@ export interface SlotSkiaResources {
 }
 
 export type MarqueeDisplayMode = "signature" | "tenpai" | "vita" | "result" | "pinzoro";
+export type StaticMarqueeVariant = "signature" | "pinzoro" | "vita" | "standard";
+
+export interface SlotStaticLayerKey {
+  readonly isVitaActive: boolean;
+  readonly marqueeVariant: StaticMarqueeVariant;
+  readonly hasTopPill: boolean;
+}
 
 export interface SlotFrameSnapshot {
   readonly reelStage: ReelStageDrawState;
@@ -81,7 +85,9 @@ export interface SlotFrameSnapshot {
   readonly pinzoroFreezeStartMs: number;
 }
 
-let cachedSlotResources: SlotSkiaResources | null = null;
+let cachedSlotFonts: SlotSkiaFonts | null = null;
+let cachedSignaturePaths: readonly CompiledSlotSignaturePath[] | null = null;
+const cachedStaticPictures = new Map<string, SkPicture>();
 
 function matchSlotFontSafe(
   fontFamily: string | undefined,
@@ -95,11 +101,22 @@ function matchSlotFontSafe(
   }
 }
 
-export function getSharedSlotSkiaResources(): SlotSkiaResources {
-  if (cachedSlotResources) return cachedSlotResources;
+export function getSharedSlotSkiaFonts(): SlotSkiaFonts {
+  if (cachedSlotFonts) return cachedSlotFonts;
   const serifFamily = Platform.select({ ios: "Baskerville", default: "serif" });
   const sansFamily = Platform.select({ ios: "Helvetica Neue", default: "sans-serif" });
 
+  cachedSlotFonts = {
+    marqueeEyebrowFont: matchSlotFontSafe(sansFamily, 17, "700"),
+    marqueeMultiplierFont: matchSlotFontSafe(serifFamily, 78, "bold"),
+    marqueeSubtitleFont: matchSlotFontSafe(serifFamily, 36, "bold"),
+    microLabelFont: matchSlotFontSafe(sansFamily, 15, "700"),
+  };
+  return cachedSlotFonts;
+}
+
+function getCompiledSignaturePaths(): readonly CompiledSlotSignaturePath[] {
+  if (cachedSignaturePaths) return cachedSignaturePaths;
   const signaturePaths: CompiledSlotSignaturePath[] = [];
   for (const command of PINZORO_SIGNATURE_COMMANDS) {
     const parsed = parseSvgPathSafe(command.svg);
@@ -110,17 +127,15 @@ export function getSharedSlotSkiaResources(): SlotSkiaResources {
       width: command.kind === "stroke" ? command.width : 0,
     });
   }
+  cachedSignaturePaths = signaturePaths;
+  return signaturePaths;
+}
 
-  cachedSlotResources = {
-    signaturePaths,
-    normalKissPicture: getSharedKissMarkPicture(false),
-    vitaKissPicture: getSharedKissMarkPicture(true),
-    marqueeEyebrowFont: matchSlotFontSafe(sansFamily, 17, "700"),
-    marqueeMultiplierFont: matchSlotFontSafe(serifFamily, 78, "bold"),
-    marqueeSubtitleFont: matchSlotFontSafe(serifFamily, 36, "bold"),
-    microLabelFont: matchSlotFontSafe(sansFamily, 15, "700"),
-  };
-  return cachedSlotResources;
+export function resolveStaticMarqueeVariant(mode: MarqueeDisplayMode): StaticMarqueeVariant {
+  if (mode === "signature" || mode === "pinzoro" || mode === "vita") {
+    return mode;
+  }
+  return "standard";
 }
 
 function drawTopMetaPillBackdrop(
@@ -128,7 +143,6 @@ function drawTopMetaPillBackdrop(
   hasTopPill: boolean,
   palette: SlotPalette,
 ): void {
-  "worklet";
   if (!hasTopPill) return;
   const pill = SLOT_LAYOUT.topPill;
   const rrect = Skia.RRectXY(
@@ -141,7 +155,6 @@ function drawTopMetaPillBackdrop(
 }
 
 function drawCabinetShell(canvas: SkCanvas, palette: SlotPalette): void {
-  "worklet";
   const cab = SLOT_LAYOUT.cabinet;
   const outerRRect = Skia.RRectXY(Skia.XYWHRect(cab.x, cab.y, cab.w, cab.h), 32, 32);
 
@@ -198,13 +211,12 @@ function drawCabinetShell(canvas: SkCanvas, palette: SlotPalette): void {
 
 function drawSignatureLogo(
   canvas: SkCanvas,
-  paths: readonly CompiledSlotSignaturePath[],
   centerX: number,
   centerY: number,
   scale: number,
   isVita: boolean,
 ): void {
-  "worklet";
+  const paths = getCompiledSignaturePaths();
   const stops = isVita ? ["#ffe5f4", "#ff74c6", "#ff3ba8", "#ffc4e6"] : SIGNATURE_GOLD_STOPS;
   const shader = createLinearShader(20, 0, 290, 56, stops);
   canvas.save();
@@ -229,14 +241,12 @@ function drawSignatureLogo(
   canvas.restore();
 }
 
-function drawMarqueePanel(
+function drawMarqueeStaticBase(
   canvas: SkCanvas,
-  snapshot: SlotFrameSnapshot,
+  variant: StaticMarqueeVariant,
+  isVitaActive: boolean,
   palette: SlotPalette,
-  resources: SlotSkiaResources,
-  kissPicture: SkPicture,
 ): void {
-  "worklet";
   const mq = SLOT_LAYOUT.marquee;
   const rrect = Skia.RRectXY(Skia.XYWHRect(mq.x, mq.y, mq.w, mq.h), 18, 18);
 
@@ -252,13 +262,13 @@ function drawMarqueePanel(
     mq.y + mq.h * 0.5,
     mq.w * 0.56,
     mq.h * 0.72,
-    snapshot.reelStage.isVitaActive ? "#ff4eb8" : "#c78528",
-    snapshot.marqueeMode === "signature" ? 0.24 : 0.42,
+    isVitaActive ? "#ff4eb8" : "#c78528",
+    variant === "signature" ? 0.24 : 0.42,
     0,
     BlendMode.Plus,
   );
 
-  if (snapshot.marqueeMode === "vita") {
+  if (variant === "vita") {
     const roseBand = createLinearShader(mq.x, mq.y + 12, mq.x + mq.w, mq.y + 12, [
       "#ff36a300",
       "#ff36a37a",
@@ -269,22 +279,43 @@ function drawMarqueePanel(
     canvas.drawRect(Skia.XYWHRect(mq.x, mq.y + 12, mq.w, 34), makeFillPaint(roseBand));
   }
 
-  drawKissMarkPlacement(canvas, MARQUEE_KISS_PLACEMENT, kissPicture);
+  drawKissMarkPlacement(canvas, MARQUEE_KISS_PLACEMENT, isVitaActive);
+
+  const cx = mq.x + mq.w * 0.5;
+  if (variant === "signature") {
+    drawSignatureLogo(canvas, cx, mq.y + 68, 1.05, false);
+  } else if (variant === "pinzoro") {
+    drawSignatureLogo(canvas, cx - 72, mq.y + 84, 0.88, false);
+  }
+
+  canvas.restore();
+}
+
+function drawMarqueeDynamicOverlay(
+  canvas: SkCanvas,
+  snapshot: SlotFrameSnapshot,
+  palette: SlotPalette,
+  fonts: SlotSkiaFonts,
+): void {
+  "worklet";
+  const mq = SLOT_LAYOUT.marquee;
+  const rrect = Skia.RRectXY(Skia.XYWHRect(mq.x, mq.y, mq.w, mq.h), 18, 18);
+
+  canvas.save();
+  canvas.clipRRect(rrect, ClipOp.Intersect, true);
 
   const cx = mq.x + mq.w * 0.5;
   if (snapshot.marqueeMode === "signature") {
-    drawSignatureLogo(canvas, resources.signaturePaths, cx, mq.y + 68, 1.05, false);
     drawCenteredTextSkia(
       canvas,
       snapshot.marqueeEyebrow,
       cx,
       mq.y + 132,
-      resources.marqueeEyebrowFont,
+      fonts.marqueeEyebrowFont,
       makeFillPaint("#f6d395", 0.86),
       mq.w - 40,
     );
   } else if (snapshot.marqueeMode === "pinzoro") {
-    drawSignatureLogo(canvas, resources.signaturePaths, cx - 72, mq.y + 84, 0.88, false);
     const goldTextShader = createLinearShader(0, mq.y + 34, 0, mq.y + 128, [
       "#ffffff",
       "#fff2be",
@@ -295,7 +326,7 @@ function drawMarqueePanel(
       snapshot.marqueeHeadline,
       cx + 152,
       mq.y + 86,
-      resources.marqueeMultiplierFont,
+      fonts.marqueeMultiplierFont,
       makeFillPaint(goldTextShader),
       180,
     );
@@ -305,14 +336,14 @@ function drawMarqueePanel(
       snapshot.marqueeEyebrow,
       cx,
       mq.y + 31,
-      resources.marqueeEyebrowFont,
+      fonts.marqueeEyebrowFont,
       makeFillPaint(snapshot.reelStage.isVitaActive ? "#ffd4ed" : "#f6d395", 0.94),
       mq.w - 40,
     );
     const isLargeMultiplier = snapshot.marqueeHeadline.length <= 4;
     const headlineFont = isLargeMultiplier
-      ? resources.marqueeMultiplierFont
-      : resources.marqueeSubtitleFont;
+      ? fonts.marqueeMultiplierFont
+      : fonts.marqueeSubtitleFont;
     const headlineShader = createLinearShader(0, mq.y + 52, 0, mq.y + 144, [
       "#ffffff",
       snapshot.reelStage.isVitaActive ? "#ffcce9" : "#fff1c2",
@@ -342,31 +373,50 @@ function drawMarqueePanel(
   canvas.drawRRect(rrect, makeStrokePaint(frameShader, 2.4, 0.88));
 }
 
-export function createSlotFramePicture(
+function createSlotStaticPicture(key: SlotStaticLayerKey): SkPicture {
+  const palette = key.isVitaActive ? LUXURY_VITA_PALETTE : LUXURY_NORMAL_PALETTE;
+  return createPicture(
+    (canvas) => {
+      drawVipLoungeStaticBackdrop(canvas, palette, key.isVitaActive);
+      drawTopMetaPillBackdrop(canvas, key.hasTopPill, palette);
+      drawCabinetShell(canvas, palette);
+      drawMarqueeStaticBase(canvas, key.marqueeVariant, key.isVitaActive, palette);
+      drawMidStripStaticBase(canvas, palette);
+      drawButtonDeckStaticBase(canvas, palette, key.isVitaActive);
+    },
+    { width: SLOT_CANVAS_WIDTH, height: SLOT_CANVAS_HEIGHT },
+  );
+}
+
+export function getCachedSlotStaticPicture(key: SlotStaticLayerKey): SkPicture {
+  const cacheKey = `${key.isVitaActive ? 1 : 0}:${key.marqueeVariant}:${key.hasTopPill ? 1 : 0}`;
+  const cached = cachedStaticPictures.get(cacheKey);
+  if (cached) return cached;
+  const created = createSlotStaticPicture(key);
+  cachedStaticPictures.set(cacheKey, created);
+  return created;
+}
+
+export function createSlotDynamicFramePicture(
   snapshot: SlotFrameSnapshot,
-  resources: SlotSkiaResources,
+  fonts: SlotSkiaFonts,
 ): SkPicture {
   "worklet";
   const palette = snapshot.reelStage.isVitaActive ? LUXURY_VITA_PALETTE : LUXURY_NORMAL_PALETTE;
-  const kissPicture = snapshot.reelStage.isVitaActive
-    ? resources.vitaKissPicture
-    : resources.normalKissPicture;
 
   return createPicture(
     (canvas) => {
-      drawVipLoungeBackdrop(
+      drawVipLoungeAmbientEffects(
         canvas,
         palette,
         snapshot.reelStage.ambientSec,
         snapshot.reelStage.reducedMotion,
-        kissPicture,
+        snapshot.hasTopPill,
       );
-      drawTopMetaPillBackdrop(canvas, snapshot.hasTopPill, palette);
-      drawCabinetShell(canvas, palette);
-      drawMarqueePanel(canvas, snapshot, palette, resources, kissPicture);
+      drawMarqueeDynamicOverlay(canvas, snapshot, palette, fonts);
       drawReelStageSkia(canvas, snapshot.reelStage, palette);
-      drawMidStripSkia(canvas, snapshot.controls, palette, resources.microLabelFont);
-      drawButtonDeckSkia(canvas, snapshot.controls, palette, kissPicture);
+      drawMidStripDynamicSkia(canvas, snapshot.controls, palette, fonts.microLabelFont);
+      drawButtonDeckDynamicSkia(canvas, snapshot.controls, palette);
       drawPinzoroFreezeOverlay(
         canvas,
         snapshot.reelStage.clockMs,

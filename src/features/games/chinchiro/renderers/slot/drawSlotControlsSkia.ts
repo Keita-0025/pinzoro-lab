@@ -4,7 +4,6 @@ import {
   type SkCanvas,
   type SkFont,
   Skia,
-  type SkPicture,
   StrokeCap,
 } from "@shopify/react-native-skia";
 import {
@@ -197,13 +196,7 @@ function drawFilamentBars(
   }
 }
 
-export function drawMidStripSkia(
-  canvas: SkCanvas,
-  state: SlotControlsDrawState,
-  palette: SlotPalette,
-  microFont: SkFont,
-): void {
-  "worklet";
+export function drawMidStripStaticBase(canvas: SkCanvas, palette: SlotPalette): void {
   const strip = SLOT_LAYOUT.midStrip;
   const stripRRect = Skia.RRectXY(Skia.XYWHRect(strip.x, strip.y, strip.w, strip.h), 16, 16);
   const stripShader = createLinearShader(strip.x, strip.y, strip.x, strip.y + strip.h, [
@@ -213,7 +206,15 @@ export function drawMidStripSkia(
   ]);
   canvas.drawRRect(stripRRect, makeFillPaint(stripShader));
   canvas.drawRRect(stripRRect, makeStrokePaint(palette.accentMain, 1.4, 0.34));
+}
 
+export function drawMidStripDynamicSkia(
+  canvas: SkCanvas,
+  state: SlotControlsDrawState,
+  palette: SlotPalette,
+  microFont: SkFont,
+): void {
+  "worklet";
   drawStartLever(canvas, state, palette);
 
   const area = SLOT_LAYOUT.ledBarArea;
@@ -350,13 +351,11 @@ function drawOpticalGlassButton(
   canvas.restore();
 }
 
-export function drawButtonDeckSkia(
+export function drawButtonDeckStaticBase(
   canvas: SkCanvas,
-  state: SlotControlsDrawState,
   palette: SlotPalette,
-  kissPicture: SkPicture,
+  isVitaActive: boolean,
 ): void {
-  "worklet";
   const deck = SLOT_LAYOUT.buttonDeck;
   const deckRRect = Skia.RRectXY(Skia.XYWHRect(deck.x, deck.y, deck.w, deck.h), 20, 20);
   const deckShader = createLinearShader(deck.x, deck.y, deck.x, deck.y + deck.h, [
@@ -368,12 +367,19 @@ export function drawButtonDeckSkia(
 
   canvas.save();
   canvas.clipRRect(deckRRect, ClipOp.Intersect, true);
-  drawKissMarkPlacement(canvas, DECK_KISS_PLACEMENT, kissPicture);
+  drawKissMarkPlacement(canvas, DECK_KISS_PLACEMENT, isVitaActive);
   canvas.restore();
 
   const rimShader = createLinearShader(deck.x, deck.y, deck.x + deck.w, deck.y, palette.frameStops);
   canvas.drawRRect(deckRRect, makeStrokePaint(rimShader, 2, 0.52));
+}
 
+export function drawButtonDeckDynamicSkia(
+  canvas: SkCanvas,
+  state: SlotControlsDrawState,
+  palette: SlotPalette,
+): void {
+  "worklet";
   const indices: readonly ReelIndex[] = [0, 1, 2];
   for (let i = 0; i < indices.length; i += 1) {
     const idx = indices[i];
