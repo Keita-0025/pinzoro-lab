@@ -28,8 +28,10 @@ interface BetDeckControlsProps {
   readonly onReplayRandom: () => void;
   readonly onSlowReplay: () => void;
   readonly confirmButtonLabel?: string;
+  readonly isConfirmDisabled?: boolean;
   readonly onConfirmBet?: (amount: number) => void;
   readonly quickStartLabel?: string;
+  readonly isQuickStartDisabled?: boolean;
   readonly onQuickStart?: () => void;
 }
 
@@ -50,8 +52,10 @@ export function BetDeckControls({
   onReplayRandom,
   onSlowReplay,
   confirmButtonLabel,
+  isConfirmDisabled = false,
   onConfirmBet,
   quickStartLabel,
+  isQuickStartDisabled = false,
   onQuickStart,
 }: BetDeckControlsProps) {
   const rackItemWidth = Math.max(24, Math.floor((stageWidth - 20 - 6 * 5) / 7));
@@ -156,8 +160,16 @@ export function BetDeckControls({
       {onConfirmBet && (
         <View style={styles.confirmBlock}>
           <Pressable
-            onPress={() => onConfirmBet(amount)}
-            style={({ pressed }) => [styles.confirmButton, pressed && styles.buttonPressed]}
+            disabled={isConfirmDisabled}
+            onPress={() => {
+              if (isConfirmDisabled) return;
+              onConfirmBet(amount);
+            }}
+            style={({ pressed }) => [
+              styles.confirmButton,
+              isConfirmDisabled && styles.confirmButtonDisabled,
+              pressed && !isConfirmDisabled && styles.buttonPressed,
+            ]}
           >
             <Text style={styles.confirmButtonText}>
               {confirmButtonLabel ?? `${amount.toLocaleString("en-US")} で BET確定`}
@@ -165,8 +177,16 @@ export function BetDeckControls({
           </Pressable>
           {onQuickStart && quickStartLabel && (
             <Pressable
-              onPress={onQuickStart}
-              style={({ pressed }) => [styles.quickStartButton, pressed && styles.buttonPressed]}
+              disabled={isQuickStartDisabled}
+              onPress={() => {
+                if (isQuickStartDisabled) return;
+                onQuickStart();
+              }}
+              style={({ pressed }) => [
+                styles.quickStartButton,
+                isQuickStartDisabled && styles.confirmButtonDisabled,
+                pressed && !isQuickStartDisabled && styles.buttonPressed,
+              ]}
             >
               <Text style={styles.quickStartText}>{quickStartLabel}</Text>
             </Pressable>
@@ -360,6 +380,9 @@ const styles = StyleSheet.create({
     color: CASINO_THEME.goldWarmText,
     fontSize: 12,
     fontWeight: "700",
+  },
+  confirmButtonDisabled: {
+    opacity: 0.55,
   },
   buttonPressed: {
     opacity: 0.82,

@@ -31,19 +31,82 @@ describe("localSessionReducer BET phase and game switching", () => {
 
     expect(localSessionReducer(state, { type: "APPLY_ROLL", dice: [1, 1, 1] })).toBe(state);
     expect(localSessionReducer(state, { type: "NEXT_ROUND" })).toBe(state);
-    expect(localSessionReducer(state, { type: "CONFIRM_CHILD_BET", amount: 0 })).toBe(state);
-    expect(localSessionReducer(state, { type: "CONFIRM_CHILD_BET", amount: -100 })).toBe(state);
-    expect(localSessionReducer(state, { type: "CONFIRM_CHILD_BET", amount: 1.5 })).toBe(state);
-    expect(localSessionReducer(state, { type: "CONFIRM_CHILD_BET", amount: Number.NaN })).toBe(
-      state,
-    );
+    expect(
+      localSessionReducer(state, {
+        type: "CONFIRM_CHILD_BET",
+        childId: "local-2",
+        roundIndex: 0,
+        amount: 0,
+      }),
+    ).toBe(state);
+    expect(
+      localSessionReducer(state, {
+        type: "CONFIRM_CHILD_BET",
+        childId: "local-2",
+        roundIndex: 0,
+        amount: -100,
+      }),
+    ).toBe(state);
+    expect(
+      localSessionReducer(state, {
+        type: "CONFIRM_CHILD_BET",
+        childId: "local-2",
+        roundIndex: 0,
+        amount: 1.5,
+      }),
+    ).toBe(state);
+    expect(
+      localSessionReducer(state, {
+        type: "CONFIRM_CHILD_BET",
+        childId: "local-2",
+        roundIndex: 0,
+        amount: Number.NaN,
+      }),
+    ).toBe(state);
+    expect(
+      localSessionReducer(state, {
+        type: "CONFIRM_CHILD_BET",
+        childId: "local-3",
+        roundIndex: 0,
+        amount: 500,
+      }),
+    ).toBe(state);
+    expect(
+      localSessionReducer(state, {
+        type: "CONFIRM_CHILD_BET",
+        childId: "local-2",
+        roundIndex: 1,
+        amount: 500,
+      }),
+    ).toBe(state);
 
-    state = localSessionReducer(state, { type: "CONFIRM_CHILD_BET", amount: 500 });
+    state = localSessionReducer(state, {
+      type: "CONFIRM_CHILD_BET",
+      childId: "local-2",
+      roundIndex: 0,
+      amount: 500,
+    });
     expect(state.betPhase?.activeChildIndex).toBe(1);
     expect(state.betPhase?.bets).toEqual({ "local-2": 500 });
     expect(state.activeRound).toBeNull();
 
-    state = localSessionReducer(state, { type: "CONFIRM_CHILD_BET", amount: 200 });
+    const duplicateConfirm = localSessionReducer(state, {
+      type: "CONFIRM_CHILD_BET",
+      childId: "local-2",
+      roundIndex: 0,
+      amount: 500,
+    });
+    expect(duplicateConfirm).toBe(state);
+    expect(duplicateConfirm.betPhase?.activeChildIndex).toBe(1);
+    expect(duplicateConfirm.betPhase?.bets).toEqual({ "local-2": 500 });
+    expect(duplicateConfirm.activeRound).toBeNull();
+
+    state = localSessionReducer(state, {
+      type: "CONFIRM_CHILD_BET",
+      childId: "local-3",
+      roundIndex: 0,
+      amount: 200,
+    });
     expect(state.betPhase).toBeNull();
     expect(state.activeRound?.gameType).toBe("chinchiro");
     if (state.activeRound?.gameType === "chinchiro") {
@@ -51,7 +114,14 @@ describe("localSessionReducer BET phase and game switching", () => {
     }
 
     expect(localSessionReducer(state, { type: "NEXT_ROUND" })).toBe(state);
-    expect(localSessionReducer(state, { type: "CONFIRM_CHILD_BET", amount: 100 })).toBe(state);
+    expect(
+      localSessionReducer(state, {
+        type: "CONFIRM_CHILD_BET",
+        childId: "local-3",
+        roundIndex: 0,
+        amount: 100,
+      }),
+    ).toBe(state);
 
     state = localSessionReducer(state, { type: "APPLY_ROLL", dice: [1, 1, 1] });
     expect(state.session?.participants[0]?.currentChips).toBe(4500);
@@ -66,6 +136,14 @@ describe("localSessionReducer BET phase and game switching", () => {
       activeChildIndex: 0,
       bets: {},
     });
+    expect(
+      localSessionReducer(nextRoundState, {
+        type: "CONFIRM_CHILD_BET",
+        childId: "local-1",
+        roundIndex: 0,
+        amount: 300,
+      }),
+    ).toBe(nextRoundState);
   });
 
   it("一部プレイヤーがBET確定後にデフォルトBET即開始しても確定済みBETを保持する", () => {
@@ -75,7 +153,12 @@ describe("localSessionReducer BET phase and game switching", () => {
       config: BASE_CHINCHIRO_CONFIG,
     });
 
-    state = localSessionReducer(state, { type: "CONFIRM_CHILD_BET", amount: 1000 });
+    state = localSessionReducer(state, {
+      type: "CONFIRM_CHILD_BET",
+      childId: "local-2",
+      roundIndex: 0,
+      amount: 1000,
+    });
     state = localSessionReducer(state, {
       type: "ADD_CHIPS",
       participantId: "local-2",
@@ -99,7 +182,12 @@ describe("localSessionReducer BET phase and game switching", () => {
       config: BASE_CHINCHIRO_CONFIG,
     });
 
-    state = localSessionReducer(state, { type: "CONFIRM_CHILD_BET", amount: 500 });
+    state = localSessionReducer(state, {
+      type: "CONFIRM_CHILD_BET",
+      childId: "local-2",
+      roundIndex: 0,
+      amount: 500,
+    });
     const sameGameState = localSessionReducer(state, {
       type: "SWITCH_GAME",
       gameType: "chinchiro",

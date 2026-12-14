@@ -46,7 +46,12 @@ export type LocalSessionAction =
       readonly playerNames: readonly string[];
       readonly config: LocalSessionConfig;
     }
-  | { readonly type: "CONFIRM_CHILD_BET"; readonly amount: number }
+  | {
+      readonly type: "CONFIRM_CHILD_BET";
+      readonly childId: string;
+      readonly roundIndex: number;
+      readonly amount: number;
+    }
   | { readonly type: "SKIP_BET_PHASE_WITH_DEFAULT" }
   | { readonly type: "APPLY_ROLL"; readonly dice: DiceRoll }
   | { readonly type: "APPLY_BLACKJACK_ACTION"; readonly action: BlackjackAction }
@@ -119,9 +124,14 @@ function startRoundForSession(
 
 function reduceConfirmChildBet(
   state: LocalSessionStoreState,
+  childId: string,
+  roundIndex: number,
   amount: number,
 ): LocalSessionStoreState {
   if (state.session?.status !== "playing" || !state.betPhase) {
+    return state;
+  }
+  if (state.session.rounds.length !== roundIndex) {
     return state;
   }
   if (!Number.isInteger(amount) || amount <= 0) {
@@ -129,7 +139,7 @@ function reduceConfirmChildBet(
   }
 
   const activeChildId = state.betPhase.childIds[state.betPhase.activeChildIndex];
-  if (!activeChildId) {
+  if (!activeChildId || activeChildId !== childId) {
     return state;
   }
 
@@ -275,7 +285,7 @@ export function localSessionReducer(
     }
 
     case "CONFIRM_CHILD_BET":
-      return reduceConfirmChildBet(state, action.amount);
+      return reduceConfirmChildBet(state, action.childId, action.roundIndex, action.amount);
 
     case "SKIP_BET_PHASE_WITH_DEFAULT":
       return reduceSkipBetPhaseWithDefault(state);

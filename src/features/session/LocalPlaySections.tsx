@@ -161,25 +161,31 @@ export function ActiveGameStageSection({
   readonly baseBet: number;
   readonly allowVita: boolean;
   readonly vitaTriggerRate: number;
-  readonly onConfirmBet: (amount: number) => void;
+  readonly onConfirmBet: (childId: string, roundIndex: number, amount: number) => void;
   readonly onSkipBet: () => void;
   readonly onApplyRoll: (dice: DiceRoll) => void;
   readonly onApplyBlackjackAction: (action: BlackjackAction) => void;
   readonly onNextRound: () => void;
 }) {
   if (betPhase) {
+    const currentChildId = activeBetChildId ?? betPhase.childIds[betPhase.activeChildIndex] ?? null;
     const hasConfirmedBets = Object.keys(betPhase.bets).length > 0;
     const quickStartPrefix = hasConfirmedBets ? "残りをデフォルトBET" : "全員デフォルトBET";
     return (
       <View style={styles.betSection}>
         <BetPhaseProgressBar betPhase={betPhase} participants={participants} />
         <BetTableStage
-          key={`${roundCount}-${activeBetChildId ?? "bet"}`}
+          key={`${roundCount}-${currentChildId ?? "bet"}`}
           initialAmount={baseBet}
           playerBadge={`子 ${betPhase.activeChildIndex + 1}/${betPhase.childIds.length}`}
           playerName={activePlayer?.displayName ?? "子プレイヤー"}
           playerChips={activePlayer?.currentChips}
-          onConfirmBet={onConfirmBet}
+          confirmGuardMs={betPhase.activeChildIndex > 0 ? 400 : 0}
+          onConfirmBet={
+            currentChildId
+              ? (amount) => onConfirmBet(currentChildId, roundCount, amount)
+              : undefined
+          }
           quickStartLabel={`${quickStartPrefix}（${baseBet.toLocaleString("en-US")}）で即開始`}
           onQuickStart={onSkipBet}
         />

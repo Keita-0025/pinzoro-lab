@@ -36,6 +36,7 @@ export interface BetTableStageProps {
   readonly playerName?: string;
   readonly playerChips?: number;
   readonly confirmButtonLabel?: string;
+  readonly confirmGuardMs?: number;
   readonly onAmountChange?: (amount: number) => void;
   readonly onConfirmBet?: (amount: number) => void;
   readonly quickStartLabel?: string;
@@ -49,6 +50,52 @@ function resolveInitialBetAmount(candidate: number | undefined): number {
   return 5000;
 }
 
+function useBetConfirmGuard(
+  confirmGuardMs: number,
+  onConfirmBet: ((amount: number) => void) | undefined,
+  onQuickStart: (() => void) | undefined,
+) {
+  const hasConfirmedRef = useRef<boolean>(false);
+  const [isConfirming, setIsConfirming] = useState(false);
+  const [isConfirmGuarded, setIsConfirmGuarded] = useState(() => confirmGuardMs > 0);
+
+  useEffect(() => {
+    if (confirmGuardMs <= 0) {
+      setIsConfirmGuarded(false);
+      return;
+    }
+    setIsConfirmGuarded(true);
+    const timer = setTimeout(() => {
+      setIsConfirmGuarded(false);
+    }, confirmGuardMs);
+    return () => clearTimeout(timer);
+  }, [confirmGuardMs]);
+
+  const handleConfirmBet = useCallback(
+    (confirmedAmount: number) => {
+      if (!onConfirmBet || hasConfirmedRef.current || isConfirmGuarded) return;
+      hasConfirmedRef.current = true;
+      setIsConfirming(true);
+      onConfirmBet(confirmedAmount);
+    },
+    [isConfirmGuarded, onConfirmBet],
+  );
+
+  const handleQuickStart = useCallback(() => {
+    if (!onQuickStart || hasConfirmedRef.current) return;
+    hasConfirmedRef.current = true;
+    setIsConfirming(true);
+    onQuickStart();
+  }, [onQuickStart]);
+
+  return {
+    isConfirmDisabled: isConfirming || isConfirmGuarded,
+    isQuickStartDisabled: isConfirming,
+    handleConfirmBet: onConfirmBet ? handleConfirmBet : undefined,
+    handleQuickStart: onQuickStart ? handleQuickStart : undefined,
+  };
+}
+
 export function BetTableStage({
   initialAmount,
   startWithOpening = false,
@@ -56,6 +103,7 @@ export function BetTableStage({
   playerName,
   playerChips,
   confirmButtonLabel,
+  confirmGuardMs = 0,
   onAmountChange,
   onConfirmBet,
   quickStartLabel,
@@ -66,6 +114,7 @@ export function BetTableStage({
   const previousInitialRef = useRef<number>(resolvedInitial);
   const styleBagsRef = useRef<Map<number, ThrowStyleId[]>>(new Map());
   const [stageWidth, setStageWidth] = useState(340);
+  const confirmGuard = useBetConfirmGuard(confirmGuardMs, onConfirmBet, onQuickStart);
 
   const initialMode: StageModeId =
     startWithOpening && resolvedInitial === 5000 ? "opening" : "stack";
@@ -109,15 +158,18 @@ export function BetTableStage({
   const shouldStartPlaying = !(initialMode === "opening" || reducedMotion);
   const playbackSecShared = useSharedValue<number>(shouldStartPlaying ? 0 : show.lengthSec + 1);
   const isPlayingShared = useSharedValue<boolean>(shouldStartPlaying);
+  const playbackIdRef = useRef<number>(0);
+  const playbackIdShared = useSharedValue<number>(0);
 
   const frameCallbackRef = useRef<{ setActive: (active: boolean) => void } | null>(null);
-  const stopFrameLoop = useCallback(() => {
+  const stopFrameLoop = useCallback((expectedPlaybackId: number) => {
+    if (playbackIdRef.current !== expectedPlaybackId) return;
     frameCallbackRef.current?.setActive(false);
   }, []);
 
   const frameCallback = useFrameCallback((frameInfo) => {
     if (!isPlayingShared.value) {
-      scheduleOnRN(stopFrameLoop);
+      scheduleOnRN(stopFrameLoop, playbackIdShared.value);
       return;
     }
     const deltaMs = frameInfo.timeSincePreviousFrame ?? 16.67;
@@ -132,7 +184,7 @@ export function BetTableStage({
     playbackSecShared.value = nextTime;
     if (nextTime >= currentShow.lengthSec) {
       isPlayingShared.value = false;
-      scheduleOnRN(stopFrameLoop);
+      scheduleOnRN(stopFrameLoop, playbackIdShared.value);
     }
   }, shouldStartPlaying);
 
@@ -140,6 +192,8 @@ export function BetTableStage({
 
   const startPlayback = useCallback(
     (nextShow: BetShow, speed: number, snapToEnd: boolean) => {
+      const nextPlaybackId = playbackIdRef.current + 1;
+      playbackIdRef.current = nextPlaybackId;
       showShared.value = nextShow;
       breakdownShared.value = formatBetChipBreakdown(nextShow.bodies.flatMap((body) => body.ids));
       speedShared.value = speed;
@@ -147,21 +201,25 @@ export function BetTableStage({
       if (snapToEnd || reducedMotion) {
         playbackSecShared.value = nextShow.lengthSec + 1;
         isPlayingShared.value = false;
-        frameCallbackRef.current?.setActive(false);
+        playbackIdShared.value = nextPlaybackId;
+        stopFrameLoop(nextPlaybackId);
         return;
       }
       playbackSecShared.value = 0;
       isPlayingShared.value = true;
+      playbackIdShared.value = nextPlaybackId;
       frameCallbackRef.current?.setActive(true);
     },
     [
       breakdownShared,
       elapsedSecShared,
       isPlayingShared,
+      playbackIdShared,
       playbackSecShared,
       reducedMotion,
       showShared,
       speedShared,
+      stopFrameLoop,
     ],
   );
 
@@ -171,10 +229,20 @@ export function BetTableStage({
 
   useEffect(() => {
     if (!reducedMotion) return;
+    const nextPlaybackId = playbackIdRef.current + 1;
+    playbackIdRef.current = nextPlaybackId;
     isPlayingShared.value = false;
     playbackSecShared.value = showShared.value.lengthSec + 1;
-    frameCallbackRef.current?.setActive(false);
-  }, [isPlayingShared, playbackSecShared, reducedMotion, showShared]);
+    playbackIdShared.value = nextPlaybackId;
+    stopFrameLoop(nextPlaybackId);
+  }, [
+    isPlayingShared,
+    playbackIdShared,
+    playbackSecShared,
+    reducedMotion,
+    showShared,
+    stopFrameLoop,
+  ]);
 
   useEffect(() => {
     if (previousInitialRef.current === resolvedInitial) return;
@@ -265,9 +333,11 @@ export function BetTableStage({
         onReplayRandom={() => triggerThrow(amount)}
         onSlowReplay={handleSlowReplay}
         confirmButtonLabel={confirmButtonLabel}
-        onConfirmBet={onConfirmBet}
+        isConfirmDisabled={confirmGuard.isConfirmDisabled}
+        onConfirmBet={confirmGuard.handleConfirmBet}
         quickStartLabel={quickStartLabel}
-        onQuickStart={onQuickStart}
+        isQuickStartDisabled={confirmGuard.isQuickStartDisabled}
+        onQuickStart={confirmGuard.handleQuickStart}
       />
     </View>
   );
