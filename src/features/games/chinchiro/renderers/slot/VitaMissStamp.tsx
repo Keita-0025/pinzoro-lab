@@ -110,77 +110,73 @@ export function VitaMissStamp({ visible }: VitaMissStampProps) {
       style={[styles.container, animatedContainerStyle]}
     >
       <Canvas style={styles.canvas}>
-        <Group
-          origin={vec(originX, originY)}
-          transform={[
-            { rotate: TILT_RAD },
-            { translateX: offsetX },
-            { translateY: offsetY },
-            { scale: uniformScale },
-          ]}
-        >
-          <Group opacity={0.48}>
-            <BlurMask blur={7} style="normal" />
-            {paths.map((item) =>
-              item.kind === "stroke" ? (
-                <Path
-                  color="#D63B59"
-                  key={`glow-${item.id}`}
-                  path={item.path}
-                  strokeCap="round"
-                  strokeJoin="round"
-                  strokeWidth={item.width + 2.4}
-                  style="stroke"
-                />
-              ) : (
-                <Path color="#D63B59" key={`glow-${item.id}`} path={item.path} style="fill" />
-              ),
-            )}
-          </Group>
-
-          <Group>
-            {paths.map((item) =>
-              item.kind === "stroke" ? (
-                <Path
-                  key={item.id}
-                  path={item.path}
-                  strokeCap="round"
-                  strokeJoin="round"
-                  strokeWidth={item.width}
-                  style="stroke"
-                >
-                  <LinearGradient
-                    colors={[...MISS_CRIMSON_GOLD_STOPS]}
-                    end={vec(MISS_SIGNATURE_VIEWBOX.width, MISS_SIGNATURE_VIEWBOX.height * 0.72)}
-                    start={vec(12, 10)}
+        <Group origin={vec(originX, originY)} transform={[{ rotate: TILT_RAD }]}>
+          <Group
+            transform={[{ translateX: offsetX }, { translateY: offsetY }, { scale: uniformScale }]}
+          >
+            <Group opacity={0.48}>
+              <BlurMask blur={7} style="normal" />
+              {paths.map((item) =>
+                item.kind === "stroke" ? (
+                  <Path
+                    color="#D63B59"
+                    key={`glow-${item.id}`}
+                    path={item.path}
+                    strokeCap="round"
+                    strokeJoin="round"
+                    strokeWidth={item.width + 2.4}
+                    style="stroke"
                   />
-                </Path>
-              ) : (
-                <Path key={item.id} path={item.path} style="fill">
-                  <LinearGradient
-                    colors={[...MISS_CRIMSON_GOLD_STOPS]}
-                    end={vec(MISS_SIGNATURE_VIEWBOX.width, MISS_SIGNATURE_VIEWBOX.height * 0.72)}
-                    start={vec(12, 10)}
-                  />
-                </Path>
-              ),
-            )}
-          </Group>
+                ) : (
+                  <Path color="#D63B59" key={`glow-${item.id}`} path={item.path} style="fill" />
+                ),
+              )}
+            </Group>
 
-          <Group opacity={0.45}>
-            {paths
-              .filter((item) => item.kind === "stroke")
-              .map((item) => (
-                <Path
-                  color="#FFF7DC"
-                  key={`sheen-${item.id}`}
-                  path={item.path}
-                  strokeCap="round"
-                  strokeJoin="round"
-                  strokeWidth={Math.max(0.65, item.width * 0.42)}
-                  style="stroke"
-                />
-              ))}
+            <Group>
+              {paths.map((item) =>
+                item.kind === "stroke" ? (
+                  <Path
+                    key={item.id}
+                    path={item.path}
+                    strokeCap="round"
+                    strokeJoin="round"
+                    strokeWidth={item.width}
+                    style="stroke"
+                  >
+                    <LinearGradient
+                      colors={[...MISS_CRIMSON_GOLD_STOPS]}
+                      end={vec(MISS_SIGNATURE_VIEWBOX.width, MISS_SIGNATURE_VIEWBOX.height * 0.72)}
+                      start={vec(12, 10)}
+                    />
+                  </Path>
+                ) : (
+                  <Path key={item.id} path={item.path} style="fill">
+                    <LinearGradient
+                      colors={[...MISS_CRIMSON_GOLD_STOPS]}
+                      end={vec(MISS_SIGNATURE_VIEWBOX.width, MISS_SIGNATURE_VIEWBOX.height * 0.72)}
+                      start={vec(12, 10)}
+                    />
+                  </Path>
+                ),
+              )}
+            </Group>
+
+            <Group opacity={0.45}>
+              {paths
+                .filter((item) => item.kind === "stroke")
+                .map((item) => (
+                  <Path
+                    color="#FFF7DC"
+                    key={`sheen-${item.id}`}
+                    path={item.path}
+                    strokeCap="round"
+                    strokeJoin="round"
+                    strokeWidth={Math.max(0.65, item.width * 0.42)}
+                    style="stroke"
+                  />
+                ))}
+            </Group>
           </Group>
         </Group>
       </Canvas>

@@ -1,7 +1,7 @@
 import type { SignaturePathCommand } from "@/components/casino/pinzoroSignature.data";
 import type { CutinKind, CutinStageMode } from "@/domain/games/chinchiro/cutin.data";
 
-export type VipCutinAssetKey = "vip_hip" | "vip_cleavage" | "vip_mpose";
+type VipCutinAssetKey = "vip_hip" | "vip_cleavage" | "vip_mpose";
 
 interface CutinTypographySpec {
   readonly fontFamilyKind: "mincho" | "gothic";
@@ -12,7 +12,6 @@ interface CutinTypographySpec {
   readonly textColor: string;
   readonly glowColor: string;
   readonly glowRadius: number;
-  readonly outlineColor: string;
 }
 
 export interface CutinVisualSpec {
@@ -96,7 +95,6 @@ export const CUTIN_VISUAL_SPECS: Readonly<Record<CutinKind, CutinVisualSpec>> = 
       textColor: "#EAF8FF",
       glowColor: "#38BDF8",
       glowRadius: 16,
-      outlineColor: "rgba(12, 74, 110, 0.75)",
     },
   },
   green: {
@@ -124,7 +122,6 @@ export const CUTIN_VISUAL_SPECS: Readonly<Record<CutinKind, CutinVisualSpec>> = 
       textColor: "#ECFDF5",
       glowColor: "#10B981",
       glowRadius: 18,
-      outlineColor: "rgba(6, 78, 59, 0.8)",
     },
   },
   yellow: {
@@ -152,7 +149,6 @@ export const CUTIN_VISUAL_SPECS: Readonly<Record<CutinKind, CutinVisualSpec>> = 
       textColor: "#FFF8DC",
       glowColor: "#F6C453",
       glowRadius: 20,
-      outlineColor: "rgba(120, 53, 15, 0.85)",
     },
   },
   red: {
@@ -180,7 +176,6 @@ export const CUTIN_VISUAL_SPECS: Readonly<Record<CutinKind, CutinVisualSpec>> = 
       textColor: "#FFF5F2",
       glowColor: "#FF2A4B",
       glowRadius: 22,
-      outlineColor: "rgba(110, 6, 26, 0.9)",
     },
   },
   rainbow: {
@@ -208,7 +203,6 @@ export const CUTIN_VISUAL_SPECS: Readonly<Record<CutinKind, CutinVisualSpec>> = 
       textColor: "#FFFDF5",
       glowColor: "#FFE29F",
       glowRadius: 24,
-      outlineColor: "rgba(88, 28, 135, 0.82)",
     },
   },
   vip_hip: {
@@ -236,7 +230,6 @@ export const CUTIN_VISUAL_SPECS: Readonly<Record<CutinKind, CutinVisualSpec>> = 
       textColor: "#FFF2C9",
       glowColor: "#D89F3C",
       glowRadius: 18,
-      outlineColor: "rgba(45, 22, 6, 0.92)",
     },
   },
   vip_cleavage: {
@@ -264,7 +257,6 @@ export const CUTIN_VISUAL_SPECS: Readonly<Record<CutinKind, CutinVisualSpec>> = 
       textColor: "#FFECE6",
       glowColor: "#E8929C",
       glowRadius: 18,
-      outlineColor: "rgba(62, 14, 28, 0.92)",
     },
   },
   vip_mpose: {
@@ -292,7 +284,6 @@ export const CUTIN_VISUAL_SPECS: Readonly<Record<CutinKind, CutinVisualSpec>> = 
       textColor: "#FFF2C2",
       glowColor: "#DC143C",
       glowRadius: 22,
-      outlineColor: "rgba(56, 4, 16, 0.95)",
     },
   },
   gray: {
@@ -320,7 +311,6 @@ export const CUTIN_VISUAL_SPECS: Readonly<Record<CutinKind, CutinVisualSpec>> = 
       textColor: "#E2E8F0",
       glowColor: "#94A3B8",
       glowRadius: 12,
-      outlineColor: "rgba(15, 23, 42, 0.85)",
     },
   },
   black: {
@@ -348,7 +338,6 @@ export const CUTIN_VISUAL_SPECS: Readonly<Record<CutinKind, CutinVisualSpec>> = 
       textColor: "#F1F5F9",
       glowColor: "#DC264A",
       glowRadius: 16,
-      outlineColor: "rgba(0, 0, 0, 0.95)",
     },
   },
   blood: {
@@ -376,7 +365,6 @@ export const CUTIN_VISUAL_SPECS: Readonly<Record<CutinKind, CutinVisualSpec>> = 
       textColor: "#FFF0F2",
       glowColor: "#FF1E38",
       glowRadius: 24,
-      outlineColor: "rgba(65, 0, 12, 0.96)",
     },
   },
 };

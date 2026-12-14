@@ -1,5 +1,13 @@
-import { useEffect } from "react";
-import { Platform, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { useImage } from "@shopify/react-native-skia";
+import { useCallback, useEffect, useState } from "react";
+import {
+  type LayoutChangeEvent,
+  Platform,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -9,11 +17,13 @@ import Animated, {
   withSequence,
   withTiming,
 } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CUTIN_INPUT_GUARD_MS, type CutinKind } from "@/domain/games/chinchiro/cutin.data";
 import { CutinSkiaBackdrop } from "@/features/games/chinchiro/renderers/slot/CutinSkiaBackdrop";
 import {
   CUTIN_VISUAL_SPECS,
   type CutinVisualSpec,
+  VIP_CUTIN_ASSETS,
 } from "@/features/games/chinchiro/renderers/slot/cutinVisuals.data";
 import { FullscreenPresentationOverlay } from "@/features/games/chinchiro/renderers/slot/FullscreenPresentationOverlay";
 import { playCutinHaptic } from "@/infrastructure/device/haptics";
@@ -42,6 +52,7 @@ interface CutinTypographyStageProps {
   readonly spec: CutinVisualSpec;
   readonly presentationKey: number;
   readonly reducedMotion: boolean;
+  readonly bottomInset: number;
 }
 
 function CutinTypographyStage({
@@ -49,6 +60,7 @@ function CutinTypographyStage({
   spec,
   presentationKey,
   reducedMotion,
+  bottomInset,
 }: CutinTypographyStageProps) {
   const scaleShared = useSharedValue(1);
   const translateXShared = useSharedValue(0);
@@ -115,7 +127,11 @@ function CutinTypographyStage({
   return (
     <View
       pointerEvents="none"
-      style={[StyleSheet.absoluteFill, styles.textOverlay, isVip && styles.vipTextOverlay]}
+      style={[
+        StyleSheet.absoluteFill,
+        styles.textOverlay,
+        isVip && [styles.vipTextOverlay, { paddingBottom: Math.max(84, bottomInset + 64) }],
+      ]}
     >
       <Animated.View style={[styles.textFrame, animatedTextStyle]}>
         <Text
@@ -144,17 +160,40 @@ function CutinTypographyStage({
 }
 
 export function CutinPresentationLayer({ cutin, onDismiss }: CutinPresentationLayerProps) {
-  const { width, height } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
+  const [stageSize, setStageSize] = useState<{ readonly w: number; readonly h: number } | null>(
+    null,
+  );
+  const vipHipImage = useImage(VIP_CUTIN_ASSETS.vip_hip);
+  const vipCleavageImage = useImage(VIP_CUTIN_ASSETS.vip_cleavage);
+  const vipMposeImage = useImage(VIP_CUTIN_ASSETS.vip_mpose);
 
   useEffect(() => {
     if (!cutin) return;
     return playCutinHaptic(cutin.kind);
   }, [cutin]);
 
+  const handleStageLayout = useCallback((event: LayoutChangeEvent) => {
+    const { width: measuredW, height: measuredH } = event.nativeEvent.layout;
+    if (measuredW <= 0 || measuredH <= 0) return;
+    setStageSize((prev) =>
+      prev && prev.w === measuredW && prev.h === measuredH ? prev : { w: measuredW, h: measuredH },
+    );
+  }, []);
+
   if (!cutin) return null;
 
   const spec = CUTIN_VISUAL_SPECS[cutin.kind];
+  const width = stageSize?.w ?? windowWidth;
+  const height = stageSize?.h ?? windowHeight;
+  const vipImages = {
+    vip_hip: vipHipImage,
+    vip_cleavage: vipCleavageImage,
+    vip_mpose: vipMposeImage,
+  };
+  const preloadedVipImage = spec.vipAssetKey !== null ? vipImages[spec.vipAssetKey] : null;
 
   return (
     <FullscreenPresentationOverlay
@@ -167,16 +206,20 @@ export function CutinPresentationLayer({ cutin, onDismiss }: CutinPresentationLa
       presentationKey={cutin.id}
       visible
     >
-      <View style={styles.stage}>
+      <View onLayout={handleStageLayout} style={styles.stage}>
         <CutinSkiaBackdrop
+          bottomInset={insets.bottom}
           durationMs={cutin.durationMs}
           height={height}
           kind={cutin.kind}
+          preloadedVipImage={preloadedVipImage}
           presentationKey={cutin.id}
           reducedMotion={reducedMotion}
+          topInset={insets.top}
           width={width}
         />
         <CutinTypographyStage
+          bottomInset={insets.bottom}
           message={cutin.message}
           presentationKey={cutin.id}
           reducedMotion={reducedMotion}
@@ -198,7 +241,6 @@ const styles = StyleSheet.create({
   },
   vipTextOverlay: {
     justifyContent: "flex-end",
-    paddingBottom: 92,
   },
   textFrame: {
     alignItems: "center",

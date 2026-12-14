@@ -115,9 +115,19 @@ export function SlotMachineRenderer({
   const spinStateRef = useRef<SlotSpinState>(spinState);
   const cutinQueueCountRef = useRef<number>(0);
   const cutinSeqRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
+  const disabledRef = useRef<boolean>(disabled);
 
   spinStateRef.current = spinState;
   cutinQueueCountRef.current = cutinQueue.length;
+  disabledRef.current = disabled;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const spinConfig = useMemo<SlotSpinConfig>(
     () => ({ allowVita, vitaTriggerRate }),
@@ -144,13 +154,6 @@ export function SlotMachineRenderer({
 
   const isSpinning = spinState.phase === "spinning";
 
-  useEffect(() => {
-    const shouldRun = isSpinning && !disabled;
-    scheduleOnUI(() => {
-      clockActiveShared.value = shouldRun;
-    });
-  }, [clockActiveShared, disabled, isSpinning]);
-
   const handleClockFrame = useCallback(
     (frameInfo: FrameInfo) => {
       "worklet";
@@ -161,7 +164,15 @@ export function SlotMachineRenderer({
     [clockActiveShared, clockMsShared],
   );
 
-  useFrameCallback(handleClockFrame);
+  const clockFrameCallback = useFrameCallback(handleClockFrame, false);
+
+  useEffect(() => {
+    const shouldRun = isSpinning && !disabled;
+    clockFrameCallback.setActive(shouldRun);
+    scheduleOnUI(() => {
+      clockActiveShared.value = shouldRun;
+    });
+  }, [clockActiveShared, clockFrameCallback, disabled, isSpinning]);
 
   const dismissActiveCutin = useCallback(() => {
     cutinQueueCountRef.current = Math.max(0, cutinQueueCountRef.current - 1);
@@ -297,6 +308,7 @@ export function SlotMachineRenderer({
 
   const commitVitaThirdStop = useCallback(
     (observedFace: DieValue) => {
+      if (!mountedRef.current || disabledRef.current) return;
       const current = spinStateRef.current;
       if (current.phase !== "spinning" || current.stoppedReels[2] !== null) return;
       const result = transitionSlotSpin(
