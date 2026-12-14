@@ -104,7 +104,9 @@ function BetPhaseProgressBar({
   readonly betPhase: LocalBetPhase;
   readonly participants: readonly SessionParticipant[];
 }) {
-  const nameById = new Map(participants.map((p) => [p.id, p.displayName]));
+  const nameById = new Map(
+    participants.map((participant) => [participant.id, participant.displayName]),
+  );
   return (
     <View style={styles.betProgressRow}>
       {betPhase.childIds.map((childId, index) => {
@@ -166,6 +168,8 @@ export function ActiveGameStageSection({
   readonly onNextRound: () => void;
 }) {
   if (betPhase) {
+    const hasConfirmedBets = Object.keys(betPhase.bets).length > 0;
+    const quickStartPrefix = hasConfirmedBets ? "残りをデフォルトBET" : "全員デフォルトBET";
     return (
       <View style={styles.betSection}>
         <BetPhaseProgressBar betPhase={betPhase} participants={participants} />
@@ -176,7 +180,7 @@ export function ActiveGameStageSection({
           playerName={activePlayer?.displayName ?? "子プレイヤー"}
           playerChips={activePlayer?.currentChips}
           onConfirmBet={onConfirmBet}
-          quickStartLabel={`全員デフォルトBET（${baseBet.toLocaleString("en-US")}）で即開始`}
+          quickStartLabel={`${quickStartPrefix}（${baseBet.toLocaleString("en-US")}）で即開始`}
           onQuickStart={onSkipBet}
         />
       </View>

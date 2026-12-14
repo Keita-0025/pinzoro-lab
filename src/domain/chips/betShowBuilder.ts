@@ -357,7 +357,7 @@ function createEdgeBodies(
   for (let index = 0; index < pileCount; index += 1) {
     const point = spots[index];
     if (!point) continue;
-    const pileChips = restChips.filter((_, chipIdx) => chipIdx % pileCount === index);
+    const pileChips = restChips.filter((_, chipIndex) => chipIndex % pileCount === index);
     if (pileChips.length === 0) continue;
     bodies.push(
       buildChipBody({
@@ -483,9 +483,9 @@ export function buildBetShowFromChips(
   const stackStep = radius * 0.179;
 
   let bodies: ChipBodySpec[];
-  if (mode === "opening") {
+  if (mode === "opening" && amount === 5000) {
     bodies = createOpeningBodies(radius, stackStep, side, rng);
-  } else if (mode === "stack" || mode.startsWith("drop")) {
+  } else if (mode === "opening" || mode === "stack" || mode.startsWith("drop")) {
     const rawDrop = mode.startsWith("drop") ? Number(mode.slice(4)) : 0;
     const dropCount = Math.min(rawDrop, Math.max(0, chipIds.length - 1));
     bodies = createGroupedBodies(chipIds, dropCount, radius, stackStep, side, rng);

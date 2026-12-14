@@ -1,14 +1,11 @@
 import {
   BlendMode,
   ClipOp,
-  createPicture,
   type SkCanvas,
   Skia,
   type SkPath,
-  type SkPicture,
   type SkShader,
 } from "@shopify/react-native-skia";
-import { getChipIdsForBetAmount } from "@/domain/chips/betMotion";
 import { CHIP_VALUES, type ChipColorIndex } from "@/domain/chips/betMotion.data";
 import {
   CHIP_PALETTES,
@@ -18,7 +15,6 @@ import {
 } from "./palette.data";
 import {
   type CasinoSkiaFonts,
-  createConicShader,
   createLinearShader,
   createMetalShader,
   createRadialShader,
@@ -334,12 +330,21 @@ function drawChipMedallion(
 
   canvas.save();
   canvas.rotate((-0.37 + reflectionAngle * 0.38) * RAD_TO_DEG, 0, 0);
+  const cosTilt = Math.cos(0.1);
+  const sinTilt = Math.sin(0.1);
   canvas.save();
   canvas.translate(0, -91);
   canvas.rotate(-0.1 * RAD_TO_DEG, 0, 0);
   canvas.drawOval(
     Skia.XYWHRect(-112, -66, 224, 132),
-    makeFillPaint(createLinearShader(0, 21, 0, 69, ["#ffffff00", "#ffffff14", "#ffffff33"]), alpha),
+    makeFillPaint(
+      createLinearShader(-21 * sinTilt, 21 * cosTilt, -69 * sinTilt, 69 * cosTilt, [
+        "#ffffff00",
+        "#ffffff14",
+        "#ffffff33",
+      ]),
+      alpha,
+    ),
   );
   canvas.restore();
   canvas.restore();
@@ -370,33 +375,7 @@ function drawChipFace(
   const directionalPaint = (colors: readonly string[]) =>
     createLinearShader(dirX * 98, dirY * 98, -dirX * 98, -dirY * 98, colors);
 
-  const glossShader = createConicShader(reflectionAngle, [
-    dark,
-    mid,
-    highlight,
-    lightest,
-    core,
-    base,
-    mid,
-    highlight,
-    core,
-    mid,
-    base,
-    dark,
-    highlight,
-    lightest,
-    core,
-    dark,
-    base,
-    core,
-    mid,
-    dark,
-  ]);
-
   drawDisk(canvas, 100, primaryMetal, alpha);
-  drawDisk(canvas, 98, directionalPaint([lightest, core, mid, base, mid, core, highlight]), alpha);
-  drawRing(canvas, 96, 1.2, glossShader, alpha);
-  drawDisk(canvas, 94.5, directionalPaint([core, mid, dark, mid, core, dark]), alpha);
   drawDisk(canvas, 99, bezelMetal, alpha);
   drawDisk(canvas, 94, directionalPaint([highlight, core, mid, mid, dark, mid]), alpha);
   drawRing(canvas, 93, 1, base, alpha);
@@ -514,88 +493,4 @@ export function drawChipGleamSkia(
   drawGlowSkia(canvas, 71, 0, 13, 32, colorHex, 0.84 * strength, 0, BlendMode.Screen);
   drawGlowSkia(canvas, 70, 0, 3, 24, "#ffffff", strength, 0, BlendMode.Screen);
   canvas.restore();
-}
-
-export function createRackChipPicture(
-  amount: number,
-  fonts: CasinoSkiaFonts,
-  spadePath: SkPath | null,
-): SkPicture {
-  const sortedIds = [...getChipIdsForBetAmount(amount)].sort((left, right) => left - right);
-  const chipCount = sortedIds.length;
-
-  return createPicture(
-    (canvas) => {
-      for (let index = 0; index < chipCount; index += 1) {
-        const chipIndex = sortedIds[index];
-        if (chipIndex === undefined) continue;
-        const offset = index - (chipCount - 1) / 2;
-        drawChipSkia(
-          canvas,
-          {
-            chipIndex,
-            x: 82 + offset * (chipCount > 4 ? 12 : 17),
-            y: 55 - offset * 6,
-            radius: 42,
-            pitch: 0.8,
-            spin: offset * 0.15,
-            roll: offset * 0.061,
-            light: 0.22,
-            compact: true,
-          },
-          fonts,
-          spadePath,
-        );
-      }
-    },
-    { width: 164, height: 110 },
-  );
-}
-
-export function createSingleChipPicture(
-  chipIndex: ChipColorIndex,
-  stackDepth: number,
-  fonts: CasinoSkiaFonts,
-  spadePath: SkPath | null,
-): SkPicture {
-  const clampedDepth = Math.max(1, Math.min(3, stackDepth));
-
-  return createPicture(
-    (canvas) => {
-      canvas.save();
-      canvas.translate(54, 62);
-      canvas.scale(1, 0.78);
-      canvas.drawCircle(
-        0,
-        6,
-        46,
-        makeFillPaint(
-          createRadialShader(0, 6, 46, ["#000000cc", "#00000088", "#00000022", "#00000000"]),
-        ),
-      );
-      canvas.restore();
-
-      for (let layer = 0; layer < clampedDepth; layer += 1) {
-        const isTop = layer === clampedDepth - 1;
-        drawChipSkia(
-          canvas,
-          {
-            chipIndex,
-            x: 52,
-            y: 56 - layer * 9,
-            radius: 42,
-            pitch: 0.78,
-            spin: (layer - 1) * 0.12,
-            roll: 0,
-            light: 0.25,
-            compact: true,
-            covered: !isTop,
-          },
-          fonts,
-          spadePath,
-        );
-      }
-    },
-    { width: 104, height: 104 },
-  );
 }

@@ -47,10 +47,10 @@ function drawFireworkBurst(
     const px = centerX + dirX * easeNow;
     const py = centerY + dirY * easeNow + progress * progress * radius * 0.49;
 
-    const prevT = Math.max(0, progress - 0.075);
-    const easePrev = 1 - (1 - prevT) ** 3.8;
+    const previousProgress = Math.max(0, progress - 0.075);
+    const easePrev = 1 - (1 - previousProgress) ** 3.8;
     const prevX = centerX + dirX * easePrev;
-    const prevY = centerY + dirY * easePrev + prevT * prevT * radius * 0.49;
+    const prevY = centerY + dirY * easePrev + previousProgress * previousProgress * radius * 0.49;
 
     canvas.drawLine(
       prevX,
@@ -180,7 +180,15 @@ function drawCelebrationSparklers(
       Math.sin(particle.angle) * 166 * progress -
       177 * progress +
       202 * progress * progress;
-    drawTwinkleSkia(canvas, px, py, particle.width * 1.48, particle.tone, pulseWave(progress));
+    drawTwinkleSkia(
+      canvas,
+      px,
+      py,
+      particle.width * 1.48,
+      particle.tone,
+      pulseWave(progress),
+      BlendMode.Screen,
+    );
   }
 }
 
@@ -335,6 +343,7 @@ function drawRisingTableDust(
       particle.width * 1.3,
       look.tint,
       pulseWave(progress) * 0.82,
+      BlendMode.Screen,
     );
   }
 }

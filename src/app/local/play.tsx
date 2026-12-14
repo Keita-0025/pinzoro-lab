@@ -74,8 +74,10 @@ export default function LocalPlayScreen() {
   }
 
   const { parentId, activeBetChildId, activePlayerId } = resolveTurnIds(betPhase, activeRound);
-  const parent = session.participants.find((p) => p.id === parentId);
-  const activePlayer = session.participants.find((p) => p.id === activePlayerId);
+  const parent = session.participants.find((participant) => participant.id === parentId);
+  const activePlayer = session.participants.find(
+    (participant) => participant.id === activePlayerId,
+  );
   const isSettled = activeRound ? isActiveRoundSettled(activeRound) : false;
   const chipDeltas = activeRound ? getActiveRoundChipDeltas(activeRound) : {};
   const displayCycleNo = isSettled

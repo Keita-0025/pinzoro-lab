@@ -32,6 +32,26 @@ export interface CasinoSkiaFonts {
 let cachedFonts: CasinoSkiaFonts | null = null;
 let cachedSpadePath: SkPath | null | undefined;
 
+function matchFontSafe(
+  fontFamily: string | undefined,
+  fontSize: number,
+  fontWeight: "400" | "500" | "bold" | "800",
+): SkFont {
+  try {
+    return matchFont({ fontFamily, fontSize, fontWeight });
+  } catch {
+    return matchFont({ fontFamily: "System", fontSize });
+  }
+}
+
+export function parseSvgPathSafe(svg: string): SkPath | null {
+  try {
+    return Skia.Path.MakeFromSVGString(svg);
+  } catch {
+    return null;
+  }
+}
+
 export function getSharedCasinoSkiaFonts(): CasinoSkiaFonts {
   if (cachedFonts) return cachedFonts;
   const serifFamily = Platform.select({ ios: "Times New Roman", default: "serif" });
@@ -39,35 +59,27 @@ export function getSharedCasinoSkiaFonts(): CasinoSkiaFonts {
   const sansFamily = Platform.select({ ios: "Helvetica Neue", default: "sans-serif" });
 
   cachedFonts = {
-    chipValueFull: matchFont({ fontFamily: serifFamily, fontSize: 69, fontWeight: "bold" }),
-    chipValueCompact: matchFont({ fontFamily: serifFamily, fontSize: 86, fontWeight: "bold" }),
-    chipArcLabel: matchFont({ fontFamily: sansFamily, fontSize: 8, fontWeight: "800" }),
-    betEyebrowWide: matchFont({ fontFamily: sansFamily, fontSize: 15, fontWeight: "500" }),
-    betEyebrowTall: matchFont({ fontFamily: sansFamily, fontSize: 20, fontWeight: "500" }),
-    betAmountWide: matchFont({ fontFamily: displaySerifFamily, fontSize: 74, fontWeight: "400" }),
-    betAmountTall: matchFont({ fontFamily: displaySerifFamily, fontSize: 89, fontWeight: "400" }),
-    breakdownWide: matchFont({ fontFamily: sansFamily, fontSize: 17, fontWeight: "500" }),
-    breakdownTall: matchFont({ fontFamily: sansFamily, fontSize: 25, fontWeight: "500" }),
+    chipValueFull: matchFontSafe(serifFamily, 69, "bold"),
+    chipValueCompact: matchFontSafe(serifFamily, 86, "bold"),
+    chipArcLabel: matchFontSafe(sansFamily, 8, "800"),
+    betEyebrowWide: matchFontSafe(sansFamily, 15, "500"),
+    betEyebrowTall: matchFontSafe(sansFamily, 20, "500"),
+    betAmountWide: matchFontSafe(displaySerifFamily, 74, "400"),
+    betAmountTall: matchFontSafe(displaySerifFamily, 89, "400"),
+    breakdownWide: matchFontSafe(sansFamily, 17, "500"),
+    breakdownTall: matchFontSafe(sansFamily, 25, "500"),
   };
   return cachedFonts;
 }
 
 export function getSharedChipSpadePath(): SkPath | null {
   if (cachedSpadePath !== undefined) return cachedSpadePath;
-  cachedSpadePath = Skia.Path.MakeFromSVGString(CHIP_SPADE_SVG_PATH);
+  cachedSpadePath = parseSvgPathSafe(CHIP_SPADE_SVG_PATH);
   return cachedSpadePath;
 }
 
-// Skia's CSS color parser rejects 4-digit #RGBA strings and falls back to black, so expand them.
 function toSkiaColor(hex: string): SkColor {
   "worklet";
-  if (hex.startsWith("#") && hex.length === 5) {
-    const red = hex[1] ?? "0";
-    const green = hex[2] ?? "0";
-    const blue = hex[3] ?? "0";
-    const alpha = hex[4] ?? "f";
-    return Skia.Color(`#${red}${red}${green}${green}${blue}${blue}${alpha}${alpha}`);
-  }
   return Skia.Color(hex);
 }
 
@@ -106,7 +118,7 @@ export function createRadialShader(
   );
 }
 
-export function createConicShader(angleRad: number, stops: readonly string[]): SkShader {
+function createConicShader(angleRad: number, stops: readonly string[]): SkShader {
   "worklet";
   const colors = stops.map((stop) => toSkiaColor(stop));
   const localMatrix = Skia.Matrix().rotate(angleRad);
@@ -260,13 +272,14 @@ export function drawTwinkleSkia(
   radius: number,
   colorHex: string,
   alpha: number,
+  blendMode?: BlendMode,
 ): void {
   "worklet";
   if (alpha <= 0.001) return;
-  drawGlowSkia(canvas, x, y, radius * 1.22, radius * 1.22, colorHex, 0.51 * alpha);
-  drawGlowSkia(canvas, x, y, radius * 0.21, radius, colorHex, alpha);
-  drawGlowSkia(canvas, x, y, radius * 0.99, radius * 0.13, colorHex, alpha);
-  canvas.drawCircle(x, y, radius * 0.06, makeFillPaint("#fffde1", alpha));
+  drawGlowSkia(canvas, x, y, radius * 1.22, radius * 1.22, colorHex, 0.51 * alpha, 0, blendMode);
+  drawGlowSkia(canvas, x, y, radius * 0.21, radius, colorHex, alpha, 0, blendMode);
+  drawGlowSkia(canvas, x, y, radius * 0.99, radius * 0.13, colorHex, alpha, 0, blendMode);
+  canvas.drawCircle(x, y, radius * 0.06, makeFillPaint("#fffde1", alpha, blendMode));
 }
 
 export function drawCenteredTextSkia(
@@ -277,6 +290,7 @@ export function drawCenteredTextSkia(
   font: SkFont,
   paint: SkPaint,
   maxWidth?: number,
+  verticalAlign: "middle" | "alphabetic" = "middle",
 ): void {
   "worklet";
   const glyphIds = font.getGlyphIDs(text);
@@ -286,14 +300,15 @@ export function drawCenteredTextSkia(
     advanceWidth += glyphWidths[index] ?? 0;
   }
   const metrics = font.getMetrics();
-  const baselineY = centerY - (metrics.ascent + metrics.descent) * 0.5;
+  const baselineY =
+    verticalAlign === "alphabetic" ? centerY : centerY - (metrics.ascent + metrics.descent) * 0.5;
 
   if (maxWidth !== undefined && advanceWidth > maxWidth && advanceWidth > 0) {
     const scaleX = maxWidth / advanceWidth;
     canvas.save();
-    canvas.translate(centerX, baselineY);
+    canvas.translate(centerX, 0);
     canvas.scale(scaleX, 1);
-    canvas.drawText(text, -advanceWidth * 0.5, 0, paint, font);
+    canvas.drawText(text, -advanceWidth * 0.5, baselineY, paint, font);
     canvas.restore();
     return;
   }

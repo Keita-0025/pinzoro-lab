@@ -1,7 +1,7 @@
 import { Canvas, Group, Picture } from "@shopify/react-native-skia";
 import { useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { createSingleChipPicture } from "@/components/casino/drawChipSkia";
+import { createSingleChipPicture } from "@/components/casino/drawChipPicturesSkia";
 import { DENOMINATION_TO_CHIP_INDEX } from "@/components/casino/palette.data";
 import {
   getSharedCasinoSkiaFonts,

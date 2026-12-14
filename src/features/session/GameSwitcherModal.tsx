@@ -30,7 +30,9 @@ export function GameSwitcherModal({
                   key={game.id}
                   style={[styles.gameOption, isSelected && styles.gameOptionSelected]}
                   onPress={() => {
-                    onSelectGame(game.id);
+                    if (!isSelected) {
+                      onSelectGame(game.id);
+                    }
                     onClose();
                   }}
                 >

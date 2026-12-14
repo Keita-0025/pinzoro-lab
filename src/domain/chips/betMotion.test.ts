@@ -72,6 +72,9 @@ describe("betMotion pure domain logic", () => {
     expect(opening.particles).toHaveLength(126);
     expect(opening.lengthSec).toBeCloseTo(opening.endSec + 1.81, 6);
 
+    const nonDefaultOpening = createBetShow(500, "opening", rng);
+    expect(nonDefaultOpening.bodies.flatMap((body) => body.ids)).toEqual([3, 3, 3, 3, 3]);
+
     const styles: readonly ThrowStyleId[] = [
       "stack",
       "drop2",

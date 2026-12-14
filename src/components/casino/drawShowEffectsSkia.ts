@@ -84,18 +84,18 @@ function drawSingleChipBodyStack(
   const screenY = tableCenterY + STAGE_TILT_RATIO * pose.y - pose.z * 0.82;
   const gleamPulse = show.tier < 2 ? 0 : pulseWave((playbackSec - body.hitSec) / 0.215);
 
-  for (let stackIdx = 0; stackIdx < body.ids.length; stackIdx += 1) {
-    const chipId = body.ids[stackIdx];
-    const faceSeed = body.faces[stackIdx];
+  for (let stackIndex = 0; stackIndex < body.ids.length; stackIndex += 1) {
+    const chipId = body.ids[stackIndex];
+    const faceSeed = body.faces[stackIndex];
     if (chipId === undefined || !faceSeed) continue;
-    const chipY = screenY - stackIdx * body.stackStep * 0.82;
+    const chipY = screenY - stackIndex * body.stackStep * 0.82;
     const spinAngle = Math.atan2(
       Math.sin(pose.angle + faceSeed.angle),
       Math.cos(pose.angle + faceSeed.angle),
     );
-    const isTopChip = stackIdx === body.ids.length - 1;
+    const isTopChip = stackIndex === body.ids.length - 1;
 
-    if (stackIdx > 0) {
+    if (stackIndex > 0) {
       canvas.save();
       canvas.translate(screenX, chipY + 6);
       canvas.scale(1, STAGE_TILT_RATIO);
@@ -221,6 +221,8 @@ export function createShowFramePicture(
           stageHeight - 24,
           labelFont,
           makeFillPaint("#f2e6cf", labelAlpha),
+          undefined,
+          "alphabetic",
         );
       }
     },

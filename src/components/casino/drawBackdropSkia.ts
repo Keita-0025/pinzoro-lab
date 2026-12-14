@@ -32,6 +32,7 @@ import {
   fillRectSkia,
   makeFillPaint,
   makeStrokePaint,
+  parseSvgPathSafe,
   RAD_TO_DEG,
   strokeLineSkia,
 } from "./skiaPrimitives";
@@ -80,7 +81,7 @@ function getSignaturePaths() {
     readonly width: number;
   }[] = [];
   for (const command of PINZORO_SIGNATURE_COMMANDS) {
-    const path = Skia.Path.MakeFromSVGString(command.svg);
+    const path = parseSvgPathSafe(command.svg);
     if (!path) continue;
     compiled.push({
       kind: command.kind,

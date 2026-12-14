@@ -96,5 +96,40 @@ describe("chinchiro roundState", () => {
     );
     expect(pinzoro.phase).toBe("SETTLED");
     expect(pinzoro.chipDeltas).toEqual({ p1: 6000, p2: -5000, p3: -1000 });
+
+    const hifumi = applyRollToRound(
+      createChinchiroRound({
+        parentId: "p1",
+        childIds: ["p2", "p3"],
+        baseBet: 100,
+        childBets: { p2: 500 },
+      }),
+      [1, 2, 3],
+    );
+    expect(hifumi.phase).toBe("SETTLED");
+    expect(hifumi.chipDeltas).toEqual({ p1: -1200, p2: 1000, p3: 200 });
+
+    let menashi = createChinchiroRound({
+      parentId: "p1",
+      childIds: ["p2", "p3"],
+      baseBet: 100,
+      childBets: { p2: 300, p3: 200 },
+    });
+    menashi = applyRollToRound(menashi, [1, 4, 6]);
+    menashi = applyRollToRound(menashi, [2, 3, 5]);
+    menashi = applyRollToRound(menashi, [1, 2, 5]);
+    expect(menashi.phase).toBe("SETTLED");
+    expect(menashi.chipDeltas).toEqual({ p1: -500, p2: 300, p3: 200 });
+
+    for (const invalidBet of [0, -50, 1.5, Number.NaN]) {
+      expect(() =>
+        createChinchiroRound({
+          parentId: "p1",
+          childIds: ["p2"],
+          baseBet: 100,
+          childBets: { p2: invalidBet },
+        }),
+      ).toThrow("子のベットは正の整数である必要があります");
+    }
   });
 });

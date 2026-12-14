@@ -54,8 +54,8 @@ export function BetDeckControls({
   quickStartLabel,
   onQuickStart,
 }: BetDeckControlsProps) {
-  const rackItemWidth = Math.max(36, Math.floor((stageWidth - 20 - 6 * 5) / 7));
-  const rackCanvasWidth = Math.min(82, Math.max(30, rackItemWidth - 4));
+  const rackItemWidth = Math.max(24, Math.floor((stageWidth - 20 - 6 * 5) / 7));
+  const rackCanvasWidth = Math.min(82, Math.max(20, rackItemWidth - 4));
   const rackCanvasHeight = Math.round((rackCanvasWidth * RACK_LOGICAL_HEIGHT) / RACK_LOGICAL_WIDTH);
   const rackScale = rackCanvasWidth / RACK_LOGICAL_WIDTH;
 

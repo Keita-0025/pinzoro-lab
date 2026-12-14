@@ -7,6 +7,7 @@ import {
   useReducedMotion,
   useSharedValue,
 } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import {
   createBetShow,
   evaluateShowPlaybackTime,
@@ -22,7 +23,7 @@ import {
 import type { BetShow } from "@/domain/chips/betShowBuilder";
 import { BetDeckControls } from "./BetDeckControls";
 import { createBackdropPicture } from "./drawBackdropSkia";
-import { createRackChipPicture } from "./drawChipSkia";
+import { createRackChipPicture } from "./drawChipPicturesSkia";
 import { createShowFramePicture } from "./drawShowEffectsSkia";
 import { TIER_LOOKS } from "./palette.data";
 import { getSharedCasinoSkiaFonts, getSharedChipSpadePath } from "./skiaPrimitives";
@@ -62,14 +63,15 @@ export function BetTableStage({
 }: BetTableStageProps) {
   const reducedMotion = useReducedMotion();
   const resolvedInitial = resolveInitialBetAmount(initialAmount);
+  const previousInitialRef = useRef<number>(resolvedInitial);
   const styleBagsRef = useRef<Map<number, ThrowStyleId[]>>(new Map());
   const [stageWidth, setStageWidth] = useState(340);
 
+  const initialMode: StageModeId =
+    startWithOpening && resolvedInitial === 5000 ? "opening" : "stack";
   const [amount, setAmount] = useState<number>(resolvedInitial);
-  const [mode, setMode] = useState<StageModeId>(startWithOpening ? "opening" : "stack");
-  const [show, setShow] = useState<BetShow>(() =>
-    createBetShow(resolvedInitial, startWithOpening ? "opening" : "stack"),
-  );
+  const [mode, setMode] = useState<StageModeId>(initialMode);
+  const [show, setShow] = useState<BetShow>(() => createBetShow(resolvedInitial, initialMode));
 
   const isCompactStage = stageWidth <= 580;
   const stageAspectRatio = isCompactStage ? 800 / 680 : 800 / 540;
@@ -104,10 +106,37 @@ export function BetTableStage({
   const stageHeightShared = useSharedValue<number>(stageLogicalHeight);
   const elapsedSecShared = useSharedValue<number>(0);
   const speedShared = useSharedValue<number>(1);
-  const playbackSecShared = useSharedValue<number>(
-    startWithOpening || reducedMotion ? show.lengthSec + 1 : 0,
-  );
-  const isPlayingShared = useSharedValue<boolean>(!(startWithOpening || reducedMotion));
+  const shouldStartPlaying = !(initialMode === "opening" || reducedMotion);
+  const playbackSecShared = useSharedValue<number>(shouldStartPlaying ? 0 : show.lengthSec + 1);
+  const isPlayingShared = useSharedValue<boolean>(shouldStartPlaying);
+
+  const frameCallbackRef = useRef<{ setActive: (active: boolean) => void } | null>(null);
+  const stopFrameLoop = useCallback(() => {
+    frameCallbackRef.current?.setActive(false);
+  }, []);
+
+  const frameCallback = useFrameCallback((frameInfo) => {
+    if (!isPlayingShared.value) {
+      scheduleOnRN(stopFrameLoop);
+      return;
+    }
+    const deltaMs = frameInfo.timeSincePreviousFrame ?? 16.67;
+    const deltaSec = Math.min(0.034, Math.max(0, deltaMs * 0.001));
+    elapsedSecShared.value += deltaSec;
+    const currentShow = showShared.value;
+    const nextTime = evaluateShowPlaybackTime(
+      elapsedSecShared.value,
+      currentShow.endSec,
+      speedShared.value,
+    );
+    playbackSecShared.value = nextTime;
+    if (nextTime >= currentShow.lengthSec) {
+      isPlayingShared.value = false;
+      scheduleOnRN(stopFrameLoop);
+    }
+  }, shouldStartPlaying);
+
+  frameCallbackRef.current = frameCallback;
 
   const startPlayback = useCallback(
     (nextShow: BetShow, speed: number, snapToEnd: boolean) => {
@@ -118,10 +147,12 @@ export function BetTableStage({
       if (snapToEnd || reducedMotion) {
         playbackSecShared.value = nextShow.lengthSec + 1;
         isPlayingShared.value = false;
+        frameCallbackRef.current?.setActive(false);
         return;
       }
       playbackSecShared.value = 0;
       isPlayingShared.value = true;
+      frameCallbackRef.current?.setActive(true);
     },
     [
       breakdownShared,
@@ -138,22 +169,24 @@ export function BetTableStage({
     stageHeightShared.value = stageLogicalHeight;
   }, [stageHeightShared, stageLogicalHeight]);
 
-  useFrameCallback((frameInfo) => {
-    if (!isPlayingShared.value) return;
-    const deltaMs = frameInfo.timeSincePreviousFrame ?? 16.67;
-    const deltaSec = Math.min(0.034, Math.max(0, deltaMs * 0.001));
-    elapsedSecShared.value += deltaSec;
-    const currentShow = showShared.value;
-    const nextTime = evaluateShowPlaybackTime(
-      elapsedSecShared.value,
-      currentShow.endSec,
-      speedShared.value,
-    );
-    playbackSecShared.value = nextTime;
-    if (nextTime >= currentShow.lengthSec) {
-      isPlayingShared.value = false;
-    }
-  });
+  useEffect(() => {
+    if (!reducedMotion) return;
+    isPlayingShared.value = false;
+    playbackSecShared.value = showShared.value.lengthSec + 1;
+    frameCallbackRef.current?.setActive(false);
+  }, [isPlayingShared, playbackSecShared, reducedMotion, showShared]);
+
+  useEffect(() => {
+    if (previousInitialRef.current === resolvedInitial) return;
+    previousInitialRef.current = resolvedInitial;
+    const nextMode: StageModeId =
+      startWithOpening && resolvedInitial === 5000 ? "opening" : "stack";
+    const nextShow = createBetShow(resolvedInitial, nextMode);
+    setAmount(resolvedInitial);
+    setMode(nextMode);
+    setShow(nextShow);
+    startPlayback(nextShow, 1, nextMode === "opening");
+  }, [resolvedInitial, startPlayback, startWithOpening]);
 
   const dynamicFramePicture = useDerivedValue(() => {
     return createShowFramePicture(
@@ -191,23 +224,27 @@ export function BetTableStage({
     }
   }, []);
 
+  const isOverChips = playerChips !== undefined && (playerChips < 0 || amount > playerChips);
+
   return (
-    <View style={styles.salon} onLayout={handleStageLayout}>
+    <View style={styles.salon}>
       {playerName && (
         <View style={styles.playerStrip}>
           <View style={styles.playerStripLeft}>
             {playerBadge && <Text style={styles.playerBadge}>{playerBadge}</Text>}
-            <Text style={styles.playerName}>{playerName} のBET</Text>
+            <Text numberOfLines={1} style={styles.playerName}>
+              {playerName} のBET
+            </Text>
           </View>
           {playerChips !== undefined && (
-            <Text style={styles.playerChipsText}>
+            <Text style={[styles.playerChipsText, isOverChips && styles.playerChipsWarning]}>
               所持 {playerChips.toLocaleString("en-US")} CHIPS
             </Text>
           )}
         </View>
       )}
 
-      <View style={[styles.stageFrame, { height: viewHeight }]}>
+      <View style={[styles.stageFrame, { height: viewHeight }]} onLayout={handleStageLayout}>
         <Canvas style={{ width: stageWidth, height: viewHeight }}>
           <Group transform={[{ scale: canvasScale }]}>
             <Picture picture={backdropPicture} />
@@ -248,6 +285,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 8,
     backgroundColor: "#14090e",
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -255,6 +293,8 @@ const styles = StyleSheet.create({
     borderBottomColor: "rgba(235, 197, 139, 0.2)",
   },
   playerStripLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
@@ -272,6 +312,7 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   playerName: {
+    flexShrink: 1,
     color: CASINO_THEME.ivoryText,
     fontSize: 15,
     fontWeight: "800",
@@ -281,6 +322,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "700",
     fontVariant: ["tabular-nums"],
+  },
+  playerChipsWarning: {
+    color: CASINO_THEME.rubyDanger,
   },
   stageFrame: {
     width: "100%",

@@ -24,12 +24,14 @@ export function CasinoHeroBanner() {
   const scale = width / STAGE_LOGICAL_WIDTH;
 
   return (
-    <View style={styles.heroFrame} onLayout={handleLayout}>
-      <Canvas style={{ width, height }}>
-        <Group transform={[{ scale }]}>
-          <Picture picture={picture} />
-        </Group>
-      </Canvas>
+    <View style={styles.heroFrame}>
+      <View style={styles.innerCanvas} onLayout={handleLayout}>
+        <Canvas style={{ width, height }}>
+          <Group transform={[{ scale }]}>
+            <Picture picture={picture} />
+          </Group>
+        </Canvas>
+      </View>
     </View>
   );
 }
@@ -52,12 +54,14 @@ export function PinzoroSignatureCrest() {
   const scale = width / CREST_LOGICAL_WIDTH;
 
   return (
-    <View style={styles.crestFrame} onLayout={handleLayout}>
-      <Canvas style={{ width, height }}>
-        <Group transform={[{ scale }]}>
-          <Picture picture={picture} />
-        </Group>
-      </Canvas>
+    <View style={styles.crestFrame}>
+      <View style={styles.innerCanvas} onLayout={handleLayout}>
+        <Canvas style={{ width, height }}>
+          <Group transform={[{ scale }]}>
+            <Picture picture={picture} />
+          </Group>
+        </Canvas>
+      </View>
     </View>
   );
 }
@@ -78,5 +82,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: CASINO_THEME.goldBorder,
     backgroundColor: "#2a0814",
+  },
+  innerCanvas: {
+    width: "100%",
   },
 });

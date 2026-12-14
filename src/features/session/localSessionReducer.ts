@@ -1,4 +1,4 @@
-import type { ActiveRound } from "@/domain/games/activeRound";
+import { type ActiveRound, isActiveRoundSettled } from "@/domain/games/activeRound";
 import {
   applyBlackjackAction,
   type BlackjackAction,
@@ -121,7 +121,7 @@ function reduceConfirmChildBet(
   state: LocalSessionStoreState,
   amount: number,
 ): LocalSessionStoreState {
-  if (!state.session || !state.betPhase) {
+  if (state.session?.status !== "playing" || !state.betPhase) {
     return state;
   }
   if (!Number.isInteger(amount) || amount <= 0) {
@@ -166,20 +166,20 @@ function reduceConfirmChildBet(
 }
 
 function reduceSkipBetPhaseWithDefault(state: LocalSessionStoreState): LocalSessionStoreState {
-  if (!state.session || !state.betPhase) {
+  if (state.session?.status !== "playing" || !state.betPhase) {
     return state;
   }
 
-  const defaultBets: Record<string, number> = {};
+  const resolvedBets: Record<string, number> = {};
   for (const childId of state.betPhase.childIds) {
-    defaultBets[childId] = state.config.baseBet;
+    resolvedBets[childId] = state.betPhase.bets[childId] ?? state.config.baseBet;
   }
 
   const chinchiroState = createChinchiroRound({
     parentId: state.betPhase.parentId,
     childIds: state.betPhase.childIds,
     baseBet: state.config.baseBet,
-    childBets: defaultBets,
+    childBets: resolvedBets,
     maxRolls: state.config.maxRolls,
   });
 
@@ -287,6 +287,12 @@ export function localSessionReducer(
       return reduceApplyBlackjackAction(state, action.action);
 
     case "SWITCH_GAME": {
+      if (
+        action.gameType === state.config.gameType &&
+        (state.betPhase !== null || state.activeRound !== null)
+      ) {
+        return state;
+      }
       const nextConfig: LocalSessionConfig = {
         ...state.config,
         gameType: action.gameType,
@@ -305,7 +311,12 @@ export function localSessionReducer(
     }
 
     case "NEXT_ROUND": {
-      if (state.session?.status !== "playing") {
+      if (
+        state.session?.status !== "playing" ||
+        state.betPhase !== null ||
+        !state.activeRound ||
+        !isActiveRoundSettled(state.activeRound)
+      ) {
         return state;
       }
       const started = startRoundForSession(state.session, state.config);
