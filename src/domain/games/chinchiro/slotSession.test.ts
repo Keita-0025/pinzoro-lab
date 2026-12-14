@@ -217,7 +217,7 @@ describe("slotSession vita mode, online mode, and cutin speed linkage", () => {
     expect(hitRes.state.finalHand?.kind).toBe("PINZORO");
     expect(hitRes.state.vita.missed).toBe(false);
     expect(hitRes.emittedCues.some((cue) => cue.type === "VITA_MISS")).toBe(false);
-    expect(hitRes.emittedCues.some((cue) => cue.type === "FREEZE")).toBe(true);
+    expect(hitRes.emittedCues.some((cue) => cue.type === "FREEZE")).toBe(false);
   });
 
   it("ヒフミリーチのビタ押しはavoidモードで危険目を踏むとVITA_MISS、回避で成功となる", () => {
