@@ -121,7 +121,7 @@ export function drawPinzoroFreezeOverlay(
   reducedMotion: boolean,
 ): void {
   "worklet";
-  if (reducedMotion || pinzoroFreezeStartMs <= 0) return;
+  if (reducedMotion || pinzoroFreezeStartMs < 0) return;
   const elapsed = clockMs - pinzoroFreezeStartMs;
   if (elapsed < 0 || elapsed > PINZORO_FREEZE_DURATION_MS) return;
 
