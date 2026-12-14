@@ -137,22 +137,23 @@ export function createBetShow(
 export function projectChipOrientation(
   theta: number,
   yaw: number,
-  tiltRatio: number = STAGE_TILT_RATIO,
+  tiltRatio?: number,
 ): ProjectedChipOrientation {
   "worklet";
+  const resolvedTiltRatio = tiltRatio ?? STAGE_TILT_RATIO;
   const sinTheta = Math.sin(theta);
   const cosTheta = Math.cos(theta);
   const cosYaw = Math.cos(yaw);
   const sinYaw = Math.sin(yaw);
-  const tiltSine = Math.sqrt(1 - tiltRatio * tiltRatio);
+  const tiltSine = Math.sqrt(1 - resolvedTiltRatio * resolvedTiltRatio);
   const normalX = -sinYaw * sinTheta;
-  const normalY = tiltRatio * cosYaw * sinTheta - tiltSine * cosTheta;
-  const pitch = tiltRatio * cosTheta + tiltSine * cosYaw * sinTheta;
+  const normalY = resolvedTiltRatio * cosYaw * sinTheta - tiltSine * cosTheta;
+  const pitch = resolvedTiltRatio * cosTheta + tiltSine * cosYaw * sinTheta;
   const roll = Math.atan2(normalX, -normalY);
   const orient =
     Math.atan2(
-      (-Math.sin(roll) * cosYaw + Math.cos(roll) * tiltRatio * sinYaw) / pitch,
-      Math.cos(roll) * cosYaw + Math.sin(roll) * tiltRatio * sinYaw,
+      (-Math.sin(roll) * cosYaw + Math.cos(roll) * resolvedTiltRatio * sinYaw) / pitch,
+      Math.cos(roll) * cosYaw + Math.sin(roll) * resolvedTiltRatio * sinYaw,
     ) - yaw;
   return { roll, orient, pitch };
 }
@@ -214,20 +215,28 @@ export function evaluateChipBodyPose(
   elapsedSec: number,
   stageHeight: number,
   tableCenterY: number,
-  tiltRatio: number = STAGE_TILT_RATIO,
+  tiltRatio?: number,
 ): ChipBodyPose {
   "worklet";
+  const resolvedTiltRatio = tiltRatio ?? STAGE_TILT_RATIO;
   const ageSec = elapsedSec - body.hitSec;
   const launch = clamp01((elapsedSec - body.startSec) / body.durationSec);
   if (body.rim && ageSec < 0) {
-    return evaluateEdgeRollPose(body, body.rim, elapsedSec, stageHeight, tableCenterY, tiltRatio);
+    return evaluateEdgeRollPose(
+      body,
+      body.rim,
+      elapsedSec,
+      stageHeight,
+      tableCenterY,
+      resolvedTiltRatio,
+    );
   }
 
   const hang = (1 - launch) * (body.height + 141 * launch);
   const x = lerp(body.startX, body.x, launch);
   const y =
     lerp(body.startY, body.y, launch) +
-    (1 - launch) ** 2 * ((stageHeight - tableCenterY + 170) / tiltRatio - body.startY);
+    (1 - launch) ** 2 * ((stageHeight - tableCenterY + 170) / resolvedTiltRatio - body.startY);
   const bounceUnit = Math.max(0, ageSec) / (0.092 * body.speed);
   const bounce = body.hop * (parabolaHop(bounceUnit) + 0.17 * parabolaHop((bounceUnit - 1) / 0.51));
   const isSpin = body.special === "spin";
@@ -255,7 +264,7 @@ export function evaluateChipBodyPose(
     }
   }
 
-  const { pitch, roll, orient } = projectChipOrientation(theta, phi, tiltRatio);
+  const { pitch, roll, orient } = projectChipOrientation(theta, phi, resolvedTiltRatio);
   const sinTheta = Math.sin(theta);
 
   return {

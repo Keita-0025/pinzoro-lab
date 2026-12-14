@@ -189,7 +189,7 @@ export function ActiveGameStageSection({
       <View style={styles.betSection}>
         <BetPhaseProgressBar betPhase={betPhase} participants={participants} />
         <BetTableStage
-          key={`${roundCount}-${currentChildId ?? "bet"}`}
+          turnKey={`${roundCount}-${betPhase.activeChildIndex}-${currentChildId ?? "bet"}`}
           initialAmount={baseBet}
           playerBadge={`子 ${betPhase.activeChildIndex + 1}/${betPhase.childIds.length}`}
           playerName={activePlayer?.displayName ?? "子プレイヤー"}
