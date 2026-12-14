@@ -140,10 +140,11 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
     (snap: RoomSnapshot, currentTracked: TrackedActiveRound | null): TrackedActiveRound | null => {
       const pending = pendingBlackjackDealRef.current;
       if (!pending || snap.session.status !== "playing") return currentTracked;
-      if (snap.session.settings.gameType !== "blackjack" || snap.roundCount >= pending.roundNo) {
+      if (snap.roundCount >= pending.roundNo) {
         pendingBlackjackDealRef.current = null;
         return currentTracked;
       }
+      if (snap.session.settings.gameType !== "blackjack") return currentTracked;
       if (snap.roundCount + 1 !== pending.roundNo) return currentTracked;
       const round = buildBlackjackRoundFromSnapshot(snap, pending.deck);
       pendingBlackjackDealRef.current = null;
@@ -308,7 +309,11 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
       setLastEventText(`${event.cycleNo}周目・${event.roundNo}局目 ブラックジャック配札完了！`);
       pendingBlackjackDealRef.current = event;
       const currentSnap = snapshotRef.current;
-      if (currentSnap && currentSnap.roundCount + 1 === event.roundNo) {
+      if (
+        currentSnap &&
+        currentSnap.session.settings.gameType === "blackjack" &&
+        currentSnap.roundCount + 1 === event.roundNo
+      ) {
         updateTrackedRound(
           applyPendingBlackjackDealIfMatched(currentSnap, trackedRoundRef.current),
         );
@@ -341,6 +346,9 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
           case "GAME_CHANGED": {
             const entry = getGameCatalogEntry(event.gameType);
             setLastEventText(`ゲームを「${entry.shortLabel}」に切り替えました`);
+            if (event.gameType !== "blackjack") {
+              pendingBlackjackDealRef.current = null;
+            }
             updateTrackedRound(null);
             void refresh();
             return;
