@@ -16,7 +16,7 @@ import type { DiceRoll } from "@/domain/games/chinchiro/rules";
 import type { FreezeDrawRect } from "@/features/games/chinchiro/renderers/slot/drawFreezeSignatureSkia";
 import type { ActiveFreezePresentation } from "@/features/games/chinchiro/renderers/slot/FreezePresentationLayer";
 import { playFreezeAutoStopHaptic } from "@/infrastructure/device/haptics";
-import type { SlotSoundBank } from "@/infrastructure/device/slotAudio";
+import type { SlotSoundEffect } from "@/infrastructure/device/slotAudio";
 
 type FreezeCue = Extract<PresentationCue, { readonly type: "FREEZE" }>;
 type FreezeStageViewRef = RefObject<ComponentRef<typeof View> | null>;
@@ -34,7 +34,7 @@ export interface UseFreezeOrchestratorParams {
   readonly stageViewRef: FreezeStageViewRef;
   readonly disabled: boolean;
   readonly reducedMotion: boolean;
-  readonly soundBankRef: RefObject<SlotSoundBank | null>;
+  readonly playSlotSound: (effect: SlotSoundEffect) => void;
   readonly onStartSlowRespin: (msPerFace: number) => void;
   readonly onAutoStopReel: (reelIndex: ReelIndex, stopOrderIndex: 0 | 1 | 2) => void;
   readonly onFinalComplete: (finalDice: DiceRoll) => void;
@@ -136,7 +136,7 @@ export function useFreezeOrchestrator({
   stageViewRef,
   disabled,
   reducedMotion,
-  soundBankRef,
+  playSlotSound,
   onStartSlowRespin,
   onAutoStopReel,
   onFinalComplete,
@@ -159,6 +159,7 @@ export function useFreezeOrchestrator({
   const latestRef = useRef({
     disabled,
     reducedMotion,
+    playSlotSound,
     onStartSlowRespin,
     onAutoStopReel,
     onFinalComplete,
@@ -166,6 +167,7 @@ export function useFreezeOrchestrator({
   latestRef.current = {
     disabled,
     reducedMotion,
+    playSlotSound,
     onStartSlowRespin,
     onAutoStopReel,
     onFinalComplete,
@@ -258,11 +260,11 @@ export function useFreezeOrchestrator({
 
       const soundDelayMs = resolveFreezeSoundDelayMs(cue.pattern, isReduced);
       if (soundDelayMs <= 0) {
-        soundBankRef.current?.play("pinzoro_freeze");
+        latestRef.current.playSlotSound("pinzoro_freeze");
       } else {
         scheduleTimer(soundDelayMs, () => {
           if (mountedRef.current && runIdRef.current === runId && !latestRef.current.disabled) {
-            soundBankRef.current?.play("pinzoro_freeze");
+            latestRef.current.playSlotSound("pinzoro_freeze");
           }
         });
       }
@@ -280,13 +282,13 @@ export function useFreezeOrchestrator({
           }
           bumpStopPulse(orderIdx);
           runManagedHaptic((onDone) => playFreezeAutoStopHaptic(orderIdx, isReduced, onDone));
-          soundBankRef.current?.play("stop");
+          latestRef.current.playSlotSound("stop");
           latestRef.current.onAutoStopReel(orderIdx, orderIdx);
-          if (orderIdx === 2) soundBankRef.current?.play("win");
+          if (orderIdx === 2) latestRef.current.playSlotSound("win");
         });
       }
     },
-    [bumpStopPulse, runManagedHaptic, scheduleTimer, soundBankRef],
+    [bumpStopPulse, runManagedHaptic, scheduleTimer],
   );
 
   const startFreezeSequence = useCallback(

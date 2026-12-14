@@ -25,6 +25,10 @@ interface FreezePresentationLayerProps {
   readonly onDismiss: () => void;
 }
 
+function handleFreezeImageError(_error: Error): void {
+  return;
+}
+
 export function FreezePresentationLayer({
   freeze,
   snapshotImage,
@@ -33,7 +37,7 @@ export function FreezePresentationLayer({
 }: FreezePresentationLayerProps) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
-  const hipImage = useImage(FREEZE_HIP_ASSET);
+  const hipImage = useImage(FREEZE_HIP_ASSET, handleFreezeImageError);
   const [stageSize, setStageSize] = useState<{ readonly w: number; readonly h: number } | null>(
     null,
   );

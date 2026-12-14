@@ -48,7 +48,11 @@ import {
   playVitaMissHaptic,
   playVitaTriggerHaptic,
 } from "@/infrastructure/device/haptics";
-import { createSlotSoundBank, type SlotSoundBank } from "@/infrastructure/device/slotAudio";
+import {
+  createSlotSoundBank,
+  type SlotSoundBank,
+  type SlotSoundEffect,
+} from "@/infrastructure/device/slotAudio";
 
 const REEL_INDICES: readonly ReelIndex[] = [0, 1, 2];
 const SLOT_ASPECT_RATIO = SLOT_CANVAS_WIDTH / SLOT_CANVAS_HEIGHT;
@@ -124,13 +128,19 @@ export function SlotMachineRenderer({
     }
   }, []);
 
+  const playSlotSound = useCallback((effect: SlotSoundEffect) => {
+    if (!mountedRef.current) return;
+    if (soundBankRef.current === null) {
+      soundBankRef.current = createSlotSoundBank();
+    }
+    soundBankRef.current.play(effect);
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
-    const bank = createSlotSoundBank();
-    soundBankRef.current = bank;
     return () => {
       mountedRef.current = false;
-      bank.dispose();
+      soundBankRef.current?.dispose();
       soundBankRef.current = null;
       clearPendingHaptics();
     };
@@ -140,7 +150,7 @@ export function SlotMachineRenderer({
     stageViewRef,
     disabled,
     reducedMotion,
-    soundBankRef,
+    playSlotSound,
     onStartSlowRespin: (msPerFace) => startSlowRespinRef.current(msPerFace),
     onAutoStopReel: (reelIndex) => autoStopReelRef.current(reelIndex),
     onFinalComplete: onRollComplete,
@@ -237,9 +247,9 @@ export function SlotMachineRenderer({
       if (!isFinalVita) stageMotion.lockReelOnUI(cue.reelIndex, cue.value);
       if (wasFreezeAutoStop) return;
       playReelStopHaptic(isFinalVita);
-      soundBankRef.current?.play("stop");
+      playSlotSound("stop");
     },
-    [stageMotion],
+    [playSlotSound, stageMotion],
   );
 
   const applySingleCue = useCallback(
@@ -267,12 +277,12 @@ export function SlotMachineRenderer({
           const targetIdx = resolveRemainingReelIndex(nextState.stoppedReels);
           if (targetIdx !== null) stageMotion.rebaseReelOnUI(targetIdx, cue.msPerFace);
           runManagedHaptic(playVitaTriggerHaptic);
-          soundBankRef.current?.play("vita_trigger");
+          playSlotSound("vita_trigger");
           return;
         }
         case "VITA_MISS":
           playVitaMissHaptic();
-          soundBankRef.current?.play("vita_miss");
+          playSlotSound("vita_miss");
           return;
         case "FREEZE":
           isFreezeLockedRef.current = true;
@@ -281,7 +291,7 @@ export function SlotMachineRenderer({
           return;
         case "HAND_BANNER":
           if (!wasFreezeAutoStop && cue.hand.rank >= 11) {
-            soundBankRef.current?.play("win");
+            playSlotSound("win");
           }
           return;
         case "REEL_RESPIN":
@@ -293,7 +303,14 @@ export function SlotMachineRenderer({
           return;
       }
     },
-    [clearPendingHaptics, freezeOrchestrator, handleReelStopCue, runManagedHaptic, stageMotion],
+    [
+      clearPendingHaptics,
+      freezeOrchestrator,
+      handleReelStopCue,
+      playSlotSound,
+      runManagedHaptic,
+      stageMotion,
+    ],
   );
 
   const commitTransition = useCallback(
@@ -314,7 +331,7 @@ export function SlotMachineRenderer({
       }
       if (!hadTenpai && hasTenpaiNow && !nextState.vita.active && !wasFreezeAutoStop) {
         runManagedHaptic(playTenpaiHaptic);
-        soundBankRef.current?.play("tenpai");
+        playSlotSound("tenpai");
       }
       if (pendingCutins.length > 0) {
         cutinQueueCountRef.current += pendingCutins.length;
@@ -328,7 +345,7 @@ export function SlotMachineRenderer({
         }
       }
     },
-    [applySingleCue, freezeOrchestrator, onRollComplete, runManagedHaptic],
+    [applySingleCue, freezeOrchestrator, onRollComplete, playSlotSound, runManagedHaptic],
   );
 
   autoStopReelRef.current = (reelIndex: ReelIndex) => {
@@ -355,11 +372,19 @@ export function SlotMachineRenderer({
     if (!hasFreezeCue) {
       stageMotion.markLeverPulledOnUI();
       runManagedHaptic(playLeverPullHaptic);
-      soundBankRef.current?.play("lever");
+      playSlotSound("lever");
       stageMotion.restartReelsOnUI(REEL_INDICES, true);
     }
     commitTransition(result.emittedCues, result.state, false);
-  }, [clearPendingHaptics, commitTransition, disabled, runManagedHaptic, spinConfig, stageMotion]);
+  }, [
+    clearPendingHaptics,
+    commitTransition,
+    disabled,
+    playSlotSound,
+    runManagedHaptic,
+    spinConfig,
+    stageMotion,
+  ]);
 
   const commitVitaStop = useCallback(
     (reelIndex: ReelIndex, observedFace: DieValue) => {
@@ -439,7 +464,8 @@ export function SlotMachineRenderer({
     >
       <Canvas pointerEvents="none" style={{ width: stageWidth, height: stageHeight }}>
         <Group transform={[{ scale: canvasScale }]}>
-          <Picture picture={stageMotion.framePicture} />
+          <Picture picture={stageMotion.staticPicture} />
+          <Picture picture={stageMotion.dynamicFramePicture} />
         </Group>
       </Canvas>
 

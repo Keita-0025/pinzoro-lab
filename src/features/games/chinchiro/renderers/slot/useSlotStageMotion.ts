@@ -25,9 +25,11 @@ import {
 } from "@/domain/games/chinchiro/slotMotion";
 import { PINZORO_FREEZE_DURATION_MS } from "@/domain/games/chinchiro/slotMotion.data";
 import {
-  createSlotFramePicture,
-  getSharedSlotSkiaResources,
+  createSlotDynamicFramePicture,
+  getCachedSlotStaticPicture,
+  getSharedSlotSkiaFonts,
   type MarqueeDisplayMode,
+  resolveStaticMarqueeVariant,
 } from "@/features/games/chinchiro/renderers/slot/drawSlotCabinetSkia";
 import type { SlotMarqueePresentation } from "@/features/games/chinchiro/renderers/slot/slotMarqueeViewModel";
 
@@ -54,7 +56,17 @@ export interface SlotStageSyncInput {
 }
 
 export function useSlotStageMotion(sync: SlotStageSyncInput) {
-  const resources = useMemo(() => getSharedSlotSkiaResources(), []);
+  const fonts = useMemo(() => getSharedSlotSkiaFonts(), []);
+  const staticMarqueeVariant = resolveStaticMarqueeVariant(sync.marquee.mode);
+  const staticPicture = useMemo(
+    () =>
+      getCachedSlotStaticPicture({
+        isVitaActive: sync.isVitaActive,
+        marqueeVariant: staticMarqueeVariant,
+        hasTopPill: sync.hasTopPill,
+      }),
+    [staticMarqueeVariant, sync.hasTopPill, sync.isVitaActive],
+  );
   const { reducedMotion } = sync;
   const [freezeAnimActive, setFreezeAnimActive] = useState(false);
   const mountedRef = useRef(true);
@@ -83,18 +95,24 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
   const pinzoroFreezeAtShared = useSharedValue<number>(INACTIVE_FREEZE_START_MS);
   const freezeClockShared = useSharedValue<PinzoroFreezeClockState>(createIdlePinzoroFreezeClock());
 
-  const isSpinningShared = useSharedValue<boolean>(false);
-  const canStopReelsShared = useSharedValue<boolean>(false);
+  const isSpinningShared = useSharedValue<boolean>(sync.isSpinning);
+  const canStopReelsShared = useSharedValue<boolean>(sync.canStopReels);
   const isLeverReadyShared = useSharedValue<boolean>(!sync.leverDisabled);
-  const isVitaActiveShared = useSharedValue<boolean>(false);
-  const vitaTargetIndexShared = useSharedValue<number>(-1);
-  const tenpaiPairAShared = useSharedValue<number>(-1);
-  const tenpaiPairBShared = useSharedValue<number>(-1);
-  const marqueeModeShared = useSharedValue<MarqueeDisplayMode>("signature");
-  const marqueeEyebrowShared = useSharedValue<string>("✦ PULL THE LEVER ✦");
-  const marqueeHeadlineShared = useSharedValue<string>("");
-  const microLabelShared = useSharedValue<string>("◀ LEVER ON");
-  const hasTopPillShared = useSharedValue<boolean>(false);
+  const isVitaActiveShared = useSharedValue<boolean>(sync.isVitaActive);
+  const vitaTargetIndexShared = useSharedValue<number>(
+    sync.isVitaActive && sync.remainingReel !== null ? sync.remainingReel : -1,
+  );
+  const tenpaiPairAShared = useSharedValue<number>(
+    sync.tenpai !== null ? sync.tenpai.pairIndices[0] : -1,
+  );
+  const tenpaiPairBShared = useSharedValue<number>(
+    sync.tenpai !== null ? sync.tenpai.pairIndices[1] : -1,
+  );
+  const marqueeModeShared = useSharedValue<MarqueeDisplayMode>(sync.marquee.mode);
+  const marqueeEyebrowShared = useSharedValue<string>(sync.marquee.eyebrow);
+  const marqueeHeadlineShared = useSharedValue<string>(sync.marquee.headline);
+  const microLabelShared = useSharedValue<string>(sync.marquee.microLabel);
+  const hasTopPillShared = useSharedValue<boolean>(sync.hasTopPill);
 
   const reelMotions = useMemo<readonly SharedValue<ReelMotionState>[]>(
     () => [reelMotion0, reelMotion1, reelMotion2],
@@ -108,6 +126,25 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
     () => [bounceStart0, bounceStart1, bounceStart2],
     [bounceStart0, bounceStart1, bounceStart2],
   );
+
+  const {
+    isSpinning,
+    canStopReels,
+    leverDisabled,
+    isVitaActive,
+    remainingReel,
+    tenpai,
+    marquee,
+    hasTopPill,
+  } = sync;
+  const tenpaiPairA = tenpai !== null ? tenpai.pairIndices[0] : -1;
+  const tenpaiPairB = tenpai !== null ? tenpai.pairIndices[1] : -1;
+  const {
+    mode: marqueeMode,
+    eyebrow: marqueeEyebrow,
+    headline: marqueeHeadline,
+    microLabel,
+  } = marquee;
 
   useEffect(() => {
     if (!reducedMotion) return;
@@ -125,46 +162,44 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
   }, []);
 
   useEffect(() => {
-    const {
-      isSpinning,
-      canStopReels,
-      leverDisabled,
-      isVitaActive,
-      remainingReel,
-      tenpai,
-      marquee,
-      hasTopPill,
-    } = sync;
     const vitaIdx = isVitaActive && remainingReel !== null ? remainingReel : -1;
-    const pairA = tenpai !== null ? tenpai.pairIndices[0] : -1;
-    const pairB = tenpai !== null ? tenpai.pairIndices[1] : -1;
-    const { mode, eyebrow, headline, microLabel } = marquee;
     scheduleOnUI(() => {
       isSpinningShared.value = isSpinning;
       canStopReelsShared.value = canStopReels;
       isLeverReadyShared.value = !leverDisabled;
       isVitaActiveShared.value = isVitaActive;
       vitaTargetIndexShared.value = vitaIdx;
-      tenpaiPairAShared.value = pairA;
-      tenpaiPairBShared.value = pairB;
-      marqueeModeShared.value = mode;
-      marqueeEyebrowShared.value = eyebrow;
-      marqueeHeadlineShared.value = headline;
+      tenpaiPairAShared.value = tenpaiPairA;
+      tenpaiPairBShared.value = tenpaiPairB;
+      marqueeModeShared.value = marqueeMode;
+      marqueeEyebrowShared.value = marqueeEyebrow;
+      marqueeHeadlineShared.value = marqueeHeadline;
       microLabelShared.value = microLabel;
       hasTopPillShared.value = hasTopPill;
     });
   }, [
+    canStopReels,
     canStopReelsShared,
+    hasTopPill,
     hasTopPillShared,
     isLeverReadyShared,
+    isSpinning,
     isSpinningShared,
+    isVitaActive,
     isVitaActiveShared,
+    leverDisabled,
+    marqueeEyebrow,
     marqueeEyebrowShared,
+    marqueeHeadline,
     marqueeHeadlineShared,
+    marqueeMode,
     marqueeModeShared,
+    microLabel,
     microLabelShared,
-    sync,
+    remainingReel,
+    tenpaiPairA,
     tenpaiPairAShared,
+    tenpaiPairB,
     tenpaiPairBShared,
     vitaTargetIndexShared,
   ]);
@@ -309,11 +344,11 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
     [bounceStarts, clockMsShared, reelLocks, reelMotions],
   );
 
-  const framePicture = useDerivedValue(() => {
+  const dynamicFramePicture = useDerivedValue(() => {
     const locked0 = reelLock0.value >= 1 && reelLock0.value <= 6;
     const locked1 = reelLock1.value >= 1 && reelLock1.value <= 6;
     const locked2 = reelLock2.value >= 1 && reelLock2.value <= 6;
-    return createSlotFramePicture(
+    return createSlotDynamicFramePicture(
       {
         reelStage: {
           reels: [
@@ -363,12 +398,13 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
         hasTopPill: hasTopPillShared.value,
         pinzoroFreezeStartMs: pinzoroFreezeAtShared.value,
       },
-      resources,
+      fonts,
     );
-  }, [reducedMotion, resources]);
+  }, [fonts, reducedMotion]);
 
   return {
-    framePicture,
+    staticPicture,
+    dynamicFramePicture,
     restartReelsOnUI,
     lockReelOnUI,
     rebaseReelOnUI,
