@@ -21,21 +21,30 @@ function createSeededRng(seed: number): Rng {
   };
 }
 
+function runSpinToCompletion(config: SlotSpinConfig, rng: Rng) {
+  let { state } = transitionSlotSpin(
+    createInitialSlotSpinState(),
+    { type: "SPIN_START" },
+    config,
+    rng,
+  );
+  for (const reelIndex of [0, 1, 2] as const) {
+    if (state.freeze.triggered && state.stopOrder.length === 0) break;
+    ({ state } = transitionSlotSpin(state, { type: "REEL_STOP", reelIndex }, config, rng));
+  }
+  if (state.phase === "completed") return state;
+  for (const reelIndex of [0, 1, 2] as const) {
+    ({ state } = transitionSlotSpin(state, { type: "REEL_STOP", reelIndex }, config, rng));
+  }
+  return state;
+}
+
 function collectCutinOutcomeStats(spinCount: number): Map<CutinKind, CutinOutcomeCounts> {
   const config: SlotSpinConfig = { allowVita: false, vitaTriggerRate: 0 };
   const stats = new Map<CutinKind, CutinOutcomeCounts>();
 
   for (let seed = 1; seed <= spinCount; seed += 1) {
-    const rng = createSeededRng(seed);
-    let { state } = transitionSlotSpin(
-      createInitialSlotSpinState(),
-      { type: "SPIN_START" },
-      config,
-      rng,
-    );
-    ({ state } = transitionSlotSpin(state, { type: "REEL_STOP", reelIndex: 0 }, config, rng));
-    ({ state } = transitionSlotSpin(state, { type: "REEL_STOP", reelIndex: 1 }, config, rng));
-    ({ state } = transitionSlotSpin(state, { type: "REEL_STOP", reelIndex: 2 }, config, rng));
+    const state = runSpinToCompletion(config, createSeededRng(seed));
     const hand = state.finalHand;
     if (hand === null) continue;
     for (const kind of state.activeCutins) {
