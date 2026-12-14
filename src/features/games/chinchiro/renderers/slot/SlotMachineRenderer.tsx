@@ -38,7 +38,11 @@ import {
   playVitaMissHaptic,
   playVitaTriggerHaptic,
 } from "@/infrastructure/device/haptics";
-import { createSlotSoundBank, type SlotSoundBank } from "@/infrastructure/device/slotAudio";
+import {
+  createSlotSoundBank,
+  type SlotSoundBank,
+  type SlotSoundEffect,
+} from "@/infrastructure/device/slotAudio";
 
 const REEL_INDICES: readonly ReelIndex[] = [0, 1, 2];
 const SLOT_ASPECT_RATIO = SLOT_CANVAS_WIDTH / SLOT_CANVAS_HEIGHT;
@@ -100,13 +104,19 @@ export function SlotMachineRenderer({
     }
   }, []);
 
+  const playSlotSound = useCallback((effect: SlotSoundEffect) => {
+    if (!mountedRef.current) return;
+    if (soundBankRef.current === null) {
+      soundBankRef.current = createSlotSoundBank();
+    }
+    soundBankRef.current.play(effect);
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
-    const bank = createSlotSoundBank();
-    soundBankRef.current = bank;
     return () => {
       mountedRef.current = false;
-      bank.dispose();
+      soundBankRef.current?.dispose();
       soundBankRef.current = null;
       clearPendingHaptics();
     };
@@ -172,7 +182,7 @@ export function SlotMachineRenderer({
             stageMotion.lockReelOnUI(cue.reelIndex, cue.value);
           }
           playReelStopHaptic(wasVitaStop && cue.stopOrderIndex === 2);
-          soundBankRef.current?.play("stop");
+          playSlotSound("stop");
           return;
         case "CUT_IN":
           cutinSeqRef.current += 1;
@@ -189,21 +199,21 @@ export function SlotMachineRenderer({
             stageMotion.rebaseReelOnUI(targetIdx, cue.msPerFace);
           }
           runManagedHaptic(playVitaTriggerHaptic);
-          soundBankRef.current?.play("vita_trigger");
+          playSlotSound("vita_trigger");
           return;
         }
         case "VITA_MISS":
           playVitaMissHaptic();
-          soundBankRef.current?.play("vita_miss");
+          playSlotSound("vita_miss");
           return;
         case "FREEZE":
           stageMotion.markPinzoroFreezeOnUI();
           runManagedHaptic(playPinzoroFreezeHaptic);
-          soundBankRef.current?.play("pinzoro_freeze");
+          playSlotSound("pinzoro_freeze");
           return;
         case "HAND_BANNER":
           if (cue.hand.kind !== "PINZORO" && cue.hand.rank >= 11) {
-            soundBankRef.current?.play("win");
+            playSlotSound("win");
           }
           return;
         case "REEL_RESPIN":
@@ -213,7 +223,7 @@ export function SlotMachineRenderer({
           return;
       }
     },
-    [runManagedHaptic, stageMotion],
+    [playSlotSound, runManagedHaptic, stageMotion],
   );
 
   const commitTransition = useCallback(
@@ -229,7 +239,7 @@ export function SlotMachineRenderer({
       }
       if (!hadTenpai && hasTenpaiNow && !nextState.vita.active) {
         runManagedHaptic(playTenpaiHaptic);
-        soundBankRef.current?.play("tenpai");
+        playSlotSound("tenpai");
       }
       if (pendingCutins.length > 0) {
         cutinQueueCountRef.current += pendingCutins.length;
@@ -239,7 +249,7 @@ export function SlotMachineRenderer({
         onRollComplete(nextState.finalDice);
       }
     },
-    [applySingleCue, onRollComplete, runManagedHaptic],
+    [applySingleCue, onRollComplete, playSlotSound, runManagedHaptic],
   );
 
   const startSpin = useCallback(() => {
@@ -251,10 +261,18 @@ export function SlotMachineRenderer({
     clearPendingHaptics();
     stageMotion.markLeverPulledOnUI();
     runManagedHaptic(playLeverPullHaptic);
-    soundBankRef.current?.play("lever");
+    playSlotSound("lever");
     stageMotion.restartReelsOnUI(REEL_INDICES, true);
     commitTransition(result.emittedCues, result.state, false);
-  }, [clearPendingHaptics, commitTransition, disabled, runManagedHaptic, spinConfig, stageMotion]);
+  }, [
+    clearPendingHaptics,
+    commitTransition,
+    disabled,
+    playSlotSound,
+    runManagedHaptic,
+    spinConfig,
+    stageMotion,
+  ]);
 
   const commitVitaStop = useCallback(
     (reelIndex: ReelIndex, observedFace: DieValue) => {
@@ -321,7 +339,8 @@ export function SlotMachineRenderer({
     <View onLayout={handleStageLayout} style={[styles.stageRoot, { height: stageHeight }]}>
       <Canvas pointerEvents="none" style={{ width: stageWidth, height: stageHeight }}>
         <Group transform={[{ scale: canvasScale }]}>
-          <Picture picture={stageMotion.framePicture} />
+          <Picture picture={stageMotion.staticPicture} />
+          <Picture picture={stageMotion.dynamicFramePicture} />
         </Group>
       </Canvas>
 
