@@ -30,7 +30,7 @@ import {
   evaluateHand,
 } from "@/domain/games/chinchiro/rules";
 
-export type RerollConstraintMode = "preserve_stopped" | "override_stopped";
+type RerollConstraintMode = "preserve_stopped" | "override_stopped";
 
 export interface VitaTargetSpec {
   readonly mode: VitaRuleMode;
@@ -152,7 +152,7 @@ function applyCutinCheck(
   return { activeCutins: [...prev.activeCutins, cutin.kind], latestCutin: cutin };
 }
 
-export function rerollInternalDice(
+function rerollInternalDice(
   stoppedSequence: readonly DieValue[],
   activeCutins: readonly CutinKind[],
   mode: RerollConstraintMode,

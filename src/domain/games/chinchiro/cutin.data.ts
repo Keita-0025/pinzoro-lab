@@ -11,15 +11,15 @@ export type CutinKind =
   | "black"
   | "blood";
 
-export type CutinCategory = "gase" | "positive_fixed" | "vip" | "forbidden_vip" | "danger";
+type CutinCategory = "gase" | "positive_fixed" | "vip" | "forbidden_vip" | "danger";
 
 export type CutinStageMode = "banner" | "blood_drip" | "fullscreen_vip";
 
 export type CutinTiming = "spin_start" | "after_first_stop" | "after_second_stop";
 
-export type CutinTrack = "positive" | "danger";
+type CutinTrack = "positive" | "danger";
 
-export type CutinSpeedSpec =
+type CutinSpeedSpec =
   | { readonly kind: "fixed"; readonly msPerFace: number }
   | { readonly kind: "range"; readonly minMsPerFace: number; readonly maxMsPerFace: number };
 
