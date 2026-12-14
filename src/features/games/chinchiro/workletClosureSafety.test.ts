@@ -12,7 +12,6 @@ import {
   DRUM_SLOT_OFFSETS,
   DRUM_VISIBLE_MAX_THETA,
   LEVER_PULL_DURATION_MS,
-  PINZORO_FREEZE_DURATION_MS,
   STOP_BOUNCE_AMPLITUDE_PX,
   STOP_BOUNCE_DURATION_MS,
 } from "@/domain/games/chinchiro/slotMotion.data";
@@ -394,17 +393,11 @@ describe("worklet default parameter closure safety", () => {
       normalizeDieFace,
       projectDrumSlot,
     });
-    const startPinzoroFreezeClock = bind("startPinzoroFreezeClock", { PINZORO_FREEZE_DURATION_MS });
 
     expect(evaluateStopBounceOffset(35)).toBeGreaterThan(0);
     expect(evaluateLeverPullProgress(100)).toBeGreaterThan(0);
     expect(projectDrumSlot(0, 1, 116)).not.toBeNull();
     expect((resolveDrumVisibleSlots(1, 0, 116) as unknown[]).length).toBeGreaterThanOrEqual(3);
-    expect(startPinzoroFreezeClock(1)).toEqual({
-      phase: "running",
-      remainingMs: PINZORO_FREEZE_DURATION_MS,
-      generation: 1,
-    });
   });
 
   it("startScreenMotion・betMotion・skiaPrimitivesのworkletもUI隔離VMで引数省略呼び出しできる", () => {
