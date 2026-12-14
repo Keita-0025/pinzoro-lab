@@ -103,21 +103,28 @@ export function playStartScreenHipJiggleHaptic(): () => void {
   };
 }
 
-export function playCutinHaptic(kind: CutinKind): () => void {
-  const steps = CUTIN_HAPTIC_PATTERNS[kind];
+function scheduleHapticSteps(steps: readonly HapticStep[], onComplete?: () => void): () => void {
   const timerIds: ReturnType<typeof setTimeout>[] = [];
-
+  let maxDelay = 0;
   for (const step of steps) {
     if (step.delayMs <= 0) {
       triggerHapticAction(step.action);
     } else {
+      maxDelay = Math.max(maxDelay, step.delayMs);
       const timerId = setTimeout(() => {
         triggerHapticAction(step.action);
       }, step.delayMs);
       timerIds.push(timerId);
     }
   }
-
+  if (onComplete) {
+    if (maxDelay <= 0) {
+      onComplete();
+    } else {
+      const doneTimerId = setTimeout(onComplete, maxDelay + 10);
+      timerIds.push(doneTimerId);
+    }
+  }
   return () => {
     for (const timerId of timerIds) {
       clearTimeout(timerId);
@@ -125,10 +132,57 @@ export function playCutinHaptic(kind: CutinKind): () => void {
   };
 }
 
+export function playCutinHaptic(kind: CutinKind): () => void {
+  return scheduleHapticSteps(CUTIN_HAPTIC_PATTERNS[kind]);
+}
+
+export function playLeverPullHaptic(onComplete?: () => void): () => void {
+  return scheduleHapticSteps(
+    [
+      { delayMs: 0, action: IMPACT_MEDIUM },
+      { delayMs: 55, action: IMPACT_LIGHT },
+    ],
+    onComplete,
+  );
+}
+
 export function playReelStopHaptic(isVita: boolean): void {
   triggerHapticAction(isVita ? IMPACT_HEAVY : IMPACT_LIGHT);
 }
 
+export function playTenpaiHaptic(onComplete?: () => void): () => void {
+  return scheduleHapticSteps(
+    [
+      { delayMs: 0, action: IMPACT_MEDIUM },
+      { delayMs: 75, action: IMPACT_HEAVY },
+    ],
+    onComplete,
+  );
+}
+
+export function playVitaTriggerHaptic(onComplete?: () => void): () => void {
+  return scheduleHapticSteps(
+    [
+      { delayMs: 0, action: IMPACT_HEAVY },
+      { delayMs: 85, action: IMPACT_MEDIUM },
+      { delayMs: 170, action: IMPACT_HEAVY },
+    ],
+    onComplete,
+  );
+}
+
 export function playVitaMissHaptic(): void {
   triggerHapticAction(NOTIFY_ERROR);
+}
+
+export function playPinzoroFreezeHaptic(onComplete?: () => void): () => void {
+  return scheduleHapticSteps(
+    [
+      { delayMs: 0, action: IMPACT_HEAVY },
+      { delayMs: 110, action: IMPACT_HEAVY },
+      { delayMs: 240, action: NOTIFY_SUCCESS },
+      { delayMs: 400, action: IMPACT_HEAVY },
+    ],
+    onComplete,
+  );
 }
