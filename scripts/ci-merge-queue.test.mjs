@@ -20,7 +20,7 @@ test("CI runs on main PRs and isolated merge groups without queue writes", () =>
   assert.deepEqual(workflow.permissions, { contents: "read" });
   assert.equal(verify.permissions, undefined);
   assert.equal(verify.steps[0].with["persist-credentials"], false);
-  assert.equal(pr.if, "github.event_name == 'pull_request'");
+  assert.equal(pr.if, "!cancelled() && github.event_name == 'pull_request'");
   assert.equal(ci.name, "CI");
   assert.equal(ci.if, "always()");
   assert.deepEqual(ci.needs, ["verify", "pr"]);
@@ -64,6 +64,7 @@ test("scope detection uses the group range even when origin/main has advanced", 
         GITHUB_STEP_SUMMARY: path.join(cwd, "summary"),
         GITHUB_EVENT_NAME: event,
         GITHUB_BASE_REF: event === "pull_request" ? "main" : "",
+        SAME_REPO_PR: String(event === "pull_request"),
         GROUP_BASE: from,
         GROUP_HEAD: to,
       },
@@ -71,9 +72,10 @@ test("scope detection uses the group range even when origin/main has advanced", 
   }
   assert.equal(detect("merge_group", base, head), 0);
   const group = fs.readFileSync(output, "utf8");
-  for (const key of ["db", "deps", "actions", "native_check", "needs_node", "eas_update_check"]) {
+  for (const key of ["db", "deps", "actions", "needs_node", "eas_update_check"]) {
     assert.ok(group.includes(`${key}=true\n`), key);
   }
+  assert.match(group, /native_check=false/);
   assert.equal(detect("pull_request", "", ""), 0);
   const pull = fs.readFileSync(output, "utf8");
   assert.match(pull, /actions=true/);

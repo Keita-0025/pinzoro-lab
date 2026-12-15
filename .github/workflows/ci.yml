@@ -18,7 +18,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     outputs:
-      deps: ${{ steps.changes.outputs.deps }}
+      review_deps: ${{ steps.changes.outputs.deps == 'true' && steps.basic.outcome == 'success' }}
       native_check: ${{ steps.changes.outputs.native_check }}
       base_hash: ${{ steps.fingerprint.outputs.base_hash }}
       head_hash: ${{ steps.fingerprint.outputs.head_hash }}
@@ -31,6 +31,7 @@ jobs:
       - name: Detect changed scopes
         id: changes
         env:
+          SAME_REPO_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
           GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
@@ -91,6 +92,10 @@ jobs:
             needs_node=true
           fi
 
+          if [ "$SAME_REPO_PR" != "true" ]; then
+            native_check=false
+          fi
+
           run_eas_update_check=false
           if [ "$needs_node" = "true" ] || [ "$eas_update_check" = "true" ]; then
             run_eas_update_check=true
@@ -145,6 +150,7 @@ jobs:
 
       - name: Run basic checks (lint, typecheck, deps:check, all tests)
         if: steps.changes.outputs.needs_node == 'true'
+        id: basic
         run: pnpm verify:all
 
       - name: Verify EAS Update delivery paths (Dedicated App + Expo Go)
@@ -200,7 +206,7 @@ jobs:
 
   pr:
     needs: verify
-    if: github.event_name == 'pull_request'
+    if: "!cancelled() && github.event_name == 'pull_request'"
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -211,20 +217,20 @@ jobs:
       PR_NUMBER: ${{ github.event.pull_request.number }}
     steps:
       - name: Dependency review
-        if: needs.verify.outputs.deps == 'true'
+        if: needs.verify.outputs.review_deps == 'true'
         uses: actions/dependency-review-action@v5.0.1
         with:
           fail-on-severity: high
           comment-summary-in-pr: on-failure
 
       - name: Clear stale native rebuild label
-        if: needs.verify.outputs.native_check == 'false' && contains(github.event.pull_request.labels.*.name, 'native-rebuild-required') && github.event.pull_request.head.repo.full_name == github.repository
+        if: needs.verify.result == 'success' && needs.verify.outputs.native_check == 'false' && contains(github.event.pull_request.labels.*.name, 'native-rebuild-required') && github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh pr edit "$PR_NUMBER" --remove-label "native-rebuild-required"
 
       - name: Sync native rebuild label and auto-merge
-        if: needs.verify.outputs.native_check == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        if: needs.verify.result == 'success' && needs.verify.outputs.native_check == 'true' && github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BASE_HASH: ${{ needs.verify.outputs.base_hash }}
