@@ -1,4 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { isThrowStyleAvailable } from "@/domain/chips/betMotion";
+import {
+  ALL_THROW_STYLES,
+  type StageModeId,
+  type ThrowStyleId,
+} from "@/domain/chips/betMotion.data";
 import {
   clearBetConfirmGuard,
   createBetConfirmGuardState,
@@ -13,18 +19,60 @@ import {
   tryQuickStartTurn,
 } from "@/domain/chips/betStageState";
 
+function createDeterministicRng(seed = 424242): () => number {
+  let state = seed;
+  return () => {
+    state = (state * 48271) % 2147483647;
+    return state / 2147483647;
+  };
+}
+
 describe("betStageState", () => {
   it("初期BET金額と初期モード、リセット入力比較を境界値を含めて正しく解決する", () => {
     expect(resolveInitialBetAmount(undefined)).toBe(5000);
     expect(resolveInitialBetAmount(0)).toBe(5000);
     expect(resolveInitialBetAmount(-100)).toBe(5000);
+    expect(resolveInitialBetAmount(100.5)).toBe(5000);
+    expect(resolveInitialBetAmount(1_000_001)).toBe(5000);
     expect(resolveInitialBetAmount(Number.NaN)).toBe(5000);
     expect(resolveInitialBetAmount(Number.POSITIVE_INFINITY)).toBe(5000);
+    expect(resolveInitialBetAmount(1)).toBe(1);
     expect(resolveInitialBetAmount(100)).toBe(100);
+    expect(resolveInitialBetAmount(777)).toBe(777);
+    expect(resolveInitialBetAmount(1_000_000)).toBe(1_000_000);
 
     expect(resolveInitialStageMode(5000, true)).toBe("opening");
-    expect(resolveInitialStageMode(5000, false)).toBe("stack");
-    expect(resolveInitialStageMode(1000, true)).toBe("stack");
+
+    const rng = createDeterministicRng(7777);
+    const seenModes = new Set<StageModeId>();
+    let previousMode: StageModeId = "opening";
+    for (let step = 0; step < 24; step += 1) {
+      const nextMode = resolveInitialStageMode(5000, false, previousMode, new Map(), rng);
+      expect(nextMode).not.toBe("opening");
+      expect(nextMode).not.toBe(previousMode);
+      expect(ALL_THROW_STYLES).toContain(nextMode as ThrowStyleId);
+      seenModes.add(nextMode);
+      previousMode = nextMode;
+    }
+    expect(seenModes.size).toBeGreaterThan(1);
+
+    const smallAmountMode = resolveInitialStageMode(1000, true, "stack", new Map(), rng);
+    expect(smallAmountMode).not.toBe("opening");
+    expect(smallAmountMode).not.toBe("stack");
+    expect(isThrowStyleAvailable(1000, smallAmountMode as ThrowStyleId)).toBe(true);
+
+    for (const smallAmount of [1, 50]) {
+      let prev: StageModeId = "opening";
+      const bags = new Map<number, ThrowStyleId[]>();
+      for (let step = 0; step < 20; step += 1) {
+        const mode = resolveInitialStageMode(smallAmount, false, prev, bags, rng);
+        expect(mode).not.toBe("opening");
+        expect(mode).not.toBe(prev);
+        expect(mode.startsWith("drop")).toBe(false);
+        expect(isThrowStyleAvailable(smallAmount, mode as ThrowStyleId)).toBe(true);
+        prev = mode;
+      }
+    }
 
     expect(normalizeBetStageTurnKey(undefined)).toBe("__default__");
     expect(normalizeBetStageTurnKey("0-1-local-3")).toBe("0-1-local-3");

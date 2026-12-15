@@ -26,16 +26,6 @@ export type ThrowStyleId =
 
 export type StageModeId = ThrowStyleId | "opening";
 
-export const SELECTABLE_THROW_STYLES: readonly ThrowStyleId[] = [
-  "stack",
-  "drop2",
-  "drop3",
-  "drop4",
-  "slam",
-  "roll",
-  "spin",
-] as const;
-
 export const ALL_THROW_STYLES: readonly ThrowStyleId[] = [
   "stack",
   "drop2",
@@ -48,19 +38,6 @@ export const ALL_THROW_STYLES: readonly ThrowStyleId[] = [
   "waves",
   "cascade",
 ] as const;
-
-export const THROW_STYLE_LABELS: Readonly<Record<ThrowStyleId, string>> = {
-  stack: "束のまま",
-  drop2: "2枚こぼす",
-  drop3: "3枚こぼす",
-  drop4: "4枚こぼす",
-  slam: "ひとつかみ",
-  roll: "縁で転がる",
-  spin: "その場で回る",
-  pause: "一枚ずつ",
-  waves: "二度に分けて",
-  cascade: "指先からこぼす",
-};
 
 export const TIER_CHIP_RADII: readonly number[] = [28, 44, 47, 50, 53, 54];
 export const TIER_TAIL_DURATIONS: readonly number[] = [0.33, 0.41, 0.46, 0.63, 1.19, 1.81];

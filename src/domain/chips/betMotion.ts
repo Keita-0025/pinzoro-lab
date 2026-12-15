@@ -316,3 +316,35 @@ export function formatBetChipBreakdown(chipIds: readonly ChipColorIndex[]): stri
 
   return segments.join("   +   ");
 }
+
+export function formatBetAmountBreakdown(
+  amount: number,
+  chipIds: readonly ChipColorIndex[],
+): string {
+  let total = 0;
+  for (let index = 0; index < chipIds.length; index += 1) {
+    const chipId = chipIds[index];
+    if (chipId !== undefined) {
+      total += CHIP_VALUES[chipId];
+    }
+  }
+  if (total === amount) {
+    return formatBetChipBreakdown(chipIds);
+  }
+
+  let remaining = Math.max(1, Math.floor(amount));
+  const displayOrder: readonly ChipColorIndex[] = [5, 4, 3, 2, 1, 0];
+  const segments: string[] = [];
+
+  for (const colorIndex of displayOrder) {
+    const unitValue = CHIP_VALUES[colorIndex];
+    const count = Math.floor(remaining / unitValue);
+    if (count > 0) {
+      remaining -= count * unitValue;
+      const formattedUnit = unitValue >= 1000 ? "1,000" : String(unitValue);
+      segments.push(`${formattedUnit} × ${count.toLocaleString("en-US")}`);
+    }
+  }
+
+  return segments.join("   +   ");
+}
