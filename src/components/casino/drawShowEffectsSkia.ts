@@ -15,7 +15,8 @@ import {
   STAGE_LOGICAL_WIDTH,
   STAGE_TILT_RATIO,
 } from "@/domain/chips/betMotion.data";
-import type { BetShow, ChipBodySpec } from "@/domain/chips/betShowBuilder";
+import type { ChipBodySpec } from "@/domain/chips/betShowBody";
+import type { BetShow } from "@/domain/chips/betShowBuilder";
 import { drawTierLightsAndPulsesSkia } from "./drawCelebrationSkia";
 import { drawChipGleamSkia, drawChipSkia } from "./drawChipSkia";
 import { TIER_LOOKS } from "./palette.data";
