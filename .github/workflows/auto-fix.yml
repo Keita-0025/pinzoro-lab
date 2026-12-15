@@ -54,12 +54,14 @@ jobs:
           fi
           [[ $NUMBER =~ ^[1-9][0-9]{0,9}$ ]] || { echo "::error::Invalid issue number"; exit 1; }
           gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER" |
-            jq -ce --arg owner "$GITHUB_REPOSITORY_OWNER" --arg number "$NUMBER" '
+            jq -ce --arg owner "$GITHUB_REPOSITORY_OWNER" --arg number "$NUMBER" --arg event "$GITHUB_EVENT_NAME" '
               select((.number | tostring) == $number and .state == "open" and
                 (has("pull_request") | not) and
+                ($event == "workflow_dispatch" or
+                  ($event == "issues" and any(.labels[]?; .name == "auto-fix"))) and
                 (.user.login == $owner or .user.login == "github-actions[bot]")) |
               {number,title,body}' > "$RUNNER_TEMP/issue.json" ||
-            { echo "::error::Expected an open issue by the owner or GitHub Actions"; exit 1; }
+            { echo "::error::Issue is not eligible or auto-fix label was removed"; exit 1; }
           echo "number=$NUMBER" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -102,7 +104,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - name: Limit edits to tracked source files
+        id: edits
         env:
           PROPOSAL: ${{ needs.generate.outputs.edits }}
         shell: python
@@ -112,6 +116,7 @@ jobs:
           if not isinstance(edits, list) or len(edits) > 12:
               raise SystemExit("Invalid edit count")
           tracked = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
+          edited = set()
           for edit in edits:
               name, old, new = edit["path"], edit["before"], edit["after"]
               path = pathlib.Path(name)
@@ -126,11 +131,33 @@ jobs:
               if not result.strip():
                   raise SystemExit("Empty file")
               path.write_text(result, encoding="utf-8")
+              edited.add(name)
+          subprocess.run(["git", "diff", "--cached", "--quiet"], check=True)
+          paths = subprocess.check_output(["git", "diff", "--name-only", "-z"])
+          changed = set(paths.decode().split("\0")) - {""}
+          if not changed <= edited:
+              raise SystemExit("Unexpected changes")
+          if changed:
+              (pathlib.Path(os.environ["RUNNER_TEMP"]) / "edited").write_bytes(paths)
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  print("changed=true", file=output)
+      - name: Format only changed files with locked Biome
+        if: steps.edits.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          tools=$(mktemp -d)
+          jq '{devDependencies: {"@biomejs/biome": .devDependencies["@biomejs/biome"]}}' package.json > "$tools/package.json"
+          yq '.importers = {".": {"devDependencies": {"@biomejs/biome": .importers["."].devDependencies["@biomejs/biome"]}}}' \
+            pnpm-lock.yaml > "$tools/pnpm-lock.yaml"
+          pnpm --dir "$tools" install --frozen-lockfile --ignore-scripts
+          xargs -0 -r "$tools/node_modules/.bin/biome" format --write < "$RUNNER_TEMP/edited"
+          git --literal-pathspecs add --pathspec-from-file="$RUNNER_TEMP/edited" --pathspec-file-nul
       - id: diff
         run: |
           set -euo pipefail
-          git diff --check > /dev/null || { echo "::error::Invalid whitespace"; exit 1; }
-          git diff --no-ext-diff --no-color > "$RUNNER_TEMP/fix.patch"
+          git diff --quiet || { echo "::error::Unexpected unstaged changes"; exit 1; }
+          git diff --cached --check > /dev/null || { echo "::error::Invalid whitespace"; exit 1; }
+          git diff --cached --no-ext-diff --no-color > "$RUNNER_TEMP/fix.patch"
           if [[ ! -s "$RUNNER_TEMP/fix.patch" ]]; then
             echo "::notice::No changes proposed"
             exit 0
@@ -190,7 +217,29 @@ jobs:
         run: |
           set -euo pipefail
           branch="autofix/issue-$NUMBER-$GITHUB_RUN_ID"
-          git -c credential.helper='!gh auth git-credential' push origin "HEAD:refs/heads/$branch"
+          ref="refs/heads/$branch"
+          remote=$(git ls-remote --refs origin "$ref")
+          if [[ -z $remote ]]; then
+            git -c credential.helper='!gh auth git-credential' push origin "HEAD:$ref"
+            expected=$(git rev-parse HEAD)
+          else
+            git fetch --no-tags --depth=2 origin "$ref"
+            expected=$(git rev-parse FETCH_HEAD)
+            if [[ $(git show -s --format=%P FETCH_HEAD) != "$GITHUB_SHA" ||
+                  $(git rev-parse 'FETCH_HEAD^{tree}') != "$(git rev-parse 'HEAD^{tree}')" ]]; then
+              echo "::error::Existing branch does not match the verified commit"
+              exit 1
+            fi
+          fi
+          existing=$(gh pr list --head "$branch" --base main --state all \
+            --json isCrossRepository,headRefOid --jq '.[] | select(.isCrossRepository == false) | .headRefOid')
+          current=$(git ls-remote --refs origin "$ref")
+          [[ $current == "$(printf '%s\t%s' "$expected" "$ref")" ]] || exit 1
+          if [[ -n $existing ]]; then
+            [[ $existing == "$expected" ]] || exit 1
+            echo "::notice::Pull request already exists for this commit"
+            exit 0
+          fi
           gh pr create --draft --base main --head "$branch" \
             --title "fix: Issue #$NUMBER を自動修正" \
             --body "Closes #$NUMBER
