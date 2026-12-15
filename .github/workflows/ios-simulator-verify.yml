@@ -508,8 +508,8 @@ jobs:
           MAESTRO_EXIT=${PIPESTATUS[0]}
           set -e
 
-          find "${ARTIFACTS_DIR}/maestro-output" "${ARTIFACTS_DIR}/logs/maestro-debug" "${GITHUB_WORKSPACE}/.maestro" \
-            -type f -name '[0-9][0-9]-*.png' -exec cp -n {} "${ARTIFACTS_DIR}/screenshots/" \; 2>/dev/null || true
+          find "${ARTIFACTS_DIR}/maestro-output" -type f -path '*/takeScreenshot/*.png' \
+            -exec cp -n {} "${ARTIFACTS_DIR}/screenshots/" \; 2>/dev/null || true
 
           xcrun simctl io "$UDID" screenshot "${ARTIFACTS_DIR}/screenshots/99-final-state.png" 2>/dev/null || true
 
@@ -583,7 +583,7 @@ jobs:
             CACHE_STATUS="MISS (not built)"
           fi
 
-          SCREENSHOT_LIST=$(find "${ARTIFACTS_DIR}/screenshots" -maxdepth 1 -name '*.png' -exec basename {} \; 2>/dev/null | sort | paste -sd ', ' - || true)
+          SCREENSHOT_LIST=$(find "${ARTIFACTS_DIR}/screenshots" -maxdepth 1 -name '*.png' -exec basename {} \; 2>/dev/null | sort | paste -sd ',' - | sed 's/,/, /g' || true)
           RECORDING_SIZE="N/A"
           if [ -f "${ARTIFACTS_DIR}/recording.mp4" ]; then
             RECORDING_SIZE=$(du -h "${ARTIFACTS_DIR}/recording.mp4" | awk '{print $1}')

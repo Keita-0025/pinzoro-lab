@@ -13,13 +13,12 @@ appId: com.ku74n1.pinzorolab
     visible: "VIP TABLE GAMES"
     timeout: 60000
 - assertVisible: "Pinzoro Lab"
+- tapOn:
+    text: ".*Open debugger to view warnings.*"
+    point: "94%,50%"
+    optional: true
+    waitToSettleTimeoutMs: 2000
 - takeScreenshot: 02-home
-- scrollUntilVisible:
-    element:
-      text: ".*1台回しテーブルを開く.*"
-    direction: DOWN
-    timeout: 15000
-    centerElement: true
 - tapOn:
     text: ".*1台回しテーブルを開く.*"
     waitToSettleTimeoutMs: 3000
@@ -32,7 +31,6 @@ appId: com.ku74n1.pinzorolab
       text: ".*テーブルを開く（チンチロ）.*"
     direction: DOWN
     timeout: 15000
-    centerElement: true
 - tapOn:
     text: ".*テーブルを開く（チンチロ）.*"
     waitToSettleTimeoutMs: 3000
