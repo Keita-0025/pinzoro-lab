@@ -8,13 +8,8 @@ import {
   type StageModeId,
   type ThrowStyleId,
 } from "./betMotion.data";
-import {
-  type BetShow,
-  buildBetShowFromChips,
-  type ChipBodySpec,
-  type RimRollSpec,
-  shuffleInPlace,
-} from "./betShowBuilder";
+import { type ChipBodySpec, type RimRollSpec, shuffleInPlace } from "./betShowBody";
+import { type BetShow, buildBetShowFromChips } from "./betShowBuilder";
 
 export interface ProjectedChipOrientation {
   readonly roll: number;
