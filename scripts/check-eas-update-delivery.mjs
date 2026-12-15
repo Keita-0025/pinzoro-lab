@@ -8,8 +8,8 @@ const yamlPkg = ["ya", "ml"].join("");
 const { parse: parseYaml } = require(yamlPkg);
 
 const DEFAULT_WORKFLOW = ".github/workflows/eas-update-preview.yml";
-const EXPECTED_CHANNEL = "preview";
-const EXPECTED_ENV = "preview";
+const UPDATE_COMMAND =
+  "eas update --channel preview --environment preview --auto --non-interactive";
 
 function buildEnv(overrides = {}) {
   const env = { ...process.env, EXPO_NO_DOTENV: "1" };
@@ -44,46 +44,19 @@ function hasDependency(jobs, fromId, targetId, seen = new Set()) {
   return false;
 }
 
-function hasFlagValue(command, flag, expected) {
-  const pattern = new RegExp(`(?:^|\\s)${flag}(?:=|\\s+)(?:["']?)${expected}(?:["']?)(?=\\s|$)`);
-  return pattern.test(command);
-}
-
-function stripShellComment(line) {
-  let quote = null;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (quote) {
-      if (ch === quote && (quote === "'" || line[i - 1] !== "\\")) quote = null;
-    } else if (ch === "'" || ch === '"') {
-      quote = ch;
-    } else if (ch === "#" && (i === 0 || /\s/.test(line[i - 1]))) {
-      return line.slice(0, i);
-    }
-  }
-  return line;
-}
-
-function extractEasUpdateCommands(runScript) {
-  if (typeof runScript !== "string") return [];
-  return runScript
-    .replace(/\\\r?\n/g, " ")
-    .split(/\r?\n/)
-    .map((line) => stripShellComment(line).trim())
-    .filter(Boolean)
-    .flatMap((line) => line.split(/\s*(?:&&|\|\||;)\s*/))
-    .map((segment) => segment.trim())
-    .filter((segment) => /^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*eas\s+update(?:\s|$)/.test(segment));
-}
-
 function extractJobEntries(jobId, job, workflowEnv) {
   if (!job || typeof job !== "object" || job.if !== undefined) return [];
   const jobEnv = { ...workflowEnv, ...(job.env ?? {}) };
   const steps = Array.isArray(job.steps) ? job.steps : [];
   return steps.flatMap((step) => {
-    if (!step || step.if !== undefined) return [];
-    const env = { ...jobEnv, ...(step.env ?? {}) };
-    return extractEasUpdateCommands(step.run).map((run) => ({ jobId, run, env }));
+    if (
+      step?.if !== undefined ||
+      typeof step?.run !== "string" ||
+      step.run.trim() !== UPDATE_COMMAND
+    ) {
+      return [];
+    }
+    return [{ jobId, env: { ...jobEnv, ...(step.env ?? {}) } }];
   });
 }
 
@@ -92,22 +65,6 @@ function extractActiveUpdateJobs(workflow) {
   return Object.entries(workflow.jobs ?? {}).flatMap(([jobId, job]) =>
     extractJobEntries(jobId, job, workflowEnv),
   );
-}
-
-function assertValidCommand(entry) {
-  const { jobId, run } = entry;
-  if (!hasFlagValue(run, "--channel", EXPECTED_CHANNEL)) {
-    throw new Error(`Job "${jobId}" must pass --channel ${EXPECTED_CHANNEL}.`);
-  }
-  if (!hasFlagValue(run, "--environment", EXPECTED_ENV)) {
-    throw new Error(`Job "${jobId}" must pass --environment ${EXPECTED_ENV}.`);
-  }
-  if (!/(?:^|\s)--non-interactive(?=\s|$)/.test(run)) {
-    throw new Error(`Job "${jobId}" must pass --non-interactive.`);
-  }
-  if (!/(?:^|\s)(?:--auto|--message|-m)(?:=|\s|$)/.test(run)) {
-    throw new Error(`Job "${jobId}" must pass --auto or --message.`);
-  }
 }
 
 function resolveRuntime(rootDir, platform, env) {
@@ -137,7 +94,6 @@ function assertFailClosed(rootDir) {
 }
 
 function evaluateEntry(rootDir, entry, baseline, expectedSdkRuntime) {
-  assertValidCommand(entry);
   const expoCli = path.join(rootDir, "node_modules/expo/bin/cli");
   const config = runJson(rootDir, [expoCli, "config", "--type", "public", "--json"], entry.env);
   const policy = config.runtimeVersion?.policy;

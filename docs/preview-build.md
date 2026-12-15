@@ -85,3 +85,9 @@ GitHub Actions の `EAS Build Preview` から手動実行できる：
 1. GitHub Actions `EAS Update Preview` で `Publish Preview Update` と `Publish Preview Update (Expo Go)` の両方が成功したことを確認する。
 2. EAS Dashboard または `npx eas-cli update:list --branch preview` で、同一 `preview` ブランチに `exposdk:58.0.0` と fingerprint の両 Update が登録されていることを確認する。
 3. 実機 iPhone の Expo Go（SDK 58）で共有 URL / QR を開き最新 JS で起動することを確認する。
+
+### Expo Go だけを止めて復旧する
+
+1. **新規配信を止める**：GitHub で承認必須の Environment を用意し、`publish-preview-expo-go` ジョブだけに `environment: expo-go-hold`（作成した名前）を設定する。保留中は承認せず、既に始まった配信の成否は別途確認する。ワークフロー全体や `publish-preview`、共有の `preview` チャンネルは変更しない。停止だけでは配信済みの版は戻らない。
+2. **正常版に戻す**：`npx eas-cli update:list --branch preview` で Android / iOS ともに正常だった `exposdk:58.0.0` のグループ ID を確認し、`npx eas-cli update:republish --group <正常版のグループID> --destination-branch preview --platform all` でそのグループだけを再配信する。
+3. **確認して再開する**：一覧で SDK 版の新しいグループと専用アプリの fingerprint 版が意図どおりか確認し、両 OS の Expo Go で共有 QR を開いて正常版の動作を確かめる。原因修正後、保留中の古い配信を却下してから一時設定を外し、次の配信で両ジョブの成功を確認する。
