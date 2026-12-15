@@ -1,9 +1,10 @@
 import {
   Canvas,
-  Circle,
+  createPicture,
   Fill,
   Group,
   LinearGradient,
+  Picture,
   RadialGradient,
   Rect,
   type SkImage,
@@ -14,12 +15,14 @@ import { useCallback, useEffect, useMemo } from "react";
 import { StyleSheet } from "react-native";
 import {
   type FrameInfo,
+  type SharedValue,
   useDerivedValue,
   useFrameCallback,
   useSharedValue,
 } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
 import type { CutinKind } from "@/domain/games/chinchiro/cutin.data";
+import { type BannerCutinKind, isChanceCutinKind } from "@/domain/games/chinchiro/cutinMotion.data";
 import {
   BloodDripStrand,
   CutinDoubleFrame,
@@ -30,8 +33,9 @@ import {
 import {
   BLOOD_DRIP_SPECS,
   CUTIN_VISUAL_SPECS,
-  RAINBOW_PRISM_STOPS,
 } from "@/features/games/chinchiro/renderers/slot/cutinVisuals.data";
+import { drawChanceSlashCutinFrame } from "@/features/games/chinchiro/renderers/slot/drawChanceSlashCutinSkia";
+import { drawDangerNoiseCutinFrame } from "@/features/games/chinchiro/renderers/slot/drawDangerNoiseCutinSkia";
 
 const MAX_FRAME_DELTA_MS = 50;
 
@@ -45,105 +49,67 @@ interface CutinSkiaBackdropProps {
   readonly preloadedVipImage: SkImage | null;
   readonly topInset: number;
   readonly bottomInset: number;
+  readonly sharedElapsedMs?: SharedValue<number>;
+  readonly sharedAnchorKey?: SharedValue<number>;
 }
 
-function BannerCutinCanvas({ ctx }: { readonly ctx: StageContext }) {
-  const { spec, w, h, progress, reduced } = ctx;
-  const bandH = Math.min(208, Math.max(158, h * 0.24));
-  const bandY = (h - bandH) * 0.5;
-  const midY = bandY + bandH * 0.5;
-  const shimmerW = bandH * 0.95;
-  const bandBox = useMemo<RectBox>(() => ({ x: 0, y: bandY, w, h: bandH }), [bandH, bandY, w]);
-  const frameBox = useMemo<RectBox>(
-    () => ({ x: 12, y: bandY + 6, w: Math.max(20, w - 24), h: bandH - 12 }),
-    [bandH, bandY, w],
-  );
-  const flareStops = [
-    "rgba(255,255,255,0)",
-    spec.flareColor,
-    spec.flareCoreColor,
-    spec.flareColor,
-    "rgba(255,255,255,0)",
-  ];
+function BannerCutinCanvas({
+  kind,
+  width,
+  height,
+  durationMs,
+  presentationKey,
+  elapsedMsShared,
+  anchorKeyShared,
+  reducedMotion,
+}: {
+  readonly kind: BannerCutinKind;
+  readonly width: number;
+  readonly height: number;
+  readonly durationMs: number;
+  readonly presentationKey: number;
+  readonly elapsedMsShared: SharedValue<number>;
+  readonly anchorKeyShared?: SharedValue<number>;
+  readonly reducedMotion: boolean;
+}) {
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
 
-  const bandTransform = useDerivedValue(() => {
-    if (!spec.isGlitch || reduced) return [{ translateX: 0 }];
-    const burst = Math.sin(progress.value * Math.PI * 18) * Math.cos(progress.value * Math.PI * 7);
-    return [{ translateX: Math.abs(burst) > 0.52 ? Math.round(burst * 7) : 0 }];
-  }, [reduced, spec.isGlitch]);
-
-  const shimmerTransform = useDerivedValue(() => {
-    const t = reduced ? 0.48 : progress.value;
-    return [{ translateX: -shimmerW + t * (w + shimmerW * 2) }, { skewX: -0.32 }];
-  }, [reduced, shimmerW, w]);
-
-  const glowOpacity = useDerivedValue(
-    () => 0.72 + 0.26 * Math.sin((reduced ? 0.5 : progress.value) * Math.PI),
-    [reduced],
-  );
-  const prismTransform = useDerivedValue(
-    () => [{ translateX: ((reduced ? 0.2 : progress.value) - 0.5) * w * 0.28 }],
-    [reduced, w],
-  );
+  const picture = useDerivedValue(() => {
+    const isSynced = anchorKeyShared === undefined || anchorKeyShared.value === presentationKey;
+    const elapsedMs = isSynced ? elapsedMsShared.value : 0;
+    return createPicture(
+      (canvas) => {
+        if (isChanceCutinKind(kind)) {
+          drawChanceSlashCutinFrame(
+            canvas,
+            safeW,
+            safeH,
+            kind,
+            elapsedMs,
+            durationMs,
+            reducedMotion,
+          );
+          return;
+        }
+        drawDangerNoiseCutinFrame(canvas, safeW, safeH, kind, elapsedMs, durationMs, reducedMotion);
+      },
+      { width: safeW, height: safeH },
+    );
+  }, [
+    anchorKeyShared,
+    durationMs,
+    elapsedMsShared,
+    kind,
+    presentationKey,
+    reducedMotion,
+    safeH,
+    safeW,
+  ]);
 
   return (
-    <Canvas style={styles.canvas}>
-      <Fill>
-        <RadialGradient
-          c={vec(w * 0.5, midY)}
-          colors={[...spec.vignetteStops]}
-          r={Math.max(w, h) * 0.72}
-        />
-      </Fill>
-      <Group clip={{ height: bandH, width: w, x: 0, y: bandY }} transform={bandTransform}>
-        <Rect height={bandH} width={w} x={0} y={bandY}>
-          <LinearGradient
-            colors={[...spec.baseGradient]}
-            end={vec(w, bandY + bandH)}
-            start={vec(0, bandY)}
-          />
-        </Rect>
-        {spec.isRainbow ? (
-          <Group opacity={0.85} transform={prismTransform}>
-            <Rect height={bandH} width={w * 1.6} x={-w * 0.3} y={bandY}>
-              <LinearGradient
-                colors={[...RAINBOW_PRISM_STOPS]}
-                end={vec(w * 1.3, bandY + bandH)}
-                start={vec(-w * 0.3, bandY)}
-              />
-            </Rect>
-          </Group>
-        ) : null}
-        <Rect height={bandH} opacity={glowOpacity} width={w} x={0} y={bandY}>
-          <RadialGradient c={vec(w * 0.5, midY)} colors={[...spec.glowStops]} r={w * 0.58} />
-        </Rect>
-        <Rect height={20} opacity={0.34} width={w} x={0} y={midY - 10}>
-          <LinearGradient colors={flareStops} end={vec(w, midY)} start={vec(0, midY)} />
-        </Rect>
-        <Rect height={3} opacity={0.92} width={w} x={0} y={midY - 1.5}>
-          <LinearGradient colors={flareStops} end={vec(w, midY)} start={vec(0, midY)} />
-        </Rect>
-        <Circle cx={w * 0.5} cy={midY} opacity={glowOpacity} r={bandH * 0.26}>
-          <RadialGradient
-            c={vec(w * 0.5, midY)}
-            colors={[spec.flareCoreColor, spec.flareColor, "rgba(255,255,255,0)"]}
-            r={bandH * 0.26}
-          />
-        </Circle>
-        <Group origin={vec(0, midY)} transform={shimmerTransform}>
-          <Rect height={bandH * 1.6} width={shimmerW} x={0} y={bandY - bandH * 0.3}>
-            <LinearGradient
-              colors={[...spec.shimmerStops]}
-              end={vec(shimmerW, bandY)}
-              start={vec(0, bandY)}
-            />
-          </Rect>
-        </Group>
-        <CutinParticleField box={bandBox} ctx={ctx} />
-      </Group>
-      <Group transform={bandTransform}>
-        <CutinDoubleFrame arm={16} box={frameBox} inset={5} spec={spec} />
-      </Group>
+    <Canvas pointerEvents="none" style={styles.canvas}>
+      <Picture picture={picture} />
     </Canvas>
   );
 }
@@ -262,7 +228,69 @@ function FullscreenVipCutinCanvas({
   );
 }
 
-export function CutinSkiaBackdrop({
+function LocalBannerCutinCanvas({
+  kind,
+  width,
+  height,
+  durationMs,
+  presentationKey,
+  reducedMotion,
+}: {
+  readonly kind: BannerCutinKind;
+  readonly width: number;
+  readonly height: number;
+  readonly durationMs: number;
+  readonly presentationKey: number;
+  readonly reducedMotion: boolean;
+}) {
+  const localElapsedMsShared = useSharedValue(0);
+  const localAnchorKeyShared = useSharedValue(-1);
+  const safeDuration = Math.max(1, durationMs);
+
+  useEffect(() => {
+    scheduleOnUI(() => {
+      if (localAnchorKeyShared.value !== presentationKey) {
+        localElapsedMsShared.value = 0;
+        localAnchorKeyShared.value = presentationKey;
+      }
+    });
+  }, [localAnchorKeyShared, localElapsedMsShared, presentationKey]);
+
+  const handleFrame = useCallback(
+    (frameInfo: FrameInfo) => {
+      "worklet";
+      if (localAnchorKeyShared.value !== presentationKey) {
+        localElapsedMsShared.value = 0;
+        localAnchorKeyShared.value = presentationKey;
+        return;
+      }
+      if (reducedMotion) return;
+      const rawDelta = frameInfo.timeSincePreviousFrame ?? 16.67;
+      localElapsedMsShared.value = Math.min(
+        safeDuration,
+        localElapsedMsShared.value + Math.min(MAX_FRAME_DELTA_MS, Math.max(0, rawDelta)),
+      );
+    },
+    [localAnchorKeyShared, localElapsedMsShared, presentationKey, reducedMotion, safeDuration],
+  );
+
+  useFrameCallback(handleFrame);
+
+  return (
+    <BannerCutinCanvas
+      anchorKeyShared={localAnchorKeyShared}
+      durationMs={safeDuration}
+      elapsedMsShared={localElapsedMsShared}
+      height={height}
+      kind={kind}
+      presentationKey={presentationKey}
+      reducedMotion={reducedMotion}
+      width={width}
+    />
+  );
+}
+
+function LegacyCutinBackdrop({
   kind,
   durationMs,
   presentationKey,
@@ -272,7 +300,7 @@ export function CutinSkiaBackdrop({
   preloadedVipImage,
   topInset,
   bottomInset,
-}: CutinSkiaBackdropProps) {
+}: Omit<CutinSkiaBackdropProps, "sharedElapsedMs" | "sharedAnchorKey">) {
   const spec = CUTIN_VISUAL_SPECS[kind];
   const elapsedMsShared = useSharedValue(0);
   const safeDuration = Math.max(1, durationMs);
@@ -301,7 +329,7 @@ export function CutinSkiaBackdrop({
 
   const progress = useDerivedValue(
     () => (reducedMotion ? 0.5 : Math.min(1, elapsedMsShared.value / safeDuration)),
-    [reducedMotion, safeDuration],
+    [elapsedMsShared, reducedMotion, safeDuration],
   );
 
   const ctx = useMemo<StageContext>(
@@ -319,10 +347,68 @@ export function CutinSkiaBackdrop({
       />
     );
   }
-  if (spec.stageMode === "blood_drip") {
-    return <BloodDripCutinCanvas ctx={ctx} />;
+  return <BloodDripCutinCanvas ctx={ctx} />;
+}
+
+export function CutinSkiaBackdrop({
+  kind,
+  durationMs,
+  presentationKey,
+  width,
+  height,
+  reducedMotion,
+  preloadedVipImage,
+  topInset,
+  bottomInset,
+  sharedElapsedMs,
+  sharedAnchorKey,
+}: CutinSkiaBackdropProps) {
+  const spec = CUTIN_VISUAL_SPECS[kind];
+  if (spec.stageMode !== "banner") {
+    return (
+      <LegacyCutinBackdrop
+        bottomInset={bottomInset}
+        durationMs={durationMs}
+        height={height}
+        kind={kind}
+        preloadedVipImage={preloadedVipImage}
+        presentationKey={presentationKey}
+        reducedMotion={reducedMotion}
+        topInset={topInset}
+        width={width}
+      />
+    );
   }
-  return <BannerCutinCanvas ctx={ctx} />;
+
+  const bannerKind: BannerCutinKind =
+    isChanceCutinKind(kind) || kind === "gray" || kind === "black" ? kind : "blue";
+  const safeDuration = Math.max(1, durationMs);
+
+  if (sharedElapsedMs !== undefined) {
+    return (
+      <BannerCutinCanvas
+        anchorKeyShared={sharedAnchorKey}
+        durationMs={safeDuration}
+        elapsedMsShared={sharedElapsedMs}
+        height={height}
+        kind={bannerKind}
+        presentationKey={presentationKey}
+        reducedMotion={reducedMotion}
+        width={width}
+      />
+    );
+  }
+
+  return (
+    <LocalBannerCutinCanvas
+      durationMs={safeDuration}
+      height={height}
+      kind={bannerKind}
+      presentationKey={presentationKey}
+      reducedMotion={reducedMotion}
+      width={width}
+    />
+  );
 }
 
 const styles = StyleSheet.create({

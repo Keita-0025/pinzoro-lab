@@ -10,7 +10,9 @@ import {
 } from "react-native";
 import Animated, {
   Easing,
+  type FrameInfo,
   useAnimatedStyle,
+  useFrameCallback,
   useReducedMotion,
   useSharedValue,
   withRepeat,
@@ -18,7 +20,14 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { scheduleOnUI } from "react-native-worklets";
 import { CUTIN_INPUT_GUARD_MS, type CutinKind } from "@/domain/games/chinchiro/cutin.data";
+import {
+  type BannerCutinKind,
+  isChanceCutinKind,
+  isDangerBannerCutinKind,
+} from "@/domain/games/chinchiro/cutinMotion.data";
+import { CutinBannerTypography } from "@/features/games/chinchiro/renderers/slot/CutinBannerTypography";
 import { CutinSkiaBackdrop } from "@/features/games/chinchiro/renderers/slot/CutinSkiaBackdrop";
 import {
   CUTIN_VISUAL_SPECS,
@@ -27,6 +36,8 @@ import {
 } from "@/features/games/chinchiro/renderers/slot/cutinVisuals.data";
 import { FullscreenPresentationOverlay } from "@/features/games/chinchiro/renderers/slot/FullscreenPresentationOverlay";
 import { playCutinHaptic } from "@/infrastructure/device/haptics";
+
+const MAX_BANNER_FRAME_DELTA_MS = 50;
 
 export interface ActiveCutinPresentation {
   readonly id: number;
@@ -38,6 +49,10 @@ export interface ActiveCutinPresentation {
 interface CutinPresentationLayerProps {
   readonly cutin: ActiveCutinPresentation | null;
   readonly onDismiss: () => void;
+}
+
+function isBannerCutinKind(kind: CutinKind): kind is BannerCutinKind {
+  return isChanceCutinKind(kind) || isDangerBannerCutinKind(kind);
 }
 
 function resolveCutinFontFamily(kind: "mincho" | "gothic"): string | undefined {
@@ -159,6 +174,101 @@ function CutinTypographyStage({
   );
 }
 
+interface BannerCutinStageProps {
+  readonly kind: BannerCutinKind;
+  readonly message: string;
+  readonly spec: CutinVisualSpec;
+  readonly durationMs: number;
+  readonly presentationKey: number;
+  readonly width: number;
+  readonly height: number;
+  readonly topInset: number;
+  readonly bottomInset: number;
+  readonly reducedMotion: boolean;
+}
+
+function BannerCutinStage({
+  kind,
+  message,
+  spec,
+  durationMs,
+  presentationKey,
+  width,
+  height,
+  topInset,
+  bottomInset,
+  reducedMotion,
+}: BannerCutinStageProps) {
+  const safeDuration = Math.max(1, durationMs);
+  const clockMsShared = useSharedValue(0);
+  const elapsedMsShared = useSharedValue(0);
+  const anchorKeyShared = useSharedValue(-1);
+
+  useEffect(() => {
+    scheduleOnUI(() => {
+      if (anchorKeyShared.value !== presentationKey) {
+        clockMsShared.value = 0;
+        elapsedMsShared.value = 0;
+        anchorKeyShared.value = presentationKey;
+      }
+    });
+  }, [anchorKeyShared, clockMsShared, elapsedMsShared, presentationKey]);
+
+  const handleFrame = useCallback(
+    (frameInfo: FrameInfo) => {
+      "worklet";
+      if (anchorKeyShared.value !== presentationKey) {
+        clockMsShared.value = 0;
+        elapsedMsShared.value = 0;
+        anchorKeyShared.value = presentationKey;
+        return;
+      }
+      const rawDelta = frameInfo.timeSincePreviousFrame ?? 16.67;
+      const nextClock = Math.min(
+        safeDuration,
+        clockMsShared.value + Math.min(MAX_BANNER_FRAME_DELTA_MS, Math.max(0, rawDelta)),
+      );
+      clockMsShared.value = nextClock;
+      if (reducedMotion && nextClock < safeDuration - 160) {
+        return;
+      }
+      elapsedMsShared.value = nextClock;
+    },
+    [anchorKeyShared, clockMsShared, elapsedMsShared, presentationKey, reducedMotion, safeDuration],
+  );
+
+  useFrameCallback(handleFrame);
+
+  return (
+    <>
+      <CutinSkiaBackdrop
+        bottomInset={bottomInset}
+        durationMs={safeDuration}
+        height={height}
+        kind={kind}
+        preloadedVipImage={null}
+        presentationKey={presentationKey}
+        reducedMotion={reducedMotion}
+        sharedAnchorKey={anchorKeyShared}
+        sharedElapsedMs={elapsedMsShared}
+        topInset={topInset}
+        width={width}
+      />
+      <CutinBannerTypography
+        anchorKeyShared={anchorKeyShared}
+        durationMs={safeDuration}
+        elapsedMsShared={elapsedMsShared}
+        kind={kind}
+        message={message}
+        presentationKey={presentationKey}
+        reducedMotion={reducedMotion}
+        spec={spec}
+        width={width}
+      />
+    </>
+  );
+}
+
 function handleCutinImageError(_error: Error): void {
   return;
 }
@@ -192,6 +302,7 @@ export function CutinPresentationLayer({ cutin, onDismiss }: CutinPresentationLa
   const spec = CUTIN_VISUAL_SPECS[cutin.kind];
   const width = stageSize?.w ?? windowWidth;
   const height = stageSize?.h ?? windowHeight;
+  const isBanner = isBannerCutinKind(cutin.kind);
   const vipImages = {
     vip_hip: vipHipImage,
     vip_cleavage: vipCleavageImage,
@@ -204,6 +315,7 @@ export function CutinPresentationLayer({ cutin, onDismiss }: CutinPresentationLa
       accessibilityLabel={`カットイン演出: ${cutin.message}`}
       allowSkip
       durationMs={cutin.durationMs}
+      fadeInMs={isBanner ? 0 : undefined}
       inputGuardMs={CUTIN_INPUT_GUARD_MS}
       mode="cutin"
       onDismiss={onDismiss}
@@ -211,24 +323,41 @@ export function CutinPresentationLayer({ cutin, onDismiss }: CutinPresentationLa
       visible
     >
       <View onLayout={handleStageLayout} style={styles.stage}>
-        <CutinSkiaBackdrop
-          bottomInset={insets.bottom}
-          durationMs={cutin.durationMs}
-          height={height}
-          kind={cutin.kind}
-          preloadedVipImage={preloadedVipImage}
-          presentationKey={cutin.id}
-          reducedMotion={reducedMotion}
-          topInset={insets.top}
-          width={width}
-        />
-        <CutinTypographyStage
-          bottomInset={insets.bottom}
-          message={cutin.message}
-          presentationKey={cutin.id}
-          reducedMotion={reducedMotion}
-          spec={spec}
-        />
+        {isBanner ? (
+          <BannerCutinStage
+            bottomInset={insets.bottom}
+            durationMs={cutin.durationMs}
+            height={height}
+            kind={cutin.kind}
+            message={cutin.message}
+            presentationKey={cutin.id}
+            reducedMotion={reducedMotion}
+            spec={spec}
+            topInset={insets.top}
+            width={width}
+          />
+        ) : (
+          <>
+            <CutinSkiaBackdrop
+              bottomInset={insets.bottom}
+              durationMs={cutin.durationMs}
+              height={height}
+              kind={cutin.kind}
+              preloadedVipImage={preloadedVipImage}
+              presentationKey={cutin.id}
+              reducedMotion={reducedMotion}
+              topInset={insets.top}
+              width={width}
+            />
+            <CutinTypographyStage
+              bottomInset={insets.bottom}
+              message={cutin.message}
+              presentationKey={cutin.id}
+              reducedMotion={reducedMotion}
+              spec={spec}
+            />
+          </>
+        )}
       </View>
     </FullscreenPresentationOverlay>
   );
