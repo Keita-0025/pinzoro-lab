@@ -3,30 +3,50 @@ name: CI
 on:
   pull_request:
     branches: [main]
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
 
 permissions:
-  contents: write
-  issues: write
-  pull-requests: write
+  contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'merge_group' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  ci:
-    name: CI
+  verify:
     runs-on: ubuntu-latest
+    outputs:
+      deps: ${{ steps.changes.outputs.deps }}
+      native_check: ${{ steps.changes.outputs.native_check }}
+      base_hash: ${{ steps.fingerprint.outputs.base_hash }}
+      head_hash: ${{ steps.fingerprint.outputs.head_hash }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Detect changed scopes
         id: changes
+        env:
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
-          BASE_REF="origin/${{ github.base_ref }}"
+          case "$GITHUB_EVENT_NAME" in
+            merge_group)
+              [[ "$GROUP_BASE" =~ ^[0-9a-f]{40}$ && "$GROUP_HEAD" =~ ^[0-9a-f]{40}$ ]]
+              [[ "$GROUP_HEAD" == "$(git rev-parse HEAD)" && "$GROUP_BASE" != "$GROUP_HEAD" ]]
+              git merge-base --is-ancestor "$GROUP_BASE" "$GROUP_HEAD"
+              git diff --no-renames --name-only -z "$GROUP_BASE" "$GROUP_HEAD" > "$RUNNER_TEMP/changed-files.bin"
+              ;;
+            pull_request)
+              git diff --name-only -z "origin/$GITHUB_BASE_REF...HEAD" > "$RUNNER_TEMP/changed-files.bin"
+              ;;
+            *) exit 1 ;;
+          esac
 
           actions=false
           db=false
@@ -35,7 +55,6 @@ jobs:
           app_code=false
           eas_update_check=false
 
-          git diff --name-only -z "$BASE_REF...HEAD" > /tmp/changed-files.bin
           while IFS= read -r -d '' file; do
             [ -z "$file" ] && continue
             case "$file" in
@@ -65,7 +84,7 @@ jobs:
                 eas_update_check=true
                 ;;
             esac
-          done < /tmp/changed-files.bin
+          done < "$RUNNER_TEMP/changed-files.bin"
 
           needs_node=false
           if [ "$app_code" = "true" ] || [ "$deps" = "true" ] || [ "$native_check" = "true" ]; then
@@ -133,11 +152,12 @@ jobs:
         run: node scripts/check-eas-update-delivery.mjs
 
       - name: Dependency review
-        if: steps.changes.outputs.deps == 'true'
+        if: github.event_name == 'merge_group' && steps.changes.outputs.deps == 'true'
         uses: actions/dependency-review-action@v5.0.1
         with:
           fail-on-severity: high
-          comment-summary-in-pr: on-failure
+          base-ref: ${{ github.event.merge_group.base_sha }}
+          head-ref: ${{ github.event.merge_group.head_sha }}
 
       - name: Check Expo SDK compatibility
         if: steps.changes.outputs.deps == 'true'
@@ -150,22 +170,13 @@ jobs:
           CI=1 npx expo export --platform ios --platform android --output-dir .expo-ci-export
           rm -rf .expo-ci-export
 
-      - name: Clear stale native rebuild label
-        if: steps.changes.outputs.native_check == 'false' && contains(github.event.pull_request.labels.*.name, 'native-rebuild-required') && github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: gh pr edit "$PR_NUMBER" --remove-label "native-rebuild-required"
-
       - name: Detect native fingerprint change
-        if: steps.changes.outputs.native_check == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        id: fingerprint
+        if: github.event_name == 'pull_request' && steps.changes.outputs.native_check == 'true' && github.event.pull_request.head.repo.full_name == github.repository
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_REF: origin/${{ github.base_ref }}
         run: |
           set -euo pipefail
-          LABEL="native-rebuild-required"
           HEAD_HASH=$(node -e 'require("@expo/fingerprint").createFingerprintAsync(process.cwd()).then(r => console.log(r.hash))')
 
           git worktree add --detach /tmp/ci-base "$BASE_REF" >/dev/null
@@ -176,7 +187,52 @@ jobs:
 
           echo "Base fingerprint: $BASE_HASH"
           echo "Head fingerprint: $HEAD_HASH"
+          echo "base_hash=$BASE_HASH" >> "$GITHUB_OUTPUT"
+          echo "head_hash=$HEAD_HASH" >> "$GITHUB_OUTPUT"
 
+      - name: Setup Atlas
+        if: steps.changes.outputs.db == 'true'
+        uses: ariga/setup-atlas@v0
+
+      - name: Validate DB migrations with Postgres
+        if: steps.changes.outputs.db == 'true'
+        run: atlas migrate validate --env local
+
+  pr:
+    needs: verify
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Dependency review
+        if: needs.verify.outputs.deps == 'true'
+        uses: actions/dependency-review-action@v5.0.1
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
+
+      - name: Clear stale native rebuild label
+        if: needs.verify.outputs.native_check == 'false' && contains(github.event.pull_request.labels.*.name, 'native-rebuild-required') && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh pr edit "$PR_NUMBER" --remove-label "native-rebuild-required"
+
+      - name: Sync native rebuild label and auto-merge
+        if: needs.verify.outputs.native_check == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_HASH: ${{ needs.verify.outputs.base_hash }}
+          HEAD_HASH: ${{ needs.verify.outputs.head_hash }}
+        run: |
+          set -euo pipefail
+          [[ -n "$BASE_HASH" && -n "$HEAD_HASH" ]]
+          LABEL="native-rebuild-required"
           if [ "$HEAD_HASH" != "$BASE_HASH" ]; then
             echo "Native fingerprint changed; applying label and ensuring auto-merge is disabled."
             gh label create "$LABEL" --color "D93F0B" --description "ネイティブ構成変更あり（EAS再ビルド要確認）" --force >/dev/null
@@ -202,10 +258,21 @@ jobs:
             fi
           fi
 
-      - name: Setup Atlas
-        if: steps.changes.outputs.db == 'true'
-        uses: ariga/setup-atlas@v0
-
-      - name: Validate DB migrations with Postgres
-        if: steps.changes.outputs.db == 'true'
-        run: atlas migrate validate --env local
+  ci:
+    name: CI
+    if: always()
+    needs: [verify, pr]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require all applicable checks
+        env:
+          VERIFY_RESULT: ${{ needs.verify.result }}
+          PR_RESULT: ${{ needs.pr.result }}
+        run: |
+          [[ "$VERIFY_RESULT" == success ]] || exit 1
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) [[ "$PR_RESULT" == success ]] ;;
+            merge_group) [[ "$PR_RESULT" == skipped ]] ;;
+            *) exit 1 ;;
+          esac
