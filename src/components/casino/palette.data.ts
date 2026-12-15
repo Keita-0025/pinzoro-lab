@@ -36,8 +36,6 @@ export interface BetTierLook {
   readonly accent: string;
   readonly velvet: string;
   readonly shade: string;
-  readonly rangeLabel: string;
-  readonly moodLabel: string;
   readonly skyAlpha: number;
   readonly railAlpha: number;
 }
@@ -48,8 +46,6 @@ export const TIER_LOOKS: Readonly<Record<BetTierIndex, BetTierLook>> = {
     accent: "#9e8488",
     velvet: "#551d2a",
     shade: "#1c080f",
-    rangeLabel: "50以下",
-    moodLabel: "静かな夜の卓",
     skyAlpha: 0.25,
     railAlpha: 0.23,
   },
@@ -58,8 +54,6 @@ export const TIER_LOOKS: Readonly<Record<BetTierIndex, BetTierLook>> = {
     accent: "#df9a68",
     velvet: "#75132f",
     shade: "#290813",
-    rangeLabel: "100・200",
-    moodLabel: "ワインレッドのフェルト",
     skyAlpha: 0.55,
     railAlpha: 0.45,
   },
@@ -68,8 +62,6 @@ export const TIER_LOOKS: Readonly<Record<BetTierIndex, BetTierLook>> = {
     accent: "#ffe8af",
     velvet: "#841634",
     shade: "#300714",
-    rangeLabel: "500以上",
-    moodLabel: "銀のきらめき",
     skyAlpha: 0.72,
     railAlpha: 0.62,
   },
@@ -78,8 +70,6 @@ export const TIER_LOOKS: Readonly<Record<BetTierIndex, BetTierLook>> = {
     accent: "#ffc56a",
     velvet: "#941534",
     shade: "#340615",
-    rangeLabel: "1,000以上",
-    moodLabel: "琥珀色の灯り",
     skyAlpha: 0.84,
     railAlpha: 0.77,
   },
@@ -88,8 +78,6 @@ export const TIER_LOOKS: Readonly<Record<BetTierIndex, BetTierLook>> = {
     accent: "#ffbc4f",
     velvet: "#9a1737",
     shade: "#390817",
-    rangeLabel: "3,000以上",
-    moodLabel: "黄金の噴水",
     skyAlpha: 0.96,
     railAlpha: 0.91,
   },
@@ -98,8 +86,6 @@ export const TIER_LOOKS: Readonly<Record<BetTierIndex, BetTierLook>> = {
     accent: "#ffc14c",
     velvet: "#a6173c",
     shade: "#3d0616",
-    rangeLabel: "5,000以上",
-    moodLabel: "金の花火と光の雨",
     skyAlpha: 1,
     railAlpha: 1,
   },

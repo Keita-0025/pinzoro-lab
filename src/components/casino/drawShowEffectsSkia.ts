@@ -221,7 +221,7 @@ export function createShowFramePicture(
           stageHeight - 24,
           labelFont,
           makeFillPaint("#f2e6cf", labelAlpha),
-          undefined,
+          STAGE_LOGICAL_WIDTH - 48,
           "alphabetic",
         );
       }
