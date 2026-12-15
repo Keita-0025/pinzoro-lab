@@ -220,7 +220,15 @@ jobs:
           ref="refs/heads/$branch"
           remote=$(git ls-remote --refs origin "$ref")
           if [[ -z $remote ]]; then
-            git -c credential.helper='!gh auth git-credential' push origin "HEAD:$ref"
+            # A concurrent creator could otherwise turn a new branch push into a fast-forward.
+            hooks=$(mktemp -d)
+            cat > "$hooks/pre-push" <<'HOOK'
+          #!/bin/sh
+          read -r _ _ _ remote_oid || exit 1
+          test "$remote_oid" = 0000000000000000000000000000000000000000
+          HOOK
+            chmod +x "$hooks/pre-push"
+            git -c core.hooksPath="$hooks" -c credential.helper='!gh auth git-credential' push origin "HEAD:$ref"
             expected=$(git rev-parse HEAD)
           else
             git fetch --no-tags --depth=2 origin "$ref"
