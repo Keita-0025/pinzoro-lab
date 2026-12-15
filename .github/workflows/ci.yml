@@ -148,6 +148,10 @@ jobs:
         if: steps.changes.outputs.needs_node == 'true' || steps.changes.outputs.eas_update_check == 'true'
         run: pnpm install --frozen-lockfile
 
+      - name: Test merge queue and pull request CI
+        if: steps.changes.outputs.actions == 'true' || steps.changes.outputs.needs_node == 'true'
+        run: node --test scripts/ci-merge-queue.test.mjs
+
       - name: Run basic checks (lint, typecheck, deps:check, all tests)
         if: steps.changes.outputs.needs_node == 'true'
         id: basic
