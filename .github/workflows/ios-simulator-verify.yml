@@ -99,7 +99,7 @@ jobs:
           if [ "$EVENT_NAME" = "pull_request" ]; then
             PR_NUMBER="$EVENT_PR_NUMBER"
           elif [ -n "$INPUT_PR_NUMBER" ]; then
-            if ! printf '%s' "$INPUT_PR_NUMBER" | grep -Eq '^[0-9]+$'; then
+            if ! [[ "$INPUT_PR_NUMBER" =~ ^[0-9]+$ ]]; then
               echo "::error::Invalid pr_number: ${INPUT_PR_NUMBER}" >&2
               exit 1
             fi
@@ -171,7 +171,7 @@ jobs:
           set -euo pipefail
 
           IOS_FP=$(node -e 'require("@expo/fingerprint").createFingerprintAsync(process.cwd(), { platforms: ["ios"], ignorePaths: ["android/**/*", "ios/**/*"] }).then((r) => console.log(r.hash))')
-          if ! printf '%s' "$IOS_FP" | grep -Eq '^[0-9a-zA-Z_-]+$'; then
+          if ! [[ "$IOS_FP" =~ ^[0-9a-zA-Z_-]+$ ]]; then
             echo "::error::Invalid iOS fingerprint hash: ${IOS_FP}" >&2
             exit 1
           fi
@@ -397,7 +397,7 @@ jobs:
           METRO_PID=""
           RECORD_PID=""
 
-          # shellcheck disable=SC2317
+          # shellcheck disable=SC2317,SC2329
           cleanup() {
             if [ -n "$RECORD_PID" ] && kill -0 "$RECORD_PID" 2>/dev/null; then
               # simctl recordVideo requires SIGINT to flush the MP4 moov atom cleanly.
@@ -433,7 +433,7 @@ jobs:
               tail -n 80 "$METRO_LOG" >&2 || true
               exit 1
             fi
-            if curl -sf http://127.0.0.1:8081/status | grep -q "packager-status:running"; then
+            if [[ "$(curl -sf http://127.0.0.1:8081/status || true)" == *"packager-status:running"* ]]; then
               METRO_READY=true
               break
             fi
