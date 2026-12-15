@@ -49,19 +49,42 @@ function hasFlagValue(command, flag, expected) {
   return pattern.test(command);
 }
 
+function stripShellComment(line) {
+  let quote = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === quote && (quote === "'" || line[i - 1] !== "\\")) quote = null;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === "#" && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+function extractEasUpdateCommands(runScript) {
+  if (typeof runScript !== "string") return [];
+  return runScript
+    .replace(/\\\r?\n/g, " ")
+    .split(/\r?\n/)
+    .map((line) => stripShellComment(line).trim())
+    .filter(Boolean)
+    .flatMap((line) => line.split(/\s*(?:&&|\|\||;)\s*/))
+    .map((segment) => segment.trim())
+    .filter((segment) => /^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*eas\s+update(?:\s|$)/.test(segment));
+}
+
 function extractJobEntries(jobId, job, workflowEnv) {
   if (!job || typeof job !== "object" || job.if !== undefined) return [];
   const jobEnv = { ...workflowEnv, ...(job.env ?? {}) };
   const steps = Array.isArray(job.steps) ? job.steps : [];
-  return steps
-    .filter(
-      (step) =>
-        step &&
-        step.if === undefined &&
-        typeof step.run === "string" &&
-        /\beas\s+update\b/.test(step.run),
-    )
-    .map((step) => ({ jobId, run: step.run, env: { ...jobEnv, ...(step.env ?? {}) } }));
+  return steps.flatMap((step) => {
+    if (!step || step.if !== undefined) return [];
+    const env = { ...jobEnv, ...(step.env ?? {}) };
+    return extractEasUpdateCommands(step.run).map((run) => ({ jobId, run, env }));
+  });
 }
 
 function extractActiveUpdateJobs(workflow) {
@@ -167,6 +190,32 @@ function parseWorkflowArg(argv) {
   return eq ? eq.slice("--workflow=".length) : DEFAULT_WORKFLOW;
 }
 
+function assertIndependentDelivery(workflow, evaluated) {
+  const dedicated = evaluated.find((e) => e.kind === "dedicated");
+  const expoGo = evaluated.find((e) => e.kind === "expo-go");
+  if (!dedicated) throw new Error("Missing active dedicated-app (fingerprint) eas update job.");
+  if (!expoGo) throw new Error("Missing active Expo Go (sdkVersion) eas update job.");
+  if (dedicated.jobId === expoGo.jobId) {
+    throw new Error("Dedicated-app and Expo Go updates must run in separate jobs.");
+  }
+  const jobs = workflow.jobs ?? {};
+  if (toList(jobs[expoGo.jobId]?.needs).length > 0) {
+    throw new Error(`Job "${expoGo.jobId}" must not declare needs.`);
+  }
+  if (
+    hasDependency(jobs, dedicated.jobId, expoGo.jobId) ||
+    hasDependency(jobs, expoGo.jobId, dedicated.jobId)
+  ) {
+    throw new Error(
+      `Jobs "${dedicated.jobId}" and "${expoGo.jobId}" must not depend on each other.`,
+    );
+  }
+  if (expoGo.android === dedicated.android || expoGo.ios === dedicated.ios) {
+    throw new Error("Expo Go and dedicated-app runtimeVersions must not collide.");
+  }
+  return { dedicated, expoGo };
+}
+
 function main() {
   const rootDir = process.cwd();
   const workflowPath = path.resolve(rootDir, parseWorkflowArg(process.argv.slice(2)));
@@ -193,25 +242,7 @@ function main() {
   const evaluated = extractActiveUpdateJobs(workflow).map((entry) =>
     evaluateEntry(rootDir, entry, baseline, expectedSdkRuntime),
   );
-  const dedicated = evaluated.find((e) => e.kind === "dedicated");
-  const expoGo = evaluated.find((e) => e.kind === "expo-go");
-  if (!dedicated) throw new Error("Missing active dedicated-app (fingerprint) eas update job.");
-  if (!expoGo) throw new Error("Missing active Expo Go (sdkVersion) eas update job.");
-  if (dedicated.jobId === expoGo.jobId) {
-    throw new Error("Dedicated-app and Expo Go updates must run in separate jobs.");
-  }
-  const jobs = workflow.jobs ?? {};
-  if (
-    hasDependency(jobs, dedicated.jobId, expoGo.jobId) ||
-    hasDependency(jobs, expoGo.jobId, dedicated.jobId)
-  ) {
-    throw new Error(
-      `Jobs "${dedicated.jobId}" and "${expoGo.jobId}" must not depend on each other.`,
-    );
-  }
-  if (expoGo.android === dedicated.android || expoGo.ios === dedicated.ios) {
-    throw new Error("Expo Go and dedicated-app runtimeVersions must not collide.");
-  }
+  const { dedicated, expoGo } = assertIndependentDelivery(workflow, evaluated);
 
   assertFailClosed(rootDir);
   console.log(
