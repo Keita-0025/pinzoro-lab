@@ -200,6 +200,60 @@ jobs:
 
           echo "Cache base key: ${BASE_KEY}"
 
+      - name: Boot iOS Simulator
+        id: simulator
+        env:
+          REQUESTED_SIM: ${{ steps.meta.outputs.ios_simulator }}
+        run: |
+          set -euo pipefail
+
+          DEVICES_JSON=$(xcrun simctl list devices available --json)
+          SELECTED=$(printf '%s' "$DEVICES_JSON" | jq -r --arg req "$REQUESTED_SIM" '
+            [
+              .devices
+              | to_entries[]
+              | select(.key | startswith("com.apple.CoreSimulator.SimRuntime.iOS-"))
+              | .key as $runtime
+              | ($runtime | sub("^com\\.apple\\.CoreSimulator\\.SimRuntime\\.iOS-"; "") | split("-") | map(tonumber? // 0)) as $ver
+              | .value[]
+              | select(.isAvailable == true)
+              | { runtime: $runtime, ver: $ver, name: .name, udid: .udid }
+            ] as $all
+            | ($all | map(select(.name | startswith("iPhone")))) as $iphones
+            | if ($req | length) > 0 then
+                ($all | map(select(.name == $req)) | sort_by(.ver) | reverse | first)
+              else
+                (
+                  ($iphones | map(select(.name == "iPhone 16")) | sort_by(.ver) | reverse | first)
+                  // ($iphones | map(select(.name == "iPhone 16 Pro")) | sort_by(.ver) | reverse | first)
+                  // ($iphones | map(select(.name == "iPhone 15")) | sort_by(.ver) | reverse | first)
+                  // ($iphones | sort_by(.ver) | reverse | first)
+                )
+              end
+            | if . == null then "" else "\(.udid)\t\(.name)\t\(.runtime)" end
+          ')
+
+          if [ -z "$SELECTED" ]; then
+            echo "::error::No matching available iOS Simulator found (requested: '${REQUESTED_SIM}')" >&2
+            xcrun simctl list devices available >&2
+            exit 1
+          fi
+
+          UDID=$(printf '%s' "$SELECTED" | awk -F '\t' '{print $1}')
+          SIM_NAME=$(printf '%s' "$SELECTED" | awk -F '\t' '{print $2}')
+          SIM_RUNTIME=$(printf '%s' "$SELECTED" | awk -F '\t' '{print $3}')
+
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+
+          {
+            echo "udid=${UDID}"
+            echo "name=${SIM_NAME}"
+            echo "runtime=${SIM_RUNTIME}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Booted Simulator: ${SIM_NAME} (${UDID}, ${SIM_RUNTIME})"
+
       - name: Restore cached Simulator Debug .app
         id: app_cache
         if: steps.meta.outputs.force_rebuild != 'true'
@@ -216,7 +270,7 @@ jobs:
         env:
           APP_CACHE_DIR: ${{ steps.meta.outputs.app_cache_dir }}
           ARTIFACTS_DIR: ${{ steps.meta.outputs.artifacts_dir }}
-          RUNNER_ARCH: ${{ steps.cache_key.outputs.runner_arch }}
+          UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           set -euo pipefail
 
@@ -240,10 +294,8 @@ jobs:
             -scheme "$SCHEME" \
             -configuration Debug \
             -sdk iphonesimulator \
-            -destination "generic/platform=iOS Simulator" \
+            -destination "id=${UDID}" \
             -derivedDataPath "$DERIVED_DATA" \
-            ARCHS="$RUNNER_ARCH" \
-            ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="-" \
             DEVELOPMENT_TEAM="" \
@@ -320,60 +372,6 @@ jobs:
           MAESTRO_VER=$(maestro --version | tail -n 1)
           echo "version=${MAESTRO_VER}" >> "$GITHUB_OUTPUT"
           echo "Maestro version: ${MAESTRO_VER}"
-
-      - name: Boot iOS Simulator
-        id: simulator
-        env:
-          REQUESTED_SIM: ${{ steps.meta.outputs.ios_simulator }}
-        run: |
-          set -euo pipefail
-
-          DEVICES_JSON=$(xcrun simctl list devices available --json)
-          SELECTED=$(printf '%s' "$DEVICES_JSON" | jq -r --arg req "$REQUESTED_SIM" '
-            [
-              .devices
-              | to_entries[]
-              | select(.key | startswith("com.apple.CoreSimulator.SimRuntime.iOS-"))
-              | .key as $runtime
-              | ($runtime | sub("^com\\.apple\\.CoreSimulator\\.SimRuntime\\.iOS-"; "") | split("-") | map(tonumber? // 0)) as $ver
-              | .value[]
-              | select(.isAvailable == true)
-              | { runtime: $runtime, ver: $ver, name: .name, udid: .udid }
-            ] as $all
-            | ($all | map(select(.name | startswith("iPhone")))) as $iphones
-            | if ($req | length) > 0 then
-                ($all | map(select(.name == $req)) | sort_by(.ver) | reverse | first)
-              else
-                (
-                  ($iphones | map(select(.name == "iPhone 16")) | sort_by(.ver) | reverse | first)
-                  // ($iphones | map(select(.name == "iPhone 16 Pro")) | sort_by(.ver) | reverse | first)
-                  // ($iphones | map(select(.name == "iPhone 15")) | sort_by(.ver) | reverse | first)
-                  // ($iphones | sort_by(.ver) | reverse | first)
-                )
-              end
-            | if . == null then "" else "\(.udid)\t\(.name)\t\(.runtime)" end
-          ')
-
-          if [ -z "$SELECTED" ]; then
-            echo "::error::No matching available iOS Simulator found (requested: '${REQUESTED_SIM}')" >&2
-            xcrun simctl list devices available >&2
-            exit 1
-          fi
-
-          UDID=$(printf '%s' "$SELECTED" | awk -F '\t' '{print $1}')
-          SIM_NAME=$(printf '%s' "$SELECTED" | awk -F '\t' '{print $2}')
-          SIM_RUNTIME=$(printf '%s' "$SELECTED" | awk -F '\t' '{print $3}')
-
-          xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b
-
-          {
-            echo "udid=${UDID}"
-            echo "name=${SIM_NAME}"
-            echo "runtime=${SIM_RUNTIME}"
-          } >> "$GITHUB_OUTPUT"
-
-          echo "Booted Simulator: ${SIM_NAME} (${UDID}, ${SIM_RUNTIME})"
 
       - name: Run Metro, record screen, and execute Maestro flow
         id: run_verify
