@@ -95,4 +95,111 @@ describe("session", () => {
     );
     expect(() => addChipsToParticipant(ended, "p1", 100)).toThrow();
   });
+
+  it("観戦者をスキップして親を回し、負残高を丸めずに保持する", () => {
+    let session = createSession({
+      id: "s-4",
+      mode: "local",
+      initialChips: 1000,
+      players: basePlayers,
+    });
+
+    session = recordRoundAndAdvanceParent(session, {
+      gameType: "chinchiro",
+      chipDeltas: { p1: 1200, p2: -1200, p3: 0 },
+    });
+
+    expect(session.participants.find((p) => p.id === "p2")?.currentChips).toBe(-200);
+    expect(session.currentParentIndex).toBe(2);
+    expect(session.cycleNo).toBe(1);
+  });
+
+  it("seat 0 が観戦中でもラップアラウンド時に周数をインクリメントする", () => {
+    let session = createSession({
+      id: "s-5",
+      mode: "local",
+      initialChips: 1000,
+      players: basePlayers,
+    });
+
+    session = recordRoundAndAdvanceParent(session, {
+      gameType: "chinchiro",
+      chipDeltas: { p1: -1000, p2: 500, p3: 500 },
+    });
+    expect(session.currentParentIndex).toBe(1);
+    expect(session.cycleNo).toBe(1);
+
+    session = recordRoundAndAdvanceParent(session, {
+      gameType: "chinchiro",
+      chipDeltas: {},
+    });
+    expect(session.currentParentIndex).toBe(2);
+    expect(session.cycleNo).toBe(1);
+
+    session = recordRoundAndAdvanceParent(session, {
+      gameType: "chinchiro",
+      chipDeltas: {},
+    });
+    expect(session.currentParentIndex).toBe(1);
+    expect(session.cycleNo).toBe(2);
+  });
+
+  it("局間リバイおよび人数不足からのリバイ復帰で次親と周数を再同期する", () => {
+    let session = createSession({
+      id: "s-6",
+      mode: "local",
+      initialChips: 1000,
+      players: basePlayers,
+    });
+
+    session = recordRoundAndAdvanceParent(session, {
+      gameType: "chinchiro",
+      chipDeltas: { p1: 1000, p2: -1000, p3: 0 },
+    });
+    expect(session.currentParentIndex).toBe(2);
+    expect(session.cycleNo).toBe(1);
+
+    session = addChipsToParticipant(session, "p2", 500);
+    expect(session.currentParentIndex).toBe(1);
+    expect(session.cycleNo).toBe(1);
+
+    session = recordRoundAndAdvanceParent(session, {
+      gameType: "chinchiro",
+      chipDeltas: { p1: -2000, p2: 2500, p3: -1000 },
+      parentParticipantId: "p2",
+      cycleNo: 1,
+    });
+    expect(session.currentParentIndex).toBe(1);
+    expect(session.cycleNo).toBe(1);
+
+    session = addChipsToParticipant(session, "p1", 1000);
+    expect(session.currentParentIndex).toBe(0);
+    expect(session.cycleNo).toBe(2);
+  });
+
+  it("preserveCurrentTurn指定時は進行中局の親番と周数を維持しつつチップ残高のみ更新する", () => {
+    let session = createSession({
+      id: "s-7",
+      mode: "local",
+      initialChips: 1000,
+      players: basePlayers,
+    });
+
+    session = recordRoundAndAdvanceParent(session, {
+      gameType: "chinchiro",
+      chipDeltas: { p1: 1000, p2: -1000, p3: 0 },
+    });
+    expect(session.currentParentIndex).toBe(2);
+    expect(session.cycleNo).toBe(1);
+
+    const midRound = addChipsToParticipant(session, "p2", 500, { preserveCurrentTurn: true });
+    expect(midRound.participants[1]?.currentChips).toBe(500);
+    expect(midRound.participants[1]?.addedChips).toBe(500);
+    expect(midRound.currentParentIndex).toBe(2);
+    expect(midRound.cycleNo).toBe(1);
+
+    const betweenRounds = addChipsToParticipant(session, "p2", 500);
+    expect(betweenRounds.currentParentIndex).toBe(1);
+    expect(betweenRounds.cycleNo).toBe(1);
+  });
 });

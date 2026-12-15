@@ -6,6 +6,7 @@ import {
   parseSessionRow,
   parseSettingsReplay,
   parseUserRow,
+  safeParseLastRoundSummary,
   safeParseParticipantRow,
   safeParseSessionHistoryRow,
   safeParseSessionRoundRow,
@@ -284,5 +285,98 @@ describe("DB boundary mappers", () => {
     ]);
     expect(safeParseSessionHistoryRow({ id: "bad-uuid" })).toBeNull();
     expect(safeParseParticipantRow({ id: "bad-uuid" })).toBeNull();
+  });
+
+  it("確定メンバー・アクション番号付きのイベントと直前局サマリーを検証する", () => {
+    const nextRoundEvent = parseRoomEvent({
+      type: "NEXT_ROUND_STARTED",
+      roundNo: 2,
+      cycleNo: 1,
+      parentId: UUID_1,
+      childIds: [UUID_2, UUID_3],
+      baseBet: 200,
+    });
+    expect(nextRoundEvent).toEqual({
+      type: "NEXT_ROUND_STARTED",
+      roundNo: 2,
+      cycleNo: 1,
+      parentId: UUID_1,
+      childIds: [UUID_2, UUID_3],
+      baseBet: 200,
+    });
+
+    const bjStartEvent = parseRoomEvent({
+      type: "BLACKJACK_ROUND_STARTED",
+      roundNo: 3,
+      cycleNo: 2,
+      deck: [
+        { suit: "spades", rank: 1 },
+        { suit: "hearts", rank: 10 },
+        { suit: "diamonds", rank: 9 },
+        { suit: "clubs", rank: 8 },
+      ],
+      parentId: UUID_2,
+      childIds: [UUID_1],
+      baseBet: 100,
+    });
+    expect(bjStartEvent.type).toBe("BLACKJACK_ROUND_STARTED");
+
+    const bjActionEvent = parseRoomEvent({
+      type: "BLACKJACK_ACTION",
+      actorParticipantId: UUID_1,
+      action: "STAND",
+      roundNo: 3,
+      actionIndex: 0,
+    });
+    expect(bjActionEvent).toEqual({
+      type: "BLACKJACK_ACTION",
+      actorParticipantId: UUID_1,
+      action: "STAND",
+      roundNo: 3,
+      actionIndex: 0,
+    });
+
+    expect(() =>
+      parseRoomEvent({
+        type: "NEXT_ROUND_STARTED",
+        roundNo: 2,
+        cycleNo: 1,
+        childIds: [],
+      }),
+    ).toThrow();
+    expect(() =>
+      parseRoomEvent({
+        type: "BLACKJACK_ACTION",
+        actorParticipantId: UUID_1,
+        action: "HIT",
+        actionIndex: -1,
+      }),
+    ).toThrow();
+
+    expect(
+      safeParseLastRoundSummary({
+        round_no: 4,
+        cycle_no: 2,
+        parent_participant_id: UUID_2,
+      }),
+    ).toEqual({
+      roundNo: 4,
+      cycleNo: 2,
+      parentParticipantId: UUID_2,
+    });
+    expect(
+      safeParseLastRoundSummary({
+        round_no: 0,
+        cycle_no: 1,
+        parent_participant_id: UUID_2,
+      }),
+    ).toBeNull();
+    expect(
+      safeParseLastRoundSummary({
+        round_no: 1,
+        cycle_no: 1,
+        parent_participant_id: "not-a-uuid",
+      }),
+    ).toBeNull();
   });
 });

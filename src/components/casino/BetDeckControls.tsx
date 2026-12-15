@@ -11,6 +11,7 @@ interface RackChipPictureItem {
 
 interface BetDeckControlsProps {
   readonly selectedPresetAmount: BetAmountOption | null;
+  readonly maxSelectableAmount?: number;
   readonly stageWidth: number;
   readonly rackPictures: readonly RackChipPictureItem[];
   readonly onSelectAmount: (amount: BetAmountOption) => void;
@@ -26,6 +27,7 @@ interface BetDeckControlsProps {
   readonly onConfirmBet?: (amount: number) => void;
   readonly quickStartLabel?: string;
   readonly isQuickStartDisabled?: boolean;
+  readonly quickStartHint?: string | null;
   readonly onQuickStart?: () => void;
 }
 
@@ -47,6 +49,7 @@ function resolveConfirmButtonLabel(
 
 export function BetDeckControls({
   selectedPresetAmount,
+  maxSelectableAmount,
   stageWidth,
   rackPictures,
   onSelectAmount,
@@ -62,6 +65,7 @@ export function BetDeckControls({
   onConfirmBet,
   quickStartLabel,
   isQuickStartDisabled = false,
+  quickStartHint,
   onQuickStart,
 }: BetDeckControlsProps) {
   const rackItemWidth = Math.max(24, Math.floor((stageWidth - 20 - 6 * 5) / 7));
@@ -75,15 +79,26 @@ export function BetDeckControls({
     <View style={styles.deck}>
       <View style={styles.rackRow}>
         {rackPictures.map(({ value, picture }) => {
-          const selected = selectedPresetAmount === value;
+          const disabled =
+            maxSelectableAmount !== undefined &&
+            (maxSelectableAmount <= 0 || value > maxSelectableAmount);
+          const selected = !disabled && selectedPresetAmount === value;
           return (
             <Pressable
               key={value}
+              disabled={disabled}
               accessibilityRole="button"
               accessibilityLabel={`${value}を投げる`}
-              accessibilityState={{ selected }}
-              onPress={() => onSelectAmount(value)}
-              style={[styles.rackSlot, selected && styles.rackSlotSelected]}
+              accessibilityState={{ selected, disabled }}
+              onPress={() => {
+                if (disabled) return;
+                onSelectAmount(value);
+              }}
+              style={[
+                styles.rackSlot,
+                selected && styles.rackSlotSelected,
+                disabled && styles.rackSlotDisabled,
+              ]}
             >
               {selected && (
                 <View style={styles.rackCheckBadge}>
@@ -98,7 +113,11 @@ export function BetDeckControls({
               <Text
                 numberOfLines={1}
                 adjustsFontSizeToFit
-                style={[styles.rackAmountText, selected && styles.rackAmountTextSelected]}
+                style={[
+                  styles.rackAmountText,
+                  selected && styles.rackAmountTextSelected,
+                  disabled && styles.rackAmountTextDisabled,
+                ]}
               >
                 {value.toLocaleString("en-US")}
               </Text>
@@ -184,6 +203,7 @@ export function BetDeckControls({
               <Text style={styles.quickStartText}>{quickStartLabel}</Text>
             </Pressable>
           )}
+          {quickStartHint && <Text style={styles.quickStartHint}>{quickStartHint}</Text>}
         </View>
       )}
     </View>
@@ -223,6 +243,9 @@ const styles = StyleSheet.create({
     borderColor: "#f6d296",
     borderWidth: 1.5,
   },
+  rackSlotDisabled: {
+    opacity: 0.35,
+  },
   rackCheckBadge: {
     position: "absolute",
     top: 2,
@@ -249,6 +272,9 @@ const styles = StyleSheet.create({
   rackAmountTextSelected: {
     color: "#ffe6ae",
     fontWeight: "800",
+  },
+  rackAmountTextDisabled: {
+    color: CASINO_THEME.dimText,
   },
   customBetBlock: {
     gap: 6,
@@ -348,6 +374,12 @@ const styles = StyleSheet.create({
     color: CASINO_THEME.goldWarmText,
     fontSize: 12,
     fontWeight: "700",
+  },
+  quickStartHint: {
+    color: CASINO_THEME.rubyDanger,
+    fontSize: 11,
+    fontWeight: "600",
+    textAlign: "center",
   },
   confirmButtonDisabled: {
     opacity: 0.55,

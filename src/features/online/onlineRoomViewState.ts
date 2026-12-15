@@ -1,0 +1,180 @@
+import { getActiveRoundTurnPlayerId, isActiveRoundSettled } from "@/domain/games/activeRound";
+import type { TrackedActiveRound } from "@/domain/games/chinchiro/onlineRollSync";
+import { formatChinchiroRollAttemptKey } from "@/domain/games/chinchiro/roundState";
+import {
+  isValidOnlineLineupForParticipants,
+  resolveOnlinePlanCycleNo,
+} from "@/domain/session/onlineRoundSync";
+import {
+  planNextRound,
+  type RoundLineup,
+  type RoundPlanResult,
+  resolveParticipantTableStatus,
+} from "@/domain/session/participation";
+import type { GameType } from "@/domain/session/session";
+import type { RoomSnapshot } from "@/infrastructure/db/sessionRepository";
+
+export type OnlineRoundBlock = Extract<RoundPlanResult, { readonly status: "blocked" }>;
+
+export function formatBlockMessage(plan: OnlineRoundBlock, context: "start" | "idle"): string {
+  if (plan.reason === "insufficient_players") {
+    return context === "start"
+      ? "チップを持つ参加者が2名以上揃うと開始できます"
+      : "参加可能メンバーが2名未満のため待機中（チップ補充で再開できます）";
+  }
+  return context === "start"
+    ? `基本ベット（${plan.requiredBet}）以上のチップを持つ子が揃うと開始できます`
+    : `基本ベット（${plan.requiredBet}）未満のメンバーがいるため待機中`;
+}
+
+export function planSnapshotNextRound(snap: RoomSnapshot): RoundPlanResult {
+  return planNextRound({
+    participants: snap.participants,
+    lastRound: snap.lastRound,
+    betMode: "fixed",
+    baseBet: snap.session.settings.baseBet,
+  });
+}
+
+export function toSnapshotSyncFields(snap: RoomSnapshot) {
+  return {
+    sessionStatus: snap.session.status,
+    gameType: snap.session.settings.gameType,
+    roundCount: snap.roundCount,
+    baseBet: snap.session.settings.baseBet,
+    maxRolls: snap.session.settings.maxRolls,
+    participants: snap.participants,
+    lastRound: snap.lastRound,
+    persistedLineup: snap.session.settings.activeRoundLineup,
+  };
+}
+
+function resolveRollAttemptKey(
+  trackedRound: TrackedActiveRound | null,
+  activePlayerId: string | null,
+): string | undefined {
+  if (
+    trackedRound?.round.gameType !== "chinchiro" ||
+    trackedRound.round.state.phase === "SETTLED" ||
+    activePlayerId === null
+  ) {
+    return undefined;
+  }
+  return formatChinchiroRollAttemptKey({
+    roundNo: trackedRound.roundNo,
+    actorParticipantId: activePlayerId,
+    rollIndex: trackedRound.round.state.rollsUsed,
+  });
+}
+
+function resolveActiveLineupFromView(
+  snapshot: RoomSnapshot | null,
+  trackedRound: TrackedActiveRound | null,
+  isSettled: boolean,
+): RoundLineup | null {
+  const activeRound = trackedRound?.round ?? null;
+  if (activeRound && !isSettled) {
+    return {
+      parentId: activeRound.state.parentId,
+      childIds: activeRound.state.childIds,
+      cycleNo: trackedRound?.cycleNo ?? snapshot?.lastRound?.cycleNo ?? 1,
+    };
+  }
+  if (snapshot?.session.status !== "playing") {
+    return null;
+  }
+  const persisted = snapshot.session.settings.activeRoundLineup;
+  if (
+    persisted &&
+    persisted.roundNo === snapshot.roundCount + 1 &&
+    persisted.gameType === snapshot.session.settings.gameType &&
+    isValidOnlineLineupForParticipants(persisted, snapshot.participants)
+  ) {
+    return {
+      parentId: persisted.parentId,
+      childIds: persisted.childIds,
+      cycleNo: persisted.cycleNo,
+    };
+  }
+  return null;
+}
+
+function resolveProjectedShortageIds(
+  snapshot: RoomSnapshot | null,
+  activeLineupWithCycle: RoundLineup | null,
+  nextRoundPlan: RoundPlanResult | null,
+): readonly string[] {
+  const projectedPlan =
+    snapshot && activeLineupWithCycle
+      ? planNextRound({
+          participants: snapshot.participants,
+          lastRound: {
+            parentParticipantId: activeLineupWithCycle.parentId,
+            cycleNo: activeLineupWithCycle.cycleNo,
+          },
+          betMode: "fixed",
+          baseBet: snapshot.session.settings.baseBet,
+        })
+      : nextRoundPlan;
+  return projectedPlan?.status === "blocked" && projectedPlan.reason === "fixed_bet_shortage"
+    ? projectedPlan.shortageParticipantIds
+    : [];
+}
+
+export function deriveRoomViewState(
+  snapshot: RoomSnapshot | null,
+  trackedRound: TrackedActiveRound | null,
+  userId: string | undefined,
+) {
+  const activeRound = trackedRound?.round ?? null;
+  const isSettled = activeRound ? isActiveRoundSettled(activeRound) : false;
+  const activePlayerId = activeRound ? getActiveRoundTurnPlayerId(activeRound) : null;
+  const selfParticipant = userId
+    ? snapshot?.participants.find((p) => p.userId === userId)
+    : undefined;
+  const nextRoundPlan = snapshot ? planSnapshotNextRound(snapshot) : null;
+  const roundBlock = nextRoundPlan?.status === "blocked" ? nextRoundPlan : null;
+  const shortageParticipantIds: readonly string[] =
+    roundBlock?.reason === "fixed_bet_shortage" ? roundBlock.shortageParticipantIds : [];
+  const activeLineupWithCycle = resolveActiveLineupFromView(snapshot, trackedRound, isSettled);
+  const activeLineup: Pick<RoundLineup, "parentId" | "childIds"> | null = activeLineupWithCycle
+    ? { parentId: activeLineupWithCycle.parentId, childIds: activeLineupWithCycle.childIds }
+    : null;
+  const projectedShortageParticipantIds = resolveProjectedShortageIds(
+    snapshot,
+    activeLineupWithCycle,
+    nextRoundPlan,
+  );
+
+  return {
+    activeRound,
+    currentGameType: (activeRound?.gameType ??
+      snapshot?.session.settings.gameType ??
+      "chinchiro") as GameType,
+    selfParticipant,
+    isSettled,
+    activePlayerId,
+    isMyTurn: Boolean(
+      activeRound && !isSettled && selfParticipant && activePlayerId === selfParticipant.id,
+    ),
+    activePlayer: snapshot?.participants.find((p) => p.id === activePlayerId),
+    rollAttemptKey: resolveRollAttemptKey(trackedRound, activePlayerId),
+    roundBlock,
+    shortageParticipantIds,
+    selfNextRoundBetShortage: Boolean(
+      selfParticipant && projectedShortageParticipantIds.includes(selfParticipant.id),
+    ),
+    activeLineup,
+    selfTableStatus: selfParticipant
+      ? resolveParticipantTableStatus({
+          participant: selfParticipant,
+          activeLineup,
+          fixedBetShortageIds: shortageParticipantIds,
+        })
+      : null,
+    cycleNo:
+      trackedRound?.cycleNo ??
+      activeLineupWithCycle?.cycleNo ??
+      resolveOnlinePlanCycleNo(nextRoundPlan, snapshot?.lastRound?.cycleNo ?? 1),
+  };
+}

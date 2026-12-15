@@ -118,5 +118,120 @@ describe("onlineRollSync", () => {
         attemptKey: "2:p1:0",
       }),
     ).toBeNull();
+
+    expect(
+      resolveSubmittedRollAttempt({
+        selfParticipantId: "spectator",
+        trackedRound: tracked,
+      }),
+    ).toBeNull();
+  });
+
+  it("expectedLineupと一致する進行中ラウンドは維持し、食い違う古い端末は確定メンバーへ再構築する", () => {
+    const round2Active: TrackedActiveRound = {
+      roundNo: 2,
+      cycleNo: 1,
+      round: makeActiveChinchiro("p1"),
+    };
+
+    const keptSameLineup = resolveTrackedRoundForSnapshot(
+      round2Active,
+      {
+        sessionStatus: "playing",
+        gameType: "chinchiro",
+        roundCount: 1,
+        expectedLineup: { parentId: "p1", childIds: ["p2", "p3"] },
+        nextCycleNo: 1,
+      },
+      () => makeActiveChinchiro("p2"),
+    );
+    expect(keptSameLineup).toBe(round2Active);
+
+    const rebuiltForAuthoritativeLineup = resolveTrackedRoundForSnapshot(
+      round2Active,
+      {
+        sessionStatus: "playing",
+        gameType: "chinchiro",
+        roundCount: 1,
+        expectedLineup: { parentId: "p2", childIds: ["p1", "p3"] },
+        nextCycleNo: 2,
+      },
+      () => makeActiveChinchiro("p2"),
+    );
+    expect(rebuiltForAuthoritativeLineup?.roundNo).toBe(2);
+    expect(rebuiltForAuthoritativeLineup?.cycleNo).toBe(2);
+    expect(rebuiltForAuthoritativeLineup?.round.state.parentId).toBe("p2");
+
+    const settledRound1: TrackedActiveRound = {
+      roundNo: 1,
+      cycleNo: 1,
+      round: {
+        gameType: "chinchiro",
+        state: applyRollToRound(makeActiveChinchiro("p1").state, [1, 1, 1]),
+      },
+    };
+    const advancedFromDbLineup = resolveTrackedRoundForSnapshot(
+      settledRound1,
+      {
+        sessionStatus: "playing",
+        gameType: "chinchiro",
+        roundCount: 1,
+        expectedLineup: { parentId: "p2", childIds: ["p1", "p3"] },
+        nextCycleNo: 1,
+      },
+      () => makeActiveChinchiro("p2"),
+    );
+    expect(advancedFromDbLineup?.roundNo).toBe(2);
+    expect(advancedFromDbLineup?.round.state.parentId).toBe("p2");
+  });
+
+  it("明示停止(isExplicitlyPaused)でDB精算済みのSETTLEDを解除し、DB未反映や通常精算時はSETTLEDを維持する", () => {
+    const settledChinchiro: TrackedActiveRound = {
+      roundNo: 1,
+      cycleNo: 1,
+      round: {
+        gameType: "chinchiro",
+        state: applyRollToRound(makeActiveChinchiro("p1").state, [1, 1, 1]),
+      },
+    };
+
+    expect(
+      resolveTrackedRoundForSnapshot(
+        settledChinchiro,
+        {
+          sessionStatus: "playing",
+          gameType: "chinchiro",
+          roundCount: 1,
+          isExplicitlyPaused: true,
+        },
+        () => null,
+      ),
+    ).toBeNull();
+
+    expect(
+      resolveTrackedRoundForSnapshot(
+        settledChinchiro,
+        {
+          sessionStatus: "playing",
+          gameType: "chinchiro",
+          roundCount: 0,
+          isExplicitlyPaused: true,
+        },
+        () => null,
+      ),
+    ).toBe(settledChinchiro);
+
+    expect(
+      resolveTrackedRoundForSnapshot(
+        settledChinchiro,
+        {
+          sessionStatus: "playing",
+          gameType: "chinchiro",
+          roundCount: 1,
+          isExplicitlyPaused: false,
+        },
+        () => null,
+      ),
+    ).toBe(settledChinchiro);
   });
 });

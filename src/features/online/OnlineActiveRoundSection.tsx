@@ -15,6 +15,7 @@ interface OnlineActiveRoundSectionProps {
   readonly isHost: boolean;
   readonly isSettled: boolean;
   readonly isSettling: boolean;
+  readonly isMutating: boolean;
   readonly isMyTurn: boolean;
   readonly onNextRound: () => void;
   readonly onRollComplete: ChinchiroRollCompleteHandler;
@@ -22,32 +23,85 @@ interface OnlineActiveRoundSectionProps {
   readonly onFinishGame: () => void;
 }
 
+function formatChipDelta(delta: number): string {
+  if (delta > 0) return `+${delta}`;
+  if (delta < 0) return `${delta}`;
+  return "±0";
+}
+
+function SettlementSummaryList({
+  activeRound,
+  participants,
+}: {
+  readonly activeRound: ActiveRound;
+  readonly participants: readonly ParticipantRecord[];
+}) {
+  const activeParticipantIds = new Set<string>([
+    activeRound.state.parentId,
+    ...activeRound.state.childIds,
+  ]);
+  const deltas = activeRound.state.chipDeltas;
+
+  return (
+    <View style={styles.settlementList}>
+      {participants.map((participant) => {
+        const participated = activeParticipantIds.has(participant.id);
+        const delta = deltas[participant.id] ?? 0;
+        return (
+          <View key={participant.id} style={styles.settlementRow}>
+            <Text style={styles.settlementName}>{participant.displayName}</Text>
+            {participated ? (
+              <Text
+                style={[
+                  styles.settlementDelta,
+                  delta > 0 && styles.deltaPositive,
+                  delta < 0 && styles.deltaNegative,
+                ]}
+              >
+                {formatChipDelta(delta)}
+              </Text>
+            ) : (
+              <Text style={styles.settlementSpectator}>観戦（対象外）</Text>
+            )}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
 function TurnCardContent({
   activeRound,
+  participants,
   activePlayer,
   isHost,
   isSettled,
   isSettling,
+  isMutating,
   isMyTurn,
   onNextRound,
 }: Pick<
   OnlineActiveRoundSectionProps,
   | "activeRound"
+  | "participants"
   | "activePlayer"
   | "isHost"
   | "isSettled"
   | "isSettling"
+  | "isMutating"
   | "isMyTurn"
   | "onNextRound"
 >) {
   if (isSettled) {
+    const nextDisabled = isSettling || isMutating;
     return (
       <>
         <Text style={styles.turnHeading}>精算完了！</Text>
+        <SettlementSummaryList activeRound={activeRound} participants={participants} />
         {isHost ? (
           <Pressable
-            disabled={isSettling}
-            style={[styles.primaryButton, isSettling && styles.disabledButton]}
+            disabled={nextDisabled}
+            style={[styles.primaryButton, nextDisabled && styles.disabledButton]}
             onPress={onNextRound}
           >
             <Text style={styles.primaryText}>
@@ -112,6 +166,7 @@ export function OnlineActiveRoundSection({
   isHost,
   isSettled,
   isSettling,
+  isMutating,
   isMyTurn,
   onNextRound,
   onRollComplete,
@@ -130,10 +185,12 @@ export function OnlineActiveRoundSection({
       <View style={[styles.turnCard, isActiveChinchiro && styles.compactTurnCard]}>
         <TurnCardContent
           activeRound={activeRound}
+          participants={participants}
           activePlayer={activePlayer}
           isHost={isHost}
           isSettled={isSettled}
           isSettling={isSettling}
+          isMutating={isMutating}
           isMyTurn={isMyTurn}
           onNextRound={onNextRound}
         />
@@ -142,7 +199,7 @@ export function OnlineActiveRoundSection({
       {activeRound.gameType === "chinchiro" ? (
         <View style={styles.slotStageExpand}>
           <SlotMachineRenderer
-            disabled={!isMyTurn}
+            disabled={!isMyTurn || isMutating}
             allowVita={false}
             vitaTriggerRate={0}
             rollAttemptKey={rollAttemptKey}
@@ -156,13 +213,17 @@ export function OnlineActiveRoundSection({
         <BlackjackTableView
           round={activeRound.state}
           participants={participants}
-          disabled={!isMyTurn}
+          disabled={!isMyTurn || isMutating}
           onAction={onBlackjackAction}
         />
       )}
 
       {isHost && (
-        <Pressable style={styles.finishButton} onPress={onFinishGame}>
+        <Pressable
+          disabled={isMutating}
+          style={[styles.finishButton, isMutating && styles.disabledButton]}
+          onPress={onFinishGame}
+        >
           <Text style={styles.finishText}>セッション終了（履歴へ確定）</Text>
         </Pressable>
       )}
@@ -233,6 +294,38 @@ const styles = StyleSheet.create({
     color: "#F9FAFB",
     fontSize: 19,
     fontWeight: "900",
+  },
+  settlementList: {
+    gap: 4,
+    paddingVertical: 4,
+  },
+  settlementRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
+  },
+  settlementName: {
+    color: "#E5E7EB",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  settlementDelta: {
+    color: "#D1D5DB",
+    fontSize: 13,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
+  },
+  deltaPositive: {
+    color: "#34D399",
+  },
+  deltaNegative: {
+    color: "#F87171",
+  },
+  settlementSpectator: {
+    color: "#9CA3AF",
+    fontSize: 12,
+    fontWeight: "700",
   },
   parentHandText: {
     fontSize: 12,

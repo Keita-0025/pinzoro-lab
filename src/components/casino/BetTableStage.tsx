@@ -52,6 +52,8 @@ export interface BetTableStageProps {
   readonly onAmountChange?: (amount: number) => void;
   readonly onConfirmBet?: (amount: number) => void;
   readonly quickStartLabel?: string;
+  readonly quickStartDisabled?: boolean;
+  readonly quickStartHint?: string | null;
   readonly onQuickStart?: () => void;
 }
 
@@ -62,6 +64,21 @@ interface BetStageSnapshot {
 }
 
 const CUSTOM_THROW_DEBOUNCE_MS = 450;
+
+function resolveClampedInitialBet(
+  initialAmount: number | undefined,
+  playerChips: number | undefined,
+): number {
+  const baseInitial = resolveInitialBetAmount(initialAmount);
+  if (playerChips !== undefined && playerChips > 0) {
+    return Math.min(baseInitial, playerChips);
+  }
+  return baseInitial;
+}
+
+function isOverPlayerChips(amount: number, playerChips: number | undefined): boolean {
+  return playerChips !== undefined && (playerChips <= 0 || amount > playerChips);
+}
 
 export function BetTableStage({
   turnKey,
@@ -75,13 +92,15 @@ export function BetTableStage({
   onAmountChange,
   onConfirmBet,
   quickStartLabel,
+  quickStartDisabled = false,
+  quickStartHint,
   onQuickStart,
 }: BetTableStageProps) {
   const reducedMotion = useReducedMotion();
-  const resolvedInitial = resolveInitialBetAmount(initialAmount);
+  const clampedInitial = resolveClampedInitialBet(initialAmount, playerChips);
   const resetInput = useMemo(
-    () => createBetStageResetInput(turnKey, resolvedInitial, startWithOpening),
-    [resolvedInitial, startWithOpening, turnKey],
+    () => createBetStageResetInput(turnKey, clampedInitial, startWithOpening),
+    [clampedInitial, startWithOpening, turnKey],
   );
   const styleBagsRef = useRef<Map<number, ThrowStyleId[]>>(new Map());
   const customThrowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -90,14 +109,14 @@ export function BetTableStage({
 
   const [prevResetInput, setPrevResetInput] = useState<BetStageResetInput>(resetInput);
   const [stage, setStage] = useState<BetStageSnapshot>(() => {
-    const initialMode = resolveInitialStageMode(resolvedInitial, startWithOpening);
+    const initialMode = resolveInitialStageMode(clampedInitial, startWithOpening);
     return {
-      amount: resolvedInitial,
+      amount: clampedInitial,
       mode: initialMode,
-      show: createBetShow(resolvedInitial, initialMode),
+      show: createBetShow(clampedInitial, initialMode),
     };
   });
-  const [inputText, setInputText] = useState<string>(() => String(resolvedInitial));
+  const [inputText, setInputText] = useState<string>(() => String(clampedInitial));
   const [initialBreakdown] = useState<string>(() =>
     formatBetAmountBreakdown(
       stage.show.amount,
@@ -111,14 +130,14 @@ export function BetTableStage({
   const skipBlurForConfirmRef = useRef<boolean>(false);
 
   if (!isSameBetStageResetInput(prevResetInput, resetInput)) {
-    const nextMode = resolveInitialStageMode(resolvedInitial, startWithOpening, stage.mode);
-    const nextShow = createBetShow(resolvedInitial, nextMode);
+    const nextMode = resolveInitialStageMode(clampedInitial, startWithOpening, stage.mode);
+    const nextShow = createBetShow(clampedInitial, nextMode);
     setPrevResetInput(resetInput);
-    setStage({ amount: resolvedInitial, mode: nextMode, show: nextShow });
-    setInputText(String(resolvedInitial));
+    setStage({ amount: clampedInitial, mode: nextMode, show: nextShow });
+    setInputText(String(clampedInitial));
   }
 
-  const controlState = evaluateCustomBetControlState(inputText, stage.amount);
+  const controlState = evaluateCustomBetControlState(inputText, stage.amount, playerChips);
 
   const isCompactStage = stageWidth <= 580;
   const stageAspectRatio = isCompactStage ? 800 / 680 : 800 / 540;
@@ -335,7 +354,7 @@ export function BetTableStage({
 
   const commitParsedCustomAmount = useCallback(() => {
     const parsed = parseCustomBetInput(latestInputTextRef.current);
-    if (!parsed.ok) return;
+    if (!parsed.ok || isOverPlayerChips(parsed.amount, playerChips)) return;
     const normalizedText = String(parsed.amount);
     if (normalizedText !== latestInputTextRef.current) {
       latestInputTextRef.current = normalizedText;
@@ -344,7 +363,7 @@ export function BetTableStage({
     if (parsed.amount !== stageAmountRef.current) {
       triggerThrow(parsed.amount);
     }
-  }, [triggerThrow]);
+  }, [playerChips, triggerThrow]);
 
   const handleChangeCustomAmountText = useCallback((nextText: string) => {
     skipBlurForConfirmRef.current = false;
@@ -354,6 +373,7 @@ export function BetTableStage({
 
   const handleSelectPreset = useCallback(
     (value: BetAmountOption) => {
+      if (isOverPlayerChips(value, playerChips)) return;
       clearCustomThrowTimer();
       skipBlurForConfirmRef.current = false;
       const nextText = String(value);
@@ -362,7 +382,7 @@ export function BetTableStage({
       triggerThrow(value);
       Keyboard.dismiss();
     },
-    [clearCustomThrowTimer, triggerThrow],
+    [clearCustomThrowTimer, playerChips, triggerThrow],
   );
 
   const handleApplyCustomAmount = useCallback(() => {
@@ -405,8 +425,7 @@ export function BetTableStage({
     }
   }, []);
 
-  const isOverChips =
-    playerChips !== undefined && (playerChips < 0 || controlState.effectiveAmount > playerChips);
+  const isOverChips = isOverPlayerChips(controlState.effectiveAmount, playerChips);
 
   return (
     <View style={styles.salon}>
@@ -437,6 +456,7 @@ export function BetTableStage({
 
       <BetDeckControls
         selectedPresetAmount={controlState.selectedPresetAmount}
+        maxSelectableAmount={playerChips}
         stageWidth={stageWidth}
         rackPictures={rackPictures}
         onSelectAmount={handleSelectPreset}
@@ -451,7 +471,8 @@ export function BetTableStage({
         isConfirmDisabled={confirmGuard.isConfirmDisabled || controlState.confirmAmount === null}
         onConfirmBet={confirmGuard.handleConfirmBet ? handleConfirmBet : undefined}
         quickStartLabel={quickStartLabel}
-        isQuickStartDisabled={confirmGuard.isQuickStartDisabled}
+        isQuickStartDisabled={confirmGuard.isQuickStartDisabled || quickStartDisabled}
+        quickStartHint={quickStartHint}
         onQuickStart={confirmGuard.handleQuickStart ? handleQuickStart : undefined}
       />
     </View>

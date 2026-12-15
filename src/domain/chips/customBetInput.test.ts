@@ -67,6 +67,7 @@ describe("customBetInput", () => {
       "invalid_format",
       "out_of_min",
       "out_of_max",
+      "exceeds_balance",
     ];
     for (const reason of reasons) {
       const message = getCustomBetInputErrorMessage(reason);
@@ -108,5 +109,47 @@ describe("customBetInput", () => {
       expect(invalidState.effectiveAmount).toBe(500);
       expect(invalidState.errorMessage).not.toBeNull();
     }
+  });
+
+  it("maxBalance 指定時は所持チップ超過や残高0以下を exceeds_balance として拒否する", () => {
+    const exact = evaluateCustomBetControlState("500", 100, 500);
+    expect(exact).toEqual({
+      parsed: { ok: true, amount: 500 },
+      confirmAmount: 500,
+      effectiveAmount: 500,
+      selectedPresetAmount: 500,
+      canApplyToStage: true,
+      errorMessage: null,
+    });
+
+    const overBalance = evaluateCustomBetControlState("1000", 100, 500);
+    expect(overBalance).toEqual({
+      parsed: { ok: false, reason: "exceeds_balance" },
+      confirmAmount: null,
+      effectiveAmount: 1000,
+      selectedPresetAmount: 1000,
+      canApplyToStage: false,
+      errorMessage: "所持チップ（500）以下で入力してください",
+    });
+
+    const overFormatted = evaluateCustomBetControlState("1500", 100, 1200);
+    expect(overFormatted.parsed).toEqual({ ok: false, reason: "exceeds_balance" });
+    expect(overFormatted.errorMessage).toBe("所持チップ（1,200）以下で入力してください");
+
+    const zeroBalance = evaluateCustomBetControlState("100", 100, 0);
+    expect(zeroBalance).toEqual({
+      parsed: { ok: false, reason: "exceeds_balance" },
+      confirmAmount: null,
+      effectiveAmount: 100,
+      selectedPresetAmount: 100,
+      canApplyToStage: false,
+      errorMessage: "所持チップがないためBETできません",
+    });
+
+    const negativeBalance = evaluateCustomBetControlState("50", 50, -200);
+    expect(negativeBalance.parsed).toEqual({ ok: false, reason: "exceeds_balance" });
+    expect(negativeBalance.confirmAmount).toBeNull();
+    expect(negativeBalance.canApplyToStage).toBe(false);
+    expect(negativeBalance.errorMessage).toBe("所持チップがないためBETできません");
   });
 });
