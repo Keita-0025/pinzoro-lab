@@ -37,10 +37,12 @@ function SelfStatusBanner({
   status,
   baseBet,
   isHost,
+  isNextRoundBetShortage,
 }: {
   readonly status: ParticipantTableStatus | null;
   readonly baseBet: number;
   readonly isHost: boolean;
+  readonly isNextRoundBetShortage: boolean;
 }) {
   if (status === "spectating") {
     return (
@@ -56,10 +58,21 @@ function SelfStatusBanner({
   }
   if (status === "pending_return") {
     return (
-      <View style={[styles.statusBanner, styles.pendingBanner]}>
-        <Text style={styles.pendingBannerTitle}>次局から自動復帰予定</Text>
-        <Text style={styles.pendingBannerBody}>
-          チップが補充されました。進行中の局が終わると、次の局から自動で参加します。
+      <View
+        style={[
+          styles.statusBanner,
+          isNextRoundBetShortage ? styles.shortageBanner : styles.pendingBanner,
+        ]}
+      >
+        <Text
+          style={isNextRoundBetShortage ? styles.shortageBannerTitle : styles.pendingBannerTitle}
+        >
+          {isNextRoundBetShortage ? "次局復帰にチップ不足" : "次局から自動復帰予定"}
+        </Text>
+        <Text style={isNextRoundBetShortage ? styles.shortageBannerBody : styles.pendingBannerBody}>
+          {isNextRoundBetShortage
+            ? `チップは補充されましたが、次局の基本ベット（${baseBet}）に不足しています。追加で補充すると次の局から参加できます。`
+            : "チップが補充されました。進行中の局が終わると、次の局から自動で参加します。"}
         </Text>
       </View>
     );
@@ -190,6 +203,48 @@ function IdlePlayingPanel({
   );
 }
 
+function RoomTopActions({
+  isHost,
+  status,
+  isMutating,
+  onOpenGameModal,
+  onOpenAddModal,
+  onExit,
+}: {
+  readonly isHost: boolean;
+  readonly status: "waiting" | "playing" | "finished";
+  readonly isMutating: boolean;
+  readonly onOpenGameModal: () => void;
+  readonly onOpenAddModal: () => void;
+  readonly onExit: () => void;
+}) {
+  return (
+    <View style={styles.topActions}>
+      {isHost && status !== "finished" && (
+        <Pressable
+          disabled={isMutating}
+          style={[styles.switchButton, isMutating && styles.disabled]}
+          onPress={onOpenGameModal}
+        >
+          <Text style={styles.switchText}>ゲーム切替</Text>
+        </Pressable>
+      )}
+      {isHost && status === "playing" && (
+        <Pressable
+          disabled={isMutating}
+          style={[styles.addChipsButton, isMutating && styles.disabled]}
+          onPress={onOpenAddModal}
+        >
+          <Text style={styles.addChipsText}>＋チップ</Text>
+        </Pressable>
+      )}
+      <Pressable style={styles.exitButton} onPress={onExit}>
+        <Text style={styles.exitText}>退出</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [gameModalOpen, setGameModalOpen] = useState(false);
@@ -228,21 +283,14 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
             <Text style={styles.inviteCode}>招待コード：{snapshot.session.inviteCode}</Text>
           )}
         </View>
-        <View style={styles.topActions}>
-          {room.isHost && status !== "finished" && (
-            <Pressable style={styles.switchButton} onPress={() => setGameModalOpen(true)}>
-              <Text style={styles.switchText}>ゲーム切替</Text>
-            </Pressable>
-          )}
-          {room.isHost && status === "playing" && (
-            <Pressable style={styles.addChipsButton} onPress={() => setAddModalOpen(true)}>
-              <Text style={styles.addChipsText}>＋チップ</Text>
-            </Pressable>
-          )}
-          <Pressable style={styles.exitButton} onPress={onExit}>
-            <Text style={styles.exitText}>退出</Text>
-          </Pressable>
-        </View>
+        <RoomTopActions
+          isHost={room.isHost}
+          status={status}
+          isMutating={room.isMutating}
+          onOpenGameModal={() => setGameModalOpen(true)}
+          onOpenAddModal={() => setAddModalOpen(true)}
+          onExit={onExit}
+        />
       </View>
 
       <View style={styles.eventBanner}>
@@ -254,6 +302,7 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
           status={room.selfTableStatus}
           baseBet={snapshot.session.settings.baseBet}
           isHost={room.isHost}
+          isNextRoundBetShortage={room.selfNextRoundBetShortage}
         />
       )}
 
@@ -305,7 +354,11 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
       <OnlineParticipantRoster
         participants={snapshot.participants}
         activePlayerId={room.activePlayerId}
-        parentId={room.activeRound ? getActiveRoundParentId(room.activeRound) : null}
+        parentId={
+          room.activeRound
+            ? getActiveRoundParentId(room.activeRound)
+            : (room.activeLineup?.parentId ?? null)
+        }
         activeLineup={room.activeLineup}
         shortageParticipantIds={room.shortageParticipantIds}
       />

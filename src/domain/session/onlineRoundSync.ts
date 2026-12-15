@@ -618,12 +618,26 @@ export function reconcilePendingStartOnSnapshot(
   if (!pending) {
     return { trackedRound: reconciled, nextPending: null };
   }
+  if (syncFields.sessionStatus === "finished") {
+    return { trackedRound: reconciled, nextPending: null };
+  }
   if (matchesCurrentTrackedRoundForEvent(reconciled, pending)) {
     return { trackedRound: reconciled, nextPending: null };
   }
   const { resolved, consumed } = resolvePendingOnlineRoundStart({ ...syncFields, pending });
+  if (resolved) {
+    return { trackedRound: resolved, nextPending: null };
+  }
+  if (
+    consumed &&
+    syncFields.sessionStatus === "playing" &&
+    syncFields.roundCount < pending.roundNo &&
+    canEventRecoverAfterSnapshotRefresh(pending, syncFields)
+  ) {
+    return { trackedRound: reconciled, nextPending: pending };
+  }
   return {
-    trackedRound: resolved ?? reconciled,
+    trackedRound: reconciled,
     nextPending: consumed ? null : pending,
   };
 }

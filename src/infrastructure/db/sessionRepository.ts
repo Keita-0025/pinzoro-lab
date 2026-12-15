@@ -17,9 +17,11 @@ import {
   safeParseSessionRoundRow,
   toOnlineReplayRounds,
 } from "@/infrastructure/db/mappers";
-import type {
-  ActiveRoundLineup,
-  SessionSettings,
+import {
+  type ActiveRoundLineup,
+  type PendingSettlement,
+  parseSessionSettings,
+  type SessionSettings,
 } from "@/infrastructure/db/sessionSettings.schema";
 import { getSupabaseClient } from "@/infrastructure/supabase/client";
 
@@ -106,6 +108,88 @@ async function applyParticipantChipDeltaWithRetry(
   throw new Error("チップ残高の同時更新が競合しました。再試行してください");
 }
 
+function isDuplicateRoundInsertError(error: {
+  readonly code?: string;
+  readonly message: string;
+}): boolean {
+  return (
+    error.code === "23505" ||
+    error.message.includes("duplicate key") ||
+    error.message.includes("session_rounds_unique_no")
+  );
+}
+
+async function persistSessionPendingSettlement(
+  client: ReturnType<typeof requireClient>,
+  sessionId: string,
+  currentSettings: SessionSettings,
+  pendingSettlement: PendingSettlement | null,
+): Promise<void> {
+  const updated = await client
+    .from("sessions")
+    .update({
+      settings_json: {
+        ...currentSettings,
+        pendingSettlement,
+      },
+    })
+    .eq("id", sessionId);
+  if (updated.error) throw new Error(updated.error.message);
+}
+
+async function loadOrInitPendingSettlement(
+  client: ReturnType<typeof requireClient>,
+  input: {
+    readonly sessionId: string;
+    readonly gameType: GameType;
+    readonly cycleNo: number;
+    readonly roundNo: number;
+    readonly parentParticipantId: string;
+    readonly chipDeltas: Readonly<Record<string, number>>;
+  },
+): Promise<{
+  readonly currentSettings: SessionSettings;
+  readonly pending: PendingSettlement;
+} | null> {
+  const sessionRes = await client
+    .from("sessions")
+    .select("settings_json")
+    .eq("id", input.sessionId)
+    .single();
+  if (sessionRes.error) throw new Error(sessionRes.error.message);
+  const currentSettings = parseSessionSettings(sessionRes.data?.settings_json ?? {});
+
+  const existing = currentSettings.pendingSettlement;
+  if (existing) {
+    if (existing.roundNo !== input.roundNo) {
+      throw new Error("未完了の精算が残っています。先に前回の精算を完了してください");
+    }
+    return { currentSettings, pending: existing };
+  }
+
+  const existingRound = await client
+    .from("session_rounds")
+    .select("round_no")
+    .eq("session_id", input.sessionId)
+    .eq("round_no", input.roundNo)
+    .limit(1);
+  if (existingRound.error) throw new Error(existingRound.error.message);
+  if ((existingRound.data?.length ?? 0) > 0) {
+    return null;
+  }
+
+  const pending: PendingSettlement = {
+    roundNo: input.roundNo,
+    cycleNo: input.cycleNo,
+    gameType: input.gameType,
+    parentParticipantId: input.parentParticipantId,
+    chipDeltas: { ...input.chipDeltas },
+    appliedParticipantIds: [],
+  };
+  await persistSessionPendingSettlement(client, input.sessionId, currentSettings, pending);
+  return { currentSettings, pending };
+}
+
 async function fetchOnlineSessionRounds(
   client: ReturnType<typeof requireClient>,
   onlineSessionIds: readonly string[],
@@ -157,6 +241,7 @@ export const supabaseSessionRepository = {
           allowVita: false,
           vitaTriggerRate: 0,
           chipTheme: "classic",
+          activeRoundLineup: null,
         },
       })
       .select("*")
@@ -249,6 +334,29 @@ export const supabaseSessionRepository = {
     return parseSessionRow(updated.data);
   },
 
+  async startOnlineSessionWithLineup(
+    sessionId: string,
+    currentSettings: SessionSettings,
+    activeRoundLineup: ActiveRoundLineup,
+  ): Promise<SessionRecord> {
+    const client = requireClient();
+    const updated = await client
+      .from("sessions")
+      .update({
+        status: "playing",
+        settings_json: {
+          ...currentSettings,
+          activeRoundLineup,
+        },
+      })
+      .eq("id", sessionId)
+      .select("*")
+      .single();
+
+    if (updated.error) throw new Error(updated.error.message);
+    return parseSessionRow(updated.data);
+  },
+
   async updateSessionActiveLineup(
     sessionId: string,
     currentSettings: SessionSettings,
@@ -301,34 +409,41 @@ export const supabaseSessionRepository = {
     readonly roundNo: number;
     readonly parentParticipantId: string;
     readonly chipDeltas: Readonly<Record<string, number>>;
-    readonly participants: readonly ParticipantRecord[];
+    readonly participants?: readonly ParticipantRecord[];
   }): Promise<void> {
     const client = requireClient();
+    const resolved = await loadOrInitPendingSettlement(client, input);
+    if (!resolved) return;
+
+    const { currentSettings } = resolved;
+    let { pending } = resolved;
+    const appliedIds = new Set(pending.appliedParticipantIds);
+    const entries = Object.entries(pending.chipDeltas).filter(([, delta]) => delta !== 0);
+
+    for (const [participantId, chipDelta] of entries) {
+      if (appliedIds.has(participantId)) continue;
+      await applyParticipantChipDeltaWithRetry(client, participantId, {
+        chipDelta,
+        addedDelta: 0,
+      });
+      appliedIds.add(participantId);
+      pending = { ...pending, appliedParticipantIds: [...appliedIds] };
+      await persistSessionPendingSettlement(client, input.sessionId, currentSettings, pending);
+    }
 
     const roundInsert = await client.from("session_rounds").insert({
       session_id: input.sessionId,
-      game_type: input.gameType,
-      cycle_no: input.cycleNo,
-      round_no: input.roundNo,
-      parent_participant_id: input.parentParticipantId,
-      result_json: { chipDeltas: input.chipDeltas },
+      game_type: pending.gameType,
+      cycle_no: pending.cycleNo,
+      round_no: pending.roundNo,
+      parent_participant_id: pending.parentParticipantId,
+      result_json: { chipDeltas: pending.chipDeltas },
     });
-    if (roundInsert.error) throw new Error(roundInsert.error.message);
+    if (roundInsert.error && !isDuplicateRoundInsertError(roundInsert.error)) {
+      throw new Error(roundInsert.error.message);
+    }
 
-    const updates = input.participants
-      .map((participant) => ({
-        participantId: participant.id,
-        chipDelta: input.chipDeltas[participant.id] ?? 0,
-      }))
-      .filter((entry) => entry.chipDelta !== 0)
-      .map((entry) =>
-        applyParticipantChipDeltaWithRetry(client, entry.participantId, {
-          chipDelta: entry.chipDelta,
-          addedDelta: 0,
-        }),
-      );
-
-    await Promise.all(updates);
+    await persistSessionPendingSettlement(client, input.sessionId, currentSettings, null);
   },
 
   async addChipsToParticipant(input: {

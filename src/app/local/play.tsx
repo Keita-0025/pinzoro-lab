@@ -95,7 +95,7 @@ export default function LocalPlayScreen() {
   } = useLocalSession();
   const { session, betPhase, activeRound, activeCycleNo, roundBlock, config } = state;
 
-  if (!session) {
+  if (session?.status !== "playing") {
     return (
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.centered}>

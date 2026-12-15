@@ -57,4 +57,36 @@ describe("parseSessionSettings", () => {
       parseSessionSettings({}),
     );
   });
+
+  it("pendingSettlementの正当値・null・未指定・不正値を検証する", () => {
+    const pending = {
+      roundNo: 3,
+      cycleNo: 2,
+      gameType: "blackjack" as const,
+      parentParticipantId: "p1",
+      chipDeltas: { p1: 200, p2: -200 },
+      appliedParticipantIds: ["p1"],
+    };
+    expect(parseSessionSettings({ pendingSettlement: pending }).pendingSettlement).toEqual(pending);
+    expect(parseSessionSettings({ pendingSettlement: null }).pendingSettlement).toBeNull();
+    expect(parseSessionSettings({}).pendingSettlement).toBeUndefined();
+
+    expect(() => parseSessionSettings({ pendingSettlement: { ...pending, roundNo: 0 } })).toThrow();
+    expect(() =>
+      parseSessionSettings({ pendingSettlement: { ...pending, parentParticipantId: "" } }),
+    ).toThrow();
+    expect(() =>
+      parseSessionSettings({
+        pendingSettlement: { ...pending, chipDeltas: { p1: 12.5 } },
+      }),
+    ).toThrow();
+    expect(() =>
+      parseSessionSettings({
+        pendingSettlement: { ...pending, appliedParticipantIds: [""] },
+      }),
+    ).toThrow();
+    expect(safeParseSessionSettings({ pendingSettlement: { ...pending, roundNo: 0 } })).toEqual(
+      parseSessionSettings({}),
+    );
+  });
 });

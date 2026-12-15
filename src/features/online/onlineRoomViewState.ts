@@ -1,7 +1,10 @@
 import { getActiveRoundTurnPlayerId, isActiveRoundSettled } from "@/domain/games/activeRound";
 import type { TrackedActiveRound } from "@/domain/games/chinchiro/onlineRollSync";
 import { formatChinchiroRollAttemptKey } from "@/domain/games/chinchiro/roundState";
-import { resolveOnlinePlanCycleNo } from "@/domain/session/onlineRoundSync";
+import {
+  isValidOnlineLineupForParticipants,
+  resolveOnlinePlanCycleNo,
+} from "@/domain/session/onlineRoundSync";
 import {
   planNextRound,
   type RoundLineup,
@@ -64,6 +67,30 @@ function resolveRollAttemptKey(
   });
 }
 
+function resolveActiveLineupFromView(
+  snapshot: RoomSnapshot | null,
+  trackedRound: TrackedActiveRound | null,
+  isSettled: boolean,
+): Pick<RoundLineup, "parentId" | "childIds"> | null {
+  const activeRound = trackedRound?.round ?? null;
+  if (activeRound && !isSettled) {
+    return { parentId: activeRound.state.parentId, childIds: activeRound.state.childIds };
+  }
+  if (snapshot?.session.status !== "playing") {
+    return null;
+  }
+  const persisted = snapshot.session.settings.activeRoundLineup;
+  if (
+    persisted &&
+    persisted.roundNo === snapshot.roundCount + 1 &&
+    persisted.gameType === snapshot.session.settings.gameType &&
+    isValidOnlineLineupForParticipants(persisted, snapshot.participants)
+  ) {
+    return { parentId: persisted.parentId, childIds: persisted.childIds };
+  }
+  return null;
+}
+
 export function deriveRoomViewState(
   snapshot: RoomSnapshot | null,
   trackedRound: TrackedActiveRound | null,
@@ -79,10 +106,7 @@ export function deriveRoomViewState(
   const roundBlock = nextRoundPlan?.status === "blocked" ? nextRoundPlan : null;
   const shortageParticipantIds: readonly string[] =
     roundBlock?.reason === "fixed_bet_shortage" ? roundBlock.shortageParticipantIds : [];
-  const activeLineup: Pick<RoundLineup, "parentId" | "childIds"> | null =
-    activeRound && !isSettled
-      ? { parentId: activeRound.state.parentId, childIds: activeRound.state.childIds }
-      : null;
+  const activeLineup = resolveActiveLineupFromView(snapshot, trackedRound, isSettled);
 
   return {
     activeRound,
@@ -92,11 +116,16 @@ export function deriveRoomViewState(
     selfParticipant,
     isSettled,
     activePlayerId,
-    isMyTurn: Boolean(selfParticipant && activePlayerId === selfParticipant.id && !isSettled),
+    isMyTurn: Boolean(
+      activeRound && !isSettled && selfParticipant && activePlayerId === selfParticipant.id,
+    ),
     activePlayer: snapshot?.participants.find((p) => p.id === activePlayerId),
     rollAttemptKey: resolveRollAttemptKey(trackedRound, activePlayerId),
     roundBlock,
     shortageParticipantIds,
+    selfNextRoundBetShortage: Boolean(
+      selfParticipant && shortageParticipantIds.includes(selfParticipant.id),
+    ),
     activeLineup,
     selfTableStatus: selfParticipant
       ? resolveParticipantTableStatus({

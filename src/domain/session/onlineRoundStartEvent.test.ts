@@ -307,4 +307,81 @@ describe("onlineRoundStartEvent concurrency regressions", () => {
       }),
     ).toEqual({ action: "ignore" });
   });
+
+  it("参加者未同期のrefreshが2回続いてもpendingを保持し、同期完了で復元・不正デッキや進行済みroundCountでは破棄する", () => {
+    const deck = createStandardDeck();
+    const validEvent: PendingOnlineRoundStart = {
+      type: "BLACKJACK_ROUND_STARTED",
+      roundNo: 1,
+      cycleNo: 1,
+      parentId: P1,
+      childIds: [P2, P3],
+      baseBet: 100,
+      deck,
+    };
+    const firstStaleRefresh = {
+      sessionStatus: "playing" as const,
+      gameType: "blackjack" as const,
+      roundCount: 0,
+      baseBet: 100,
+      maxRolls: 3,
+      participants: THREE_PARTICIPANTS.slice(0, 2),
+      lastRound: null,
+      persistedLineup: {
+        roundNo: 1,
+        cycleNo: 1,
+        gameType: "blackjack" as const,
+        parentId: P1,
+        childIds: [P2, P3],
+        baseBet: 100,
+      },
+    };
+
+    const afterFirstRefresh = reconcilePendingStartOnSnapshot(null, firstStaleRefresh, validEvent);
+    expect(afterFirstRefresh).toEqual({
+      trackedRound: null,
+      nextPending: validEvent,
+    });
+
+    const secondSyncedRefresh = {
+      ...firstStaleRefresh,
+      participants: THREE_PARTICIPANTS,
+    };
+    const afterSecondRefresh = reconcilePendingStartOnSnapshot(
+      null,
+      secondSyncedRefresh,
+      afterFirstRefresh.nextPending,
+    );
+    expect(afterSecondRefresh.nextPending).toBeNull();
+    expect(afterSecondRefresh.trackedRound?.roundNo).toBe(1);
+    expect(afterSecondRefresh.trackedRound?.round.gameType).toBe("blackjack");
+    expect(afterSecondRefresh.trackedRound?.round.state.childIds).toEqual([P2, P3]);
+
+    const shortDeckPending: PendingOnlineRoundStart = {
+      ...validEvent,
+      deck: NON_BJ_DECK.slice(0, 4),
+    };
+    expect(reconcilePendingStartOnSnapshot(null, firstStaleRefresh, shortDeckPending)).toEqual({
+      trackedRound: null,
+      nextPending: null,
+    });
+
+    expect(
+      reconcilePendingStartOnSnapshot(null, { ...firstStaleRefresh, roundCount: 1 }, validEvent),
+    ).toEqual({
+      trackedRound: null,
+      nextPending: null,
+    });
+
+    expect(
+      reconcilePendingStartOnSnapshot(
+        null,
+        { ...firstStaleRefresh, sessionStatus: "finished" },
+        validEvent,
+      ),
+    ).toEqual({
+      trackedRound: null,
+      nextPending: null,
+    });
+  });
 });
