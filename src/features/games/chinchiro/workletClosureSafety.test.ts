@@ -8,10 +8,14 @@ import { createBetShow } from "@/domain/chips/betMotion";
 import { STAGE_TILT_RATIO } from "@/domain/chips/betMotion.data";
 import { normalizeDieFace } from "@/domain/games/chinchiro/reelClock";
 import {
+  DRUM_DIE_DROP_SHADOW_OFFSET_Y_PX,
+  DRUM_DIE_SIZE_WIDTH_RATIO,
   DRUM_FACE_STEP_RAD,
+  DRUM_RADIUS_HEIGHT_RATIO,
   DRUM_SLOT_OFFSETS,
   DRUM_VISIBLE_MAX_THETA,
   LEVER_PULL_DURATION_MS,
+  SLOT_LAYOUT,
   STOP_BOUNCE_AMPLITUDE_PX,
   STOP_BOUNCE_DURATION_MS,
 } from "@/domain/games/chinchiro/slotMotion.data";
@@ -386,6 +390,12 @@ describe("worklet default parameter closure safety", () => {
       STOP_BOUNCE_AMPLITUDE_PX,
     });
     const evaluateLeverPullProgress = bind("evaluateLeverPullProgress", { LEVER_PULL_DURATION_MS });
+    const resolveDrumReelGeometry = bind("resolveDrumReelGeometry", {
+      DRUM_RADIUS_HEIGHT_RATIO,
+      DRUM_DIE_SIZE_WIDTH_RATIO,
+      DRUM_FACE_STEP_RAD,
+      DRUM_DIE_DROP_SHADOW_OFFSET_Y_PX,
+    });
     const projectDrumSlot = bind("projectDrumSlot", { DRUM_FACE_STEP_RAD, DRUM_VISIBLE_MAX_THETA });
     const resolveDrumVisibleSlots = bind("resolveDrumVisibleSlots", {
       DRUM_FACE_STEP_RAD,
@@ -394,10 +404,18 @@ describe("worklet default parameter closure safety", () => {
       projectDrumSlot,
     });
 
+    const geometry = resolveDrumReelGeometry(SLOT_LAYOUT.reels[0]) as {
+      readonly radiusPx: number;
+      readonly dieSizePx: number;
+    };
+    expect(geometry.radiusPx).toBeGreaterThan(0);
+    expect(geometry.dieSizePx).toBeGreaterThan(0);
     expect(evaluateStopBounceOffset(35)).toBeGreaterThan(0);
     expect(evaluateLeverPullProgress(100)).toBeGreaterThan(0);
-    expect(projectDrumSlot(0, 1, 116)).not.toBeNull();
-    expect((resolveDrumVisibleSlots(1, 0, 116) as unknown[]).length).toBeGreaterThanOrEqual(3);
+    expect(projectDrumSlot(0, 1, geometry.radiusPx)).not.toBeNull();
+    expect(
+      (resolveDrumVisibleSlots(1, 0, geometry.radiusPx) as unknown[]).length,
+    ).toBeGreaterThanOrEqual(3);
   });
 
   it("startScreenMotion・betMotion・skiaPrimitivesのworkletもUI隔離VMで引数省略呼び出しできる", () => {

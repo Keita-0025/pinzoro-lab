@@ -4,10 +4,14 @@ import { detectReach, type ReachType } from "@/domain/games/chinchiro/probabilit
 import { normalizeDieFace } from "@/domain/games/chinchiro/reelClock";
 import type { DieValue } from "@/domain/games/chinchiro/rules";
 import {
+  DRUM_DIE_DROP_SHADOW_OFFSET_Y_PX,
+  DRUM_DIE_SIZE_WIDTH_RATIO,
   DRUM_FACE_STEP_RAD,
+  DRUM_RADIUS_HEIGHT_RATIO,
   DRUM_SLOT_OFFSETS,
   DRUM_VISIBLE_MAX_THETA,
   LEVER_PULL_DURATION_MS,
+  type SlotRect,
   STOP_BOUNCE_AMPLITUDE_PX,
   STOP_BOUNCE_DURATION_MS,
 } from "@/domain/games/chinchiro/slotMotion.data";
@@ -18,6 +22,13 @@ export interface TenpaiPairInfo {
   readonly matchedFace: DieValue;
   readonly reach: Extract<ReachType, "PINZORO" | "ARASHI">;
   readonly expectedMultiplier: 5 | 3;
+}
+
+export interface DrumReelGeometry {
+  readonly radiusPx: number;
+  readonly dieSizePx: number;
+  readonly faceStepRad: number;
+  readonly dropShadowOffsetY: number;
 }
 
 export interface DrumSlotProjection {
@@ -103,6 +114,16 @@ export function evaluateLeverPullProgress(elapsedMs: number, durationMs?: number
   const back = (t - 0.34) / 0.66;
   const easeOut = 1 - (1 - back) * (1 - back) * (1 - back);
   return Math.max(0, 1 - easeOut);
+}
+
+export function resolveDrumReelGeometry(rect: SlotRect): DrumReelGeometry {
+  "worklet";
+  return {
+    radiusPx: rect.h * DRUM_RADIUS_HEIGHT_RATIO,
+    dieSizePx: rect.w * DRUM_DIE_SIZE_WIDTH_RATIO,
+    faceStepRad: DRUM_FACE_STEP_RAD,
+    dropShadowOffsetY: DRUM_DIE_DROP_SHADOW_OFFSET_Y_PX,
+  };
 }
 
 export function projectDrumSlot(

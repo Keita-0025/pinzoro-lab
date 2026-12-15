@@ -1,9 +1,13 @@
 export const SLOT_CANVAS_WIDTH = 688;
 export const SLOT_CANVAS_HEIGHT = 900;
 
-export const DRUM_FACE_STEP_RAD = 0.72;
+export const DRUM_FACE_STEP_RAD = 0.78;
 export const DRUM_VISIBLE_MAX_THETA = Math.PI * 0.485;
 export const DRUM_SLOT_OFFSETS = [-2, -1, 0, 1, 2] as const;
+export const DRUM_RADIUS_HEIGHT_RATIO = 0.52;
+export const DRUM_DIE_SIZE_WIDTH_RATIO = 0.56;
+export const DRUM_DIE_DROP_SHADOW_OFFSET_X_PX = 2;
+export const DRUM_DIE_DROP_SHADOW_OFFSET_Y_PX = 5;
 
 export const STOP_BOUNCE_DURATION_MS = 270;
 export const STOP_BOUNCE_AMPLITUDE_PX = 16;

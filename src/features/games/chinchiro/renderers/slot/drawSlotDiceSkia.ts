@@ -18,9 +18,12 @@ import { type ReelMotionState, sampleReelFaceAt } from "@/domain/games/chinchiro
 import type { DieValue } from "@/domain/games/chinchiro/rules";
 import {
   evaluateStopBounceOffset,
+  resolveDrumReelGeometry,
   resolveDrumVisibleSlots,
 } from "@/domain/games/chinchiro/slotMotion";
 import {
+  DRUM_DIE_DROP_SHADOW_OFFSET_X_PX,
+  DRUM_DIE_DROP_SHADOW_OFFSET_Y_PX,
   SLOT_LAYOUT,
   type SlotRect,
   VITA_SHOCKWAVE_DURATION_MS,
@@ -98,7 +101,12 @@ function drawCustomDieFace(
   const rect = Skia.XYWHRect(-half, -half, size, size);
   const rrect = Skia.RRectXY(rect, radius, radius);
 
-  const dropRect = Skia.XYWHRect(-half + 2, -half + 5, size, size);
+  const dropRect = Skia.XYWHRect(
+    -half + DRUM_DIE_DROP_SHADOW_OFFSET_X_PX,
+    -half + DRUM_DIE_DROP_SHADOW_OFFSET_Y_PX,
+    size,
+    size,
+  );
   canvas.drawRRect(Skia.RRectXY(dropRect, radius, radius), makeFillPaint("#1e120d", alpha * 0.28));
 
   const bodyShader = createLinearShader(-half, -half, half, half, [
@@ -188,6 +196,7 @@ function drawTenpaiReelOverlay(
 function drawVitaTargetBrackets(
   canvas: SkCanvas,
   rect: SlotRect,
+  dieSizePx: number,
   ambientSec: number,
   vitaElapsedMs: number,
   reducedMotion: boolean,
@@ -204,8 +213,8 @@ function drawVitaTargetBrackets(
 
   const cx = rect.x + rect.w * 0.5;
   const cy = rect.y + rect.h * 0.5;
-  const boxHalfW = rect.w * 0.42;
-  const boxHalfH = 52;
+  const boxHalfW = Math.min(rect.w * 0.42, dieSizePx * 0.5 + 12);
+  const boxHalfH = dieSizePx * 0.5 + 6;
   const arm = 18;
   const bracketPaint = makeStrokePaint("#ffc4e1", 3, 0.94 * pulse);
   bracketPaint.setStrokeCap(StrokeCap.Round);
@@ -353,19 +362,25 @@ function drawSingleDrumReel(
 
   const cx = rect.x + rect.w * 0.5;
   const cy = rect.y + rect.h * 0.5;
+  const drum = resolveDrumReelGeometry(rect);
   const { centerFace, centeredOffset, bounceOffset } = resolveReelDrumSample(
     input,
     state.clockMs,
     state.reducedMotion,
   );
-  const visibleSlots = resolveDrumVisibleSlots(centerFace, centeredOffset, rect.h * 0.48);
+  const visibleSlots = resolveDrumVisibleSlots(
+    centerFace,
+    centeredOffset,
+    drum.radiusPx,
+    drum.faceStepRad,
+  );
   for (let i = 0; i < visibleSlots.length; i += 1) {
     const slot = visibleSlots[i];
     if (!slot) continue;
     canvas.save();
     canvas.translate(cx, cy + slot.yOffset + bounceOffset);
     canvas.scale(slot.scaleX, slot.scaleY);
-    drawCustomDieFace(canvas, slot.face, rect.w * 0.65, slot.alpha, slot.shade);
+    drawCustomDieFace(canvas, slot.face, drum.dieSizePx, slot.alpha, slot.shade);
     canvas.restore();
   }
 
@@ -382,7 +397,14 @@ function drawSingleDrumReel(
   }
   if (state.isVitaActive && state.vitaTargetIndex === reelIndex) {
     const vitaElapsed = state.vitaTriggeredAtMs > 0 ? state.clockMs - state.vitaTriggeredAtMs : -1;
-    drawVitaTargetBrackets(canvas, rect, state.ambientSec, vitaElapsed, state.reducedMotion);
+    drawVitaTargetBrackets(
+      canvas,
+      rect,
+      drum.dieSizePx,
+      state.ambientSec,
+      vitaElapsed,
+      state.reducedMotion,
+    );
   }
 }
 
