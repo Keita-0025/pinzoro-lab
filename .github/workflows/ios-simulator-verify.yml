@@ -28,7 +28,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 env:
   MAESTRO_VERSION: "2.14.0"
@@ -64,6 +63,10 @@ jobs:
           || format('dispatch-{0}-{1}', github.ref, inputs.flow || '.maestro/smoke.yaml')
         }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    outputs:
+      pr_number: ${{ steps.meta.outputs.pr_number }}
+      target_head: ${{ github.event.pull_request.head.sha || steps.revision.outputs.sha }}
+      summary: ${{ steps.report.outputs.summary }}
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -76,8 +79,6 @@ jobs:
           INPUT_FORCE_REBUILD: ${{ inputs.force_rebuild_app }}
           INPUT_IOS_SIMULATOR: ${{ inputs.ios_simulator }}
           EVENT_PR_NUMBER: ${{ github.event.pull_request.number }}
-          EVENT_PR_SHA: ${{ github.event.pull_request.head.sha }}
-          GITHUB_SHA_VAL: ${{ github.sha }}
         run: |
           set -euo pipefail
 
@@ -99,7 +100,7 @@ jobs:
           if [ "$EVENT_NAME" = "pull_request" ]; then
             PR_NUMBER="$EVENT_PR_NUMBER"
           elif [ -n "$INPUT_PR_NUMBER" ]; then
-            if ! [[ "$INPUT_PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            if ! [[ "$INPUT_PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
               echo "::error::Invalid pr_number: ${INPUT_PR_NUMBER}" >&2
               exit 1
             fi
@@ -111,7 +112,6 @@ jobs:
             FORCE_REBUILD="true"
           fi
 
-          TARGET_SHA="${EVENT_PR_SHA:-$GITHUB_SHA_VAL}"
           ARTIFACTS_DIR="${RUNNER_TEMP}/ios-sim-verify-artifacts"
           APP_CACHE_DIR="${RUNNER_TEMP}/ios-sim-app-cache"
           mkdir -p "${ARTIFACTS_DIR}/screenshots" "${ARTIFACTS_DIR}/logs" "${APP_CACHE_DIR}"
@@ -122,7 +122,6 @@ jobs:
             echo "pr_number=${PR_NUMBER}"
             echo "force_rebuild=${FORCE_REBUILD}"
             echo "ios_simulator=${INPUT_IOS_SIMULATOR}"
-            echo "target_sha=${TARGET_SHA}"
             echo "artifacts_dir=${ARTIFACTS_DIR}"
             echo "app_cache_dir=${APP_CACHE_DIR}"
             echo "artifact_name=ios-simulator-verify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -131,6 +130,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Record checked-out commit
+        id: revision
+        run: |
+          SHA=$(git rev-parse HEAD)
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
 
       - name: Verify requested Maestro flow exists inside workspace
         env:
@@ -421,6 +426,7 @@ jobs:
 
           # shellcheck disable=SC2317,SC2329
           cleanup() {
+            echo "duration_sec=$(( $(date +%s) - VERIFY_START ))" >> "$GITHUB_OUTPUT"
             if [ -n "$RECORD_PID" ] && kill -0 "$RECORD_PID" 2>/dev/null; then
               # simctl recordVideo requires SIGINT to flush the MP4 moov atom cleanly.
               kill -INT "$RECORD_PID" 2>/dev/null || true
@@ -470,7 +476,11 @@ jobs:
 
           # Warm up the initial Metro JS bundle before recording so Maestro sees fast startup.
           xcrun simctl launch "$UDID" "$BUNDLE_ID" >/dev/null
-          for _ in $(seq 1 90); do
+          BUNDLE_READY=false
+          for elapsed in $(seq 0 90); do
+            if [ "$elapsed" -gt 0 ]; then
+              sleep 1
+            fi
             if ! kill -0 "$METRO_PID" 2>/dev/null; then
               echo "::error::Metro exited during initial JS bundle warm-up" >&2
               tail -n 80 "$METRO_LOG" >&2 || true
@@ -482,10 +492,15 @@ jobs:
               exit 1
             fi
             if grep -Eq "iOS Bundled|Bundled [0-9]+ms" "$METRO_LOG" 2>/dev/null; then
+              BUNDLE_READY=true
               break
             fi
-            sleep 1
           done
+          if [ "$BUNDLE_READY" != "true" ]; then
+            echo "::error::Timed out waiting for initial Metro JS bundle after 90s" >&2
+            tail -n 80 "$METRO_LOG" >&2 || true
+            exit 1
+          fi
           sleep 2
           xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
 
@@ -513,13 +528,12 @@ jobs:
 
           xcrun simctl io "$UDID" screenshot "${ARTIFACTS_DIR}/screenshots/99-final-state.png" 2>/dev/null || true
 
-          VERIFY_END=$(date +%s)
-          echo "duration_sec=$((VERIFY_END - VERIFY_START))" >> "$GITHUB_OUTPUT"
           echo "maestro_exit=${MAESTRO_EXIT}" >> "$GITHUB_OUTPUT"
 
           exit "$MAESTRO_EXIT"
 
       - name: Upload verification artifacts
+        id: upload
         if: ${{ !cancelled() && steps.meta.outputs.artifacts_dir != '' && steps.meta.outputs.artifact_name != '' }}
         uses: actions/upload-artifact@v4
         with:
@@ -529,13 +543,15 @@ jobs:
           if-no-files-found: warn
           include-hidden-files: true
 
-      - name: Write job summary and post PR comment
+      - name: Write job summary
+        id: report
         if: ${{ !cancelled() && steps.meta.outputs.artifacts_dir != '' }}
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ steps.meta.outputs.pr_number }}
           FLOW_PATH: ${{ steps.meta.outputs.flow_path }}
-          TARGET_SHA: ${{ steps.meta.outputs.target_sha }}
+          CHECKED_OUT_SHA: ${{ steps.revision.outputs.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
           FORCE_REBUILD: ${{ steps.meta.outputs.force_rebuild }}
           CACHE_MATCHED_KEY: ${{ steps.app_cache.outputs.cache-matched-key }}
           IOS_FP: ${{ steps.cache_key.outputs.ios_fingerprint }}
@@ -567,7 +583,7 @@ jobs:
 
           if [ "$FORCE_REBUILD" = "true" ]; then
             if [ "$BUILD_OUTCOME" = "success" ]; then
-              CACHE_STATUS="FORCED_REBUILD (built & saved new .app)"
+              CACHE_STATUS="FORCED_REBUILD (built new .app)"
             elif [ "$BUILD_OUTCOME" = "failure" ]; then
               CACHE_STATUS="FORCED_REBUILD (build failed)"
             else
@@ -589,14 +605,21 @@ jobs:
             RECORDING_SIZE=$(du -h "${ARTIFACTS_DIR}/recording.mp4" | awk '{print $1}')
           fi
 
+          ARTIFACT="成果物なし"
+          if [ "$UPLOAD_OUTCOME" = "success" ] && [ -n "$ARTIFACT_ID" ]; then
+            ARTIFACT="$ARTIFACT_NAME"
+          fi
+
           SUMMARY_MD=$(cat <<EOF
           <!-- ios-simulator-verify-comment -->
+          <!-- run: ${GITHUB_RUN_NUMBER}:${GITHUB_RUN_ATTEMPT} -->
           ### ${STATUS_ICON} iOS Simulator Verify: ${STATUS_TEXT}
 
           | Item | Value |
           |---|---|
           | Flow | \`${FLOW_PATH}\` |
-          | Commit | \`${TARGET_SHA}\` |
+          | Checked-out commit | \`${CHECKED_OUT_SHA:-N/A}\` |
+          | PR head (event) | \`${PR_HEAD:-N/A}\` |
           | Simulator | \`${SIM_NAME:-N/A}\` |
           | App Cache | \`${CACHE_STATUS}\` |
           | iOS Fingerprint | \`${IOS_FP:-N/A}\` |
@@ -605,7 +628,12 @@ jobs:
           | Screenshots | \`${SCREENSHOT_LIST:-none}\` |
           | Recording (MP4) | \`${RECORDING_SIZE}\` |
           | Workflow Run | [Run #${RUN_ID}](${RUN_URL}) |
-          | Artifact | \`${ARTIFACT_NAME}\` |
+          | Artifact | \`${ARTIFACT}\` |
+          EOF
+          )
+          if [ "$ARTIFACT" = "$ARTIFACT_NAME" ]; then
+            SUMMARY_MD+=$(cat <<EOF
+
 
           Artifact ダウンロード:
           \`\`\`bash
@@ -613,16 +641,60 @@ jobs:
           \`\`\`
           EOF
           )
+          fi
 
           printf '%s\n' "$SUMMARY_MD" >> "$GITHUB_STEP_SUMMARY"
+          echo "summary=$(jq -cn --arg text "$SUMMARY_MD" '$text')" >> "$GITHUB_OUTPUT"
 
-          if [ -n "$PR_NUMBER" ]; then
-            EXISTING_ID=$(gh api "repos/${REPO}/issues/${PR_NUMBER}/comments" --paginate \
-              --jq '.[] | select(.user.login == "github-actions[bot]" and ((.body // "") | contains("<!-- ios-simulator-verify-comment -->"))) | .id' \
-              | head -n 1 || true)
-            if [ -n "$EXISTING_ID" ]; then
-              gh api -X PATCH "repos/${REPO}/issues/comments/${EXISTING_ID}" -f body="$SUMMARY_MD" >/dev/null
-            else
-              gh pr comment "$PR_NUMBER" -R "$REPO" --body "$SUMMARY_MD" >/dev/null
-            fi
-          fi
+  comment:
+    needs: verify-ios
+    if: >-
+      !cancelled() && needs.verify-ios.outputs.pr_number != ''
+      && needs.verify-ios.outputs.summary != ''
+    permissions:
+      pull-requests: write
+    concurrency:
+      group: ios-simulator-comment-${{ needs.verify-ios.outputs.pr_number }}
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v9
+        env:
+          PR_NUMBER: ${{ needs.verify-ios.outputs.pr_number }}
+          TARGET_HEAD: ${{ needs.verify-ios.outputs.target_head }}
+          SUMMARY: ${{ needs.verify-ios.outputs.summary }}
+        with:
+          script: |
+            const { PR_NUMBER, TARGET_HEAD, SUMMARY } = process.env;
+            const issue_number = Number(PR_NUMBER);
+            const params = { ...context.repo, issue_number };
+            const marker = "<!-- ios-simulator-verify-comment -->";
+            const body = JSON.parse(SUMMARY);
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...params, per_page: 100,
+            });
+            const existing = comments.find(c =>
+              c.user?.login === "github-actions[bot]" && c.body?.startsWith(marker)
+            );
+            const { data: pr } = await github.rest.pulls.get({
+              ...context.repo, pull_number: issue_number,
+            });
+            if (pr.head.sha !== TARGET_HEAD) {
+              return core.info("PR head changed. See the job summary for this run.");
+            }
+            if (!existing) {
+              await github.rest.issues.createComment({ ...params, body });
+              return;
+            }
+
+            const version = text => text.split("\n")[1]?.match(/^<!-- run: (\d+):(\d+) -->$/);
+            const previous = version(existing.body);
+            const current = version(body);
+            if (previous && (Number(previous[1]) > Number(current[1]) ||
+                (previous[1] === current[1] && Number(previous[2]) > Number(current[2])))) {
+              return core.info("A newer result has already been posted.");
+            }
+            await github.rest.issues.updateComment({
+              ...context.repo, comment_id: existing.id, body,
+            });
