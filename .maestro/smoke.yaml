@@ -1,0 +1,40 @@
+appId: com.ku74n1.pinzorolab
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: ".*(サロンへ入る|ENTER THE SALON).*"
+    timeout: 90000
+- takeScreenshot: 01-start-screen
+- tapOn:
+    text: "Pinzoro Lab スタート画面"
+    waitToSettleTimeoutMs: 3000
+- extendedWaitUntil:
+    visible: "VIP TABLE GAMES"
+    timeout: 60000
+- assertVisible: "Pinzoro Lab"
+- tapOn:
+    text: ".*Open debugger to view warnings.*"
+    point: "94%,50%"
+    optional: true
+    waitToSettleTimeoutMs: 2000
+- takeScreenshot: 02-home
+- tapOn:
+    text: ".*1台回しテーブルを開く.*"
+    waitToSettleTimeoutMs: 3000
+- extendedWaitUntil:
+    visible: "テーブルセットアップ"
+    timeout: 20000
+- takeScreenshot: 03-local-setup
+- scrollUntilVisible:
+    element:
+      text: ".*テーブルを開く（チンチロ）.*"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    text: ".*テーブルを開く（チンチロ）.*"
+    waitToSettleTimeoutMs: 3000
+- extendedWaitUntil:
+    visible: ".*親：プレイヤー1.*"
+    timeout: 20000
+- takeScreenshot: 04-local-play
