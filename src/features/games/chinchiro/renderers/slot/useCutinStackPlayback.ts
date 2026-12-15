@@ -12,12 +12,14 @@ export function useCutinStackPlayback(
   onDismiss: () => void,
 ) {
   const [started] = useState(() => Date.now());
+  const autoFrom = cutin.steps.findIndex((step) => step.mode === "auto");
   const [state, setState] = useState(() =>
     createCutinStackPlaybackState(
       cutin.progressionMode,
       cutin.steps.length,
       cutin.durationMs,
       reducedMotion,
+      autoFrom < 0 ? Infinity : autoFrom,
     ),
   );
   const current = useRef(state);
@@ -36,7 +38,7 @@ export function useCutinStackPlayback(
   const end = resolveCutinStackExitStartMs(state, 0);
   useEffect(() => {
     if (end < 0 && state.mode !== "auto_burst") return;
-    const due = end < 0 ? state.revealedCount * state.autoBurstIntervalMs : end;
+    const due = end < 0 ? state.lastRevealAtMs + state.autoBurstIntervalMs : end;
     const timer = setTimeout(() => advance(false, due), Math.max(0, started + due - Date.now()));
     return () => clearTimeout(timer);
   }, [advance, state, started, end]);

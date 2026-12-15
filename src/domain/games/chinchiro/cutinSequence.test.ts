@@ -1,356 +1,184 @@
 import { expect, it } from "vitest";
 import {
-  type CutinSequenceSignature,
+  type CutinObservation,
   enumeratePossibleRolls,
-  computeSequenceOutcomeProbability as probability,
-  rollCutinForTiming,
   type StoppedReels,
 } from "@/domain/games/chinchiro/cutin";
 import {
   CUTIN_DEFINITIONS,
   CUTIN_KINDS,
   type CutinKind,
+  type CutinTiming,
 } from "@/domain/games/chinchiro/cutin.data";
-import { CHANCE_CUTIN_KINDS } from "@/domain/games/chinchiro/cutinMotion.data";
-import { DEFAULT_CUTIN_RULE_SET as defaults } from "@/domain/games/chinchiro/cutinRules.data";
+import { createCutinBalance, cutinTarget } from "@/domain/games/chinchiro/cutinBalance";
+import { defaultDistributionPolicy } from "@/domain/games/chinchiro/cutinBalance.data";
+import { balanceBucket } from "@/domain/games/chinchiro/cutinBalanceLikelihood";
+import { prepareCutinDraw, rollCutinForTiming } from "@/domain/games/chinchiro/cutinSequence";
 import { isFreezeTargetRoll, rollFreezeSafeRerollDice } from "@/domain/games/chinchiro/freeze";
-import { evaluateHand } from "@/domain/games/chinchiro/rules";
+import { evaluateHand, resolveMatchup } from "@/domain/games/chinchiro/rules";
 
 const empty: StoppedReels = [null, null, null];
 const all = enumeratePossibleRolls(empty);
-const modes = ["tap_step", "auto_burst"] as const;
-function single(kind: CutinKind): CutinSequenceSignature {
-  return { steps: [kind], progressionMode: "single" };
-}
-function signatures() {
-  const result = CUTIN_KINDS.map(single);
-  for (const first of CHANCE_CUTIN_KINDS) {
-    for (const last of [...CHANCE_CUTIN_KINDS, "gray", "black"] as const) {
-      for (const progressionMode of modes) {
-        result.push({ steps: [first, last], progressionMode });
-        for (const mid of CHANCE_CUTIN_KINDS)
-          result.push({ steps: [first, mid, last], progressionMode });
-      }
-    }
-  }
+const sum = (v: readonly number[]) => v.reduce((a, b) => a + b, 0);
+function select(
+  timing: CutinTiming,
+  stopped: StoppedReels,
+  history: readonly CutinObservation[],
+  kinds: CutinKind[],
+  roll = all[0],
+  used: string[] = [],
+) {
+  if (!roll) throw Error("missing roll");
+  const hand = evaluateHand(roll);
+  const { table, candidates } = prepareCutinDraw(timing, stopped, history);
+  const row = table[balanceBucket(hand)];
+  const i = candidates.findIndex(
+    (c) =>
+      c.steps.map((s) => s.kind).join() === kinds.join() &&
+      (kinds.length !== 3 || c.steps[1]?.mode === "auto"),
+  );
+  const p = i < 0 ? row.none : (row.probabilities[i] ?? 0);
+  const draw = (i < 0 ? 1 - row.none : sum(row.probabilities.slice(0, i))) + p / 2;
+  const result = rollCutinForTiming(timing, stopped, hand, history, () => draw, used);
+  expect(result.trigger?.steps.map((s) => s.kind) ?? []).toEqual(kinds);
+  expect(result.observation.likelihood[balanceBucket(hand)]).toBe(p);
   return result;
 }
-function mass() {
-  return { total: 0, positive: 0, high: 0 };
-}
-function add(group: ReturnType<typeof mass>, rank: number, p: number) {
-  group.total += p;
-  if (rank > 0) group.positive += p;
-  if (rank >= 50) group.high += p;
-}
 
-it("全216通りで不発を含む確率を保存し枚数・モードの正役率と高役率を順序づける", () => {
-  const outcomes = signatures();
-  const groups = {
-    1: mass(),
-    2: mass(),
-    3: mass(),
-    tap_step: mass(),
-    auto_burst: mass(),
-    single: mass(),
-    redBlack: mass(),
-  };
-  expect(all).toHaveLength(216);
+it("フリーズ不発後の216通りで全候補と無演出の和が1となり、複数枚の目標分布を復元する", () => {
+  const { prior, table, candidates } = prepareCutinDraw("spin_start", empty, []);
+  expect(candidates.filter((c) => c.steps.length === 1).map((c) => c.steps[0]?.kind)).toEqual(
+    CUTIN_KINDS,
+  );
   for (const roll of all) {
-    const hand = evaluateHand(roll);
-    let sum = probability("spin_start", empty, hand, [], null);
-    for (const sig of outcomes) {
-      const p = probability("spin_start", empty, hand, [], sig);
-      if (!p) continue;
-      sum += p;
-      add(groups[sig.steps.length as 1 | 2 | 3], hand.rank, p);
-      add(groups[sig.progressionMode], hand.rank, p);
-      if (sig.steps.join() === "red,red,black") add(groups.redBlack, hand.rank, p);
-    }
-    expect(sum).toBeCloseTo(1, 12);
+    const row = table[balanceBucket(evaluateHand(roll))];
+    expect(sum(row.probabilities) + row.none).toBeCloseTo(1, 12);
+    expect(row.none).toBeGreaterThan(0);
   }
-  for (const key of ["positive", "high"] as const) {
-    const rate = (k: keyof typeof groups) => groups[k][key] / groups[k].total;
-    expect(rate(1)).toBeLessThan(rate(2));
-    expect(rate(2)).toBeLessThan(rate(3));
-    expect(rate("tap_step")).toBeLessThan(rate("auto_burst"));
+  for (const [i, { cards }] of candidates.entries()) {
+    const target = cutinTarget(cards);
+    const keys = Object.keys(target) as (keyof typeof target)[];
+    const joint = (k: keyof typeof target) => prior[k] * (table[k].probabilities[i] ?? 0);
+    const frequency = sum(keys.map(joint));
+    expect(frequency).toBeGreaterThan(0);
+    if (cards.length === 1) continue;
+    for (const k of keys) expect(joint(k) / frequency).toBeCloseTo(target[k], 12);
   }
-  const reversal = groups.redBlack.positive / groups.redBlack.total;
-  expect(reversal).toBeGreaterThanOrEqual(0.2);
-  expect(reversal).toBeLessThanOrEqual(0.3);
 });
 
-it("血の単体頻度は旧版の半分未満、逆転はゾロ目のみでVIPとの複合は後出し優遇", () => {
-  let blood = 0;
-  let miracle = 0;
-  const before = mass(),
-    after = mass();
-  for (const roll of all) {
-    const hand = evaluateHand(roll);
-    const p = probability("spin_start", empty, hand, [], single("blood"));
-    blood += p;
-    if (hand.rank > 0) {
-      if (hand.rank < 70) expect(p).toBe(0);
-      miracle += p;
-    }
-    for (const vip of ["vip_hip", "vip_cleavage", "vip_mpose"] as const) {
-      const first = probability("spin_start", empty, hand, [], single(vip));
-      const vb =
-        first *
-        probability("after_first_stop", [roll[0], null, null], hand, [vip], single("blood"));
-      const bv =
-        p * probability("after_first_stop", [roll[0], null, null], hand, ["blood"], single(vip));
-      if (hand.kind !== "HIFUMI" && hand.rank < 70) expect(vb + bv).toBe(0);
-      add(before, hand.rank, vb);
-      add(after, hand.rank, bv);
-    }
-  }
-  expect(blood).toBeLessThan(((108 * 0.002 + 6 * 0.24) * 0.45) / 2);
-  expect(miracle / blood).toBeGreaterThan(0);
-  expect(miracle / blood).toBeLessThan(0.05);
-  expect(before.high / before.total).toBeCloseTo(
-    (0.33 * 0.14 + 2 * 0.28 * 0.12) / (0.33 * 0.14 + 2 * 0.28 * 0.12 + 6 * 0.19 * 0.34),
-    10,
-  );
-  expect(before.high / before.total).toBeLessThan(0.5);
-  expect(after.high / after.total).toBeGreaterThan(0.5);
-  expect(after.high / after.total).toBeCloseTo(0.01766 / (0.01766 + 0.00702), 10);
+it("タップから自動昇格後に危険割込と同色4枚を描画可能な手順で返す", () => {
+  const result = select("spin_start", empty, [], ["blue", "green", "yellow", "red", "black"]);
+  expect(result.trigger?.steps.map((s) => s.mode)).toEqual(["tap", "tap", "auto", "auto", "auto"]);
+  expect(result.trigger?.steps.filter((s) => s.placement)).toHaveLength(4);
+  const repeated = select("spin_start", empty, [], ["red", "red", "red", "red"]);
+  expect(new Set(repeated.trigger?.steps.map((s) => s.message)).size).toBe(4);
+  const next = prepareCutinDraw("after_first_stop", [1, null, null], [repeated.observation]);
+  expect(next.candidates.some((c) => c.steps.some((s) => s.kind === "red"))).toBe(false);
 });
 
 it.each([false, true])(
-  "不発と連続演出を含む観測の事後分布から再抽選する (第2停止=%s)",
+  "無演出を含む実際の尤度で再抽選の区間両端が一致する 第2停止=%s",
   (second) => {
-    const stack: CutinSequenceSignature = {
-      steps: ["red", "red", "black"],
-      progressionMode: "tap_step",
-    };
     const first: StoppedReels = [1, null, null];
     const stopped: StoppedReels = second ? [1, 2, null] : first;
-    const observations = [{ timing: "spin_start", stoppedReels: empty, triggered: stack }] as const;
-    const history = second
-      ? [
-          ...observations,
-          { timing: "after_first_stop", stoppedReels: first, triggered: null } as const,
-        ]
-      : observations;
+    const history = [select("spin_start", empty, [], ["red", "red", "black"]).observation];
+    if (second) history.push(select("after_first_stop", first, history, []).observation);
     const pool = enumeratePossibleRolls(stopped).filter((r) => !isFreezeTargetRoll(r));
-    const weights = pool.map((r) => {
-      const hand = evaluateHand(r);
-      const p = probability("spin_start", empty, hand, [], stack);
-      return second ? p * probability("after_first_stop", first, hand, stack.steps, null) : p;
-    });
-    const total = weights.reduce((a, b) => a + b, 0);
-    expect(total).toBeGreaterThan(0);
-    let sum = 0;
+    const weights = pool.map((r) =>
+      history.reduce((p, o) => p * o.likelihood[balanceBucket(evaluateHand(r))], 1),
+    );
+    let start = 0;
     for (const [index, w] of weights.entries()) {
-      if (!w) continue;
       for (const edge of [0.001, 0.999]) {
-        const draw = () => (sum + w * edge) / total;
+        const draw = () => (start + w * edge) / sum(weights);
         expect(
           rollFreezeSafeRerollDice(
             stopped,
             second ? [0, 1] : [0],
-            stack.steps,
+            ["red", "red", "black"],
             true,
             draw,
             history,
           ),
         ).toEqual(pool[index]);
       }
-      sum += w;
+      start += w;
     }
   },
 );
 
-it("同色3枚の後も未使用文言だけを使い枯渇後の同色は尤度もゼロ", () => {
-  const hand = evaluateHand([1, 2, 4]);
-  const values = [0.075, 0.99, 0.99, 0.1, 0.99, 0.1];
-  const first = rollCutinForTiming("spin_start", empty, hand, [], () => values.shift() ?? 0.5);
-  const kinds = first?.steps.map((s) => s.kind) ?? [];
-  expect(kinds).toEqual(["red", "red", "red"]);
-  const used = new Set(first?.steps.map((s) => s.message));
-  expect(used.size).toBe(3);
-  const second = rollCutinForTiming(
+it("22確定後は血を抑止し赤を許可、無演出2回の後でも赤赤黒は親5に28.64%で勝つ", () => {
+  const stops = [2, 2, null] as const;
+  const pool = enumeratePossibleRolls(stops);
+  const history = [select("spin_start", empty, [], [], pool[0]).observation];
+  history.push(select("after_first_stop", [2, null, null], history, [], pool[0]).observation);
+  const { candidates, table } = prepareCutinDraw("after_second_stop", stops, history);
+  const index = (kind: CutinKind) =>
+    candidates.findIndex((c) => c.steps.length === 1 && c.steps[0]?.kind === kind);
+  expect(table.ARASHI.probabilities[index("blood")]).toBe(0);
+  expect(table.ARASHI.probabilities[index("red")]).toBeGreaterThan(0);
+  history.push(
+    select("after_second_stop", stops, history, ["red", "red", "black"], pool[0]).observation,
+  );
+  const parent = evaluateHand([1, 1, 5]);
+  const weights = pool.map((roll) =>
+    history.reduce((p, o) => p * o.likelihood[balanceBucket(evaluateHand(roll))], 1),
+  );
+  const won = pool.map((roll, i) =>
+    resolveMatchup(parent, evaluateHand(roll), 1).winner === "child" ? (weights[i] ?? 0) : 0,
+  );
+  expect(sum(won) / sum(weights)).toBeCloseTo(0.28638341, 7);
+});
+
+it.each([
+  ["vip_hip", "blood", 0.4],
+  ["blood", "vip_mpose", 0.6],
+  ["red", "blood", 0.1],
+  ["rainbow", "blood", 0.2],
+] as const)("既知1から%s→%sのゾロ目率を復元する", (a, b, rate) => {
+  const history = [select("spin_start", empty, [], [a]).observation];
+  const stopped = [1, null, null] as const;
+  const { prior } = prepareCutinDraw("after_first_stop", stopped, history);
+  const { likelihood } = select("after_first_stop", stopped, history, [b]).observation;
+  const pin = prior.PINZORO * likelihood.PINZORO;
+  expect(
+    pin / (pin + prior.HIFUMI * likelihood.HIFUMI + prior.MENASHI * likelihood.MENASHI),
+  ).toBeCloseTo(rate, 12);
+  expect(likelihood.SHIGORO).toBe(0);
+});
+
+it("使用済み文言でレパートリーが尽きた種類を候補から除外し、別配点ポリシーへ差し替えられる", () => {
+  const exhaustedRed = [...CUTIN_DEFINITIONS.red.repertoire];
+  const filtered = prepareCutinDraw("spin_start", empty, [], exhaustedRed);
+  expect(filtered.candidates.some((c) => c.steps.some((s) => s.kind === "red"))).toBe(false);
+
+  const custom = createCutinBalance({
+    ...defaultDistributionPolicy,
+    blood: { ...defaultDistributionPolicy.blood, alone: [50, 20] },
+  });
+  const baseDraw = prepareCutinDraw("spin_start", empty, []);
+  const customDraw = prepareCutinDraw("spin_start", empty, [], undefined, custom.cutinTarget);
+  const bloodIndex = customDraw.candidates.findIndex(
+    (c) => c.steps.length === 1 && c.steps[0]?.kind === "blood",
+  );
+  expect(customDraw.table.PINZORO.probabilities[bloodIndex]).toBeGreaterThan(
+    baseDraw.table.PINZORO.probabilities[bloodIndex] ?? 0,
+  );
+
+  const pinzoroOnlyBlood = createCutinBalance({
+    ...defaultDistributionPolicy,
+    blood: { ...defaultDistributionPolicy.blood, alone: [50, 50] },
+    pinzoroShareOfTriples: 1,
+  });
+  const afterTwo = prepareCutinDraw(
     "after_first_stop",
-    [1, null, null],
-    hand,
-    kinds,
-    () => 0,
-    used,
-  );
-  expect(second?.steps).toHaveLength(1);
-  expect(second?.kind).toBe("red");
-  expect(used.has(second?.message ?? "")).toBe(false);
-  expect(probability("after_first_stop", [1, null, null], hand, kinds, single("red"))).toBeCloseTo(
-    0.024 * 0.4,
-    12,
-  );
-  expect(
-    probability("after_second_stop", [1, 2, null], hand, [...kinds, "red"], single("red")),
-  ).toBe(0);
-});
-
-const menashi = evaluateHand([1, 2, 4]);
-function draws(...values: number[]) {
-  return () => values.shift() ?? 0.5;
-}
-
-it("通常抽選で青から緑に昇格しタップ進行になる", () => {
-  const result = rollCutinForTiming(
-    "spin_start",
-    empty,
-    menashi,
+    [2, null, null],
     [],
-    draws(0, 0.8, 0.6, 0.99, 0.6),
+    undefined,
+    pinzoroOnlyBlood.cutinTarget,
   );
-  expect(result?.steps.map((s) => s.kind)).toEqual(["blue", "green"]);
-  expect(result?.progressionMode).toBe("tap_step");
-});
-
-it("履歴にない使用済み文言も先頭候補と不発判定に反映する", () => {
-  const hand = evaluateHand([1, 1, 5]);
-  const used = new Set<string>(CUTIN_DEFINITIONS.blue.repertoire);
-  const result = rollCutinForTiming("spin_start", empty, hand, [], () => 0, used);
-  expect(result?.kind).toBe("green");
-  expect(probability("spin_start", empty, hand, [], single("blue"), defaults, used)).toBe(0);
-  for (const kind of CUTIN_KINDS)
-    for (const message of CUTIN_DEFINITIONS[kind].repertoire) used.add(message);
-  expect(rollCutinForTiming("spin_start", empty, hand, [], () => 0, used)).toBeNull();
-  expect(probability("spin_start", empty, hand, [], null, defaults, used)).toBe(1);
-});
-
-it("昇格色と割り込みの文言が枯渇しても未使用の帯を重ねる", () => {
-  const used = new Set<string>(
-    CUTIN_KINDS.filter((k) => k !== "blue").flatMap((k) => [...CUTIN_DEFINITIONS[k].repertoire]),
+  const bloodAfterTwoIndex = afterTwo.candidates.findIndex(
+    (c) => c.steps.length === 1 && c.steps[0]?.kind === "blood",
   );
-  const result = rollCutinForTiming(
-    "spin_start",
-    empty,
-    menashi,
-    [],
-    draws(0, 0.99, 0, 0.6, 0),
-    used,
-  );
-  expect(result?.steps.map((s) => s.kind)).toEqual(["blue", "blue", "blue"]);
-  expect(new Set(result?.steps.map((s) => s.message)).size).toBe(3);
-  const triple: CutinSequenceSignature = {
-    steps: ["blue", "blue", "blue"],
-    progressionMode: "tap_step",
-  };
-  expect(probability("spin_start", empty, menashi, [], triple, defaults, used)).toBeCloseTo(
-    0.082 * 0.45 * 0.07 * 0.76,
-    12,
-  );
-});
-
-it("先頭確率の総和が1を超えるときは残った乱数区間だけを尤度に使う", () => {
-  const hand = evaluateHand([2, 2, 1]);
-  const weights = { ...defaults.baseProbabilities.POINT_1 };
-  for (const k of CUTIN_KINDS) weights[k] = k === "blue" || k === "green" ? 0.8 : 0;
-  const rules = {
-    ...defaults,
-    timingScale: { ...defaults.timingScale, spin_start: 1 },
-    baseProbabilities: { ...defaults.baseProbabilities, POINT_1: weights },
-  };
-  expect(
-    rollCutinForTiming("spin_start", empty, hand, [], draws(0.8, 0), undefined, rules)?.kind,
-  ).toBe("green");
-  const p = (s: CutinSequenceSignature | null) =>
-    probability("spin_start", empty, hand, [], s, rules);
-  const outcomes = signatures();
-  expect(
-    outcomes.filter((s) => s.steps[0] === "green").reduce((sum, s) => sum + p(s), 0),
-  ).toBeCloseTo(0.2, 12);
-  expect(outcomes.reduce((sum, s) => sum + p(s), p(null))).toBeCloseTo(1, 12);
-});
-
-it("不発率ゼロなら減算の丸めで乱数区間の末尾を取りこぼさない", () => {
-  const hand = evaluateHand([2, 2, 1]);
-  const rules = {
-    ...defaults,
-    timingScale: { ...defaults.timingScale, spin_start: 1 },
-    baseProbabilities: {
-      ...defaults.baseProbabilities,
-      POINT_1: { ...defaults.baseProbabilities.POINT_1, blue: 0.01, green: 0.29, yellow: 1 },
-    },
-  };
-  expect(probability("spin_start", empty, hand, [], null, rules)).toBe(0);
-  expect(
-    rollCutinForTiming(
-      "spin_start",
-      empty,
-      hand,
-      [],
-      draws(0.9999999999999999, 0),
-      undefined,
-      rules,
-    )?.kind,
-  ).toBe("yellow");
-});
-
-it("未正規化の枚数重みでも残り2件の赤は最大2段で尤度が一致する", () => {
-  const history: CutinKind[] = ["red", "red"];
-  const used = new Set(CUTIN_DEFINITIONS.red.repertoire.slice(0, 2));
-  const rules = {
-    ...defaults,
-    stackCountWeights: { ...defaults.stackCountWeights, MENASHI: { 1: 0.25, 2: 0.25, 3: 0.25 } },
-  };
-  const draw = (x: number) =>
-    rollCutinForTiming(
-      "spin_start",
-      empty,
-      menashi,
-      history,
-      draws(0, x, 0, 0.99, 0.99),
-      used,
-      rules,
-    );
-  expect(draw(0.875)?.steps.map((s) => s.kind)).toEqual(["red", "red"]);
-  expect(draw(0.333)?.steps).toHaveLength(1);
-  expect(draw(0.334)?.steps).toHaveLength(2);
-  const p = (s: CutinSequenceSignature) =>
-    probability("spin_start", empty, menashi, history, s, rules);
-  const first = defaults.baseProbabilities.MENASHI.red * defaults.timingScale.spin_start;
-  expect(p(single("red"))).toBeCloseTo(first / 3, 12);
-  expect(p({ steps: ["red", "red", "red"], progressionMode: "tap_step" })).toBe(0);
-});
-
-it("タップと自動の重みが各0.25なら実抽選も尤度も等分する", () => {
-  const rules = {
-    ...defaults,
-    progressionModeWeights: {
-      ...defaults.progressionModeWeights,
-      MENASHI: { tap_step: 0.25, auto_burst: 0.25 },
-    },
-  };
-  const draw = (x: number) =>
-    rollCutinForTiming(
-      "spin_start",
-      empty,
-      menashi,
-      [],
-      draws(0, 0.8, x, 0.99, 0.6),
-      undefined,
-      rules,
-    );
-  expect(draw(0.499)?.progressionMode).toBe("tap_step");
-  expect(draw(0.5)?.progressionMode).toBe("auto_burst");
-  const p = modes.map((progressionMode) =>
-    probability(
-      "spin_start",
-      empty,
-      menashi,
-      [],
-      { steps: ["blue", "green"], progressionMode },
-      rules,
-    ),
-  );
-  expect(p[0]).toBeGreaterThan(0);
-  expect(p[0]).toBe(p[1]);
-  expect(
-    signatures().reduce(
-      (sum, s) => sum + probability("spin_start", empty, menashi, [], s, rules),
-      probability("spin_start", empty, menashi, [], null, rules),
-    ),
-  ).toBeCloseTo(1, 12);
+  expect(afterTwo.table.ARASHI.probabilities[bloodAfterTwoIndex]).toBe(0);
 });

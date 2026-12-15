@@ -1,144 +1,270 @@
 import {
+  type CutinObservation,
+  type CutinTrigger,
+  enumeratePossibleRolls,
+  observationWeight,
+  pickCutinMessage,
+  type StoppedReels,
+} from "@/domain/games/chinchiro/cutin";
+import {
   CUTIN_DEFINITIONS,
+  CUTIN_TIMING_SCALE,
   type CutinHandBucket,
   type CutinKind,
-  type CutinProgressionMode,
+  type CutinTiming,
 } from "@/domain/games/chinchiro/cutin.data";
+import { cutinTarget, type HandDistribution } from "@/domain/games/chinchiro/cutinBalance";
+import type { BalanceCard } from "@/domain/games/chinchiro/cutinBalance.data";
+import { balanceBucket, cutinLikelihoods } from "@/domain/games/chinchiro/cutinBalanceLikelihood";
+import { isChanceCutinKind } from "@/domain/games/chinchiro/cutinMotion.data";
 import {
-  CHANCE_CUTIN_KINDS,
-  type ChanceCutinKind,
-  isChanceCutinKind,
-} from "@/domain/games/chinchiro/cutinMotion.data";
-import type { CutinRuleSet, CutinStackLength } from "@/domain/games/chinchiro/cutinRules.data";
+  provisionalSequences,
+  type SingleWeights,
+  singleTimingScale,
+  singleWeights,
+} from "@/domain/games/chinchiro/cutinRules.data";
+import { generateCutinStackPlacements } from "@/domain/games/chinchiro/cutinStack";
+import { getFreezeConditionalRate } from "@/domain/games/chinchiro/freeze";
+import type { FreezeTiming } from "@/domain/games/chinchiro/freeze.data";
 import type { Rng } from "@/domain/games/chinchiro/probability";
+import { type ChinchiroHand, type DieValue, evaluateHand } from "@/domain/games/chinchiro/rules";
 
-interface StackContext {
-  readonly bucket: CutinHandBucket;
-  readonly reachable: readonly CutinKind[];
-  readonly rules: CutinRuleSet;
-  readonly remaining: (kind: CutinKind) => number;
+const freezeTimings: Record<CutinTiming, FreezeTiming> = {
+  spin_start: "spin_start",
+  after_first_stop: "first_stop",
+  after_second_stop: "second_stop",
+};
+const empty = {
+  POINT_1: 0,
+  POINT_2: 0,
+  POINT_3: 0,
+  POINT_4: 0,
+  POINT_5: 0,
+  POINT_6: 0,
+  SHIGORO: 0,
+  ARASHI: 0,
+  PINZORO: 0,
+  MENASHI: 0,
+  HIFUMI: 0,
+};
+const buckets = Object.keys(empty) as CutinHandBucket[];
+
+function canAppend(history: readonly BalanceCard[], steps: readonly BalanceCard[]) {
+  const last = history.at(-1)?.kind;
+  const first = steps[0]?.kind;
+  if (!first || !last) return true;
+  if (history.some((c) => c.kind === "blood"))
+    return (
+      last === "blood" &&
+      !history.some((c) => c.kind.startsWith("vip_")) &&
+      first.startsWith("vip_")
+    );
+  if (first === "blood") return true;
+  const from = CUTIN_DEFINITIONS[last],
+    to = CUTIN_DEFINITIONS[first];
+  if (from.track === "danger") return to.track === "danger" && to.trackRank > from.trackRank;
+  if (to.track === "danger") return isChanceCutinKind(last) && last !== "rainbow";
+  return to.trackRank > from.trackRank || (first === last && isChanceCutinKind(last));
 }
-export function remainingMessages(
-  kind: CutinKind,
-  history: readonly CutinKind[],
-  used?: ReadonlySet<string>,
+
+export type CutinTargetResolver = (cards: readonly BalanceCard[]) => HandDistribution;
+
+function hasEnoughMessages(
+  history: readonly BalanceCard[],
+  steps: readonly BalanceCard[],
+  usedMessages?: ReadonlySet<string>,
 ) {
-  const pool = CUTIN_DEFINITIONS[kind].repertoire;
-  const byHistory = pool.length - history.filter((k) => k === kind).length;
-  return used?.size
-    ? Math.min(byHistory, pool.filter((message) => !used.has(message)).length)
-    : byHistory;
+  const needed = new Map<CutinKind, number>();
+  for (const { kind } of steps) needed.set(kind, (needed.get(kind) ?? 0) + 1);
+  for (const [kind, count] of needed) {
+    const pool = CUTIN_DEFINITIONS[kind].repertoire;
+    const byHistory = pool.length - history.filter((c) => c.kind === kind).length;
+    const available = usedMessages?.size
+      ? Math.min(byHistory, pool.filter((msg) => !usedMessages.has(msg)).length)
+      : byHistory;
+    if (count > available) return false;
+  }
+  return true;
 }
 
-function lengths(first: ChanceCutinKind, { bucket, remaining, rules }: StackContext) {
-  const w = rules.stackCountWeights[bucket];
-  const available = remaining(first);
-  const total = w[1] + w[2] + w[3];
-  if (available <= 1 || total <= 0) return { 1: 1, 2: 0, 3: 0 };
-  const divisor = Math.abs(total - 1) <= Number.EPSILON ? 1 : total;
-  return {
-    1: w[1] / divisor,
-    2: (available === 2 ? w[2] + w[3] : w[2]) / divisor,
-    3: available >= 3 ? w[3] / divisor : 0,
-  };
-}
-
-function modeWeights({ rules, bucket }: StackContext) {
-  const w = rules.progressionModeWeights[bucket];
-  const total = w.tap_step + w.auto_burst;
-  if (total === 1) return w;
-  if (total <= 0) return { tap_step: 0, auto_burst: 1 };
-  return { tap_step: w.tap_step / total, auto_burst: w.auto_burst / total };
-}
-
-function continuations(
-  prev: ChanceCutinKind,
-  final: boolean,
-  { bucket, reachable, rules, remaining }: StackContext,
+function candidatesFor(
+  timing: CutinTiming,
+  history: readonly BalanceCard[],
+  usedMessages?: ReadonlySet<string>,
 ) {
-  const danger = rules.dangerInterruptRates[bucket];
-  const allowDanger = final && prev !== "rainbow" && reachable.includes("black");
-  const gray =
-    allowDanger && remaining("gray") > 0 && (prev === "blue" || prev === "green")
-      ? Math.min(1, danger.gray)
-      : 0;
-  const black = allowDanger && remaining("black") > 0 ? Math.min(1 - gray, danger.black) : 0;
-  const weights = rules.chanceContinuationWeights[bucket];
-  const eligible = CHANCE_CUTIN_KINDS.filter(
-    (k) =>
-      CUTIN_DEFINITIONS[k].trackRank >= CUTIN_DEFINITIONS[prev].trackRank &&
-      reachable.includes(k) &&
-      weights[k] > 0 &&
-      remaining(k) >= (final ? 1 : 2),
+  const result = [];
+  for (const { cards: steps, frequency } of provisionalSequences) {
+    if (!canAppend(history, steps)) continue;
+    if (!hasEnoughMessages(history, steps, usedMessages)) continue;
+    const cards = [...history, ...steps];
+    if (
+      cards.length > 5 ||
+      cards.filter((c) => CUTIN_DEFINITIONS[c.kind].track === "positive").length > 4
+    )
+      continue;
+
+    const scale = cards.length === 1 ? singleTimingScale : CUTIN_TIMING_SCALE;
+    result.push({ cards, steps, frequency: frequency * scale[timing] });
+  }
+  return result;
+}
+
+function adjustSingle(
+  target: HandDistribution,
+  [point, high, hifumi, menashi]: SingleWeights,
+): HandDistribution {
+  const adjusted = { ...target };
+  let total = 0;
+  for (const b of buckets) {
+    let multiplier = high;
+    if (b.startsWith("POINT_")) multiplier = point;
+    else if (b === "HIFUMI") multiplier = hifumi;
+    else if (b === "MENASHI") multiplier = menashi;
+    adjusted[b] *= multiplier;
+    total += adjusted[b];
+  }
+  for (const b of buckets) adjusted[b] /= total;
+  return adjusted;
+}
+function reachableTarget(
+  cards: readonly BalanceCard[],
+  prior: HandDistribution,
+  targetFor: CutinTargetResolver,
+) {
+  const goal = targetFor(cards);
+  const single = cards.length === 1 ? cards[0] : undefined;
+  const target =
+    single && targetFor === cutinTarget ? adjustSingle(goal, singleWeights[single.kind]) : goal;
+  if (!cards.some((c) => c.kind === "blood")) return target;
+  const triples = target.PINZORO + target.ARASHI;
+  if (!prior.PINZORO && target.ARASHI > 0) return { ...target, PINZORO: 0, ARASHI: triples };
+  if (!prior.ARASHI && target.PINZORO > 0) return { ...target, PINZORO: triples, ARASHI: 0 };
+  return target;
+}
+
+function buildDraw(
+  timing: CutinTiming,
+  stopped: StoppedReels,
+  observations: readonly CutinObservation[],
+  usedMessages?: ReadonlySet<string>,
+  targetFor: CutinTargetResolver = cutinTarget,
+) {
+  const survival = [
+    1,
+    ...([1, 2, 3, 4, 5, 6] as DieValue[]).map(
+      (v) => 1 - getFreezeConditionalRate([v, v, v], freezeTimings[timing]),
+    ),
+  ];
+  const prior = { ...empty };
+  let total = 0;
+  for (const roll of enumeratePossibleRolls(stopped)) {
+    const hand = evaluateHand(roll);
+    const triple = hand.kind === "PINZORO" || hand.kind === "ARASHI";
+    const weight =
+      observationWeight(roll, observations, hand) * (triple ? (survival[roll[0]] ?? 1) : 1);
+    prior[balanceBucket(hand)] += weight;
+    total += weight;
+  }
+  if (!total) throw new RangeError("Impossible cutin history");
+  for (const b of buckets) prior[b] /= total;
+  const history = observations.flatMap((obs) => obs.cards);
+  const candidates = candidatesFor(timing, history, usedMessages);
+  const table = cutinLikelihoods(prior, candidates, undefined, (cards) =>
+    reachableTarget(cards, prior, targetFor),
   );
-  const total = eligible.reduce((sum, k) => sum + weights[k], 0);
-  const chance = (kind: ChanceCutinKind) => {
-    if (!total) return Number(prev === kind);
-    return eligible.includes(kind) ? weights[kind] / total : 0;
-  };
-  return { gray, black, chance };
-}
-function pickChance(fallback: ChanceCutinKind, chance: (k: ChanceCutinKind) => number, rng: Rng) {
-  let prev = fallback;
-  let target = rng();
-  for (const k of CHANCE_CUTIN_KINDS) {
-    const p = chance(k);
-    if (p <= 0) continue;
-    prev = k;
-    target -= p;
-    if (target < 0) break;
-  }
-  return prev;
-}
-function pickLength(first: ChanceCutinKind, context: StackContext, rng: Rng) {
-  const w = lengths(first, context);
-  const roll = rng();
-  if (roll < w[1] || w[1] === 1) return 1;
-  return w[3] > 0 && roll >= w[1] + w[2] ? 3 : 2;
-}
-export function rollStack(first: ChanceCutinKind, context: StackContext, rng: Rng) {
-  const count = pickLength(first, context, rng);
-  let progressionMode: CutinProgressionMode = "single";
-  if (count > 1)
-    progressionMode = rng() < modeWeights(context).tap_step ? "tap_step" : "auto_burst";
-  const steps: CutinKind[] = [first];
-  let prev = first;
-  for (let i = 1; i < count; i++) {
-    const { gray, black, chance } = continuations(prev, i === count - 1, context);
-    if (gray + black > 0) {
-      const interrupt = rng();
-      if (interrupt < gray + black) {
-        steps.push(interrupt < gray ? "gray" : "black");
-        break;
-      }
-    }
-    prev = pickChance(prev, chance, rng);
-    steps.push(prev);
-  }
-  return { steps, progressionMode };
+  return { candidates, table, prior, survival };
 }
 
-export function stackProbability(
-  first: ChanceCutinKind,
-  steps: readonly CutinKind[],
-  mode: CutinProgressionMode,
-  context: StackContext,
+type Draw = ReturnType<typeof buildDraw>;
+const commonDraws = new Map<string, Draw>();
+export function prepareCutinDraw(
+  timing: CutinTiming,
+  stopped: StoppedReels,
+  observations: readonly CutinObservation[],
+  usedMessages?: readonly string[],
+  targetFor: CutinTargetResolver = cutinTarget,
 ) {
-  if (steps.length > 3) return 0;
-  let p = lengths(first, context)[steps.length as CutinStackLength];
-  if (steps.length === 1) return mode === "single" ? p : 0;
-  if (mode === "single") return 0;
-  p *= modeWeights(context)[mode];
-  let prev = first;
-  for (let i = 1; i < steps.length; i++) {
-    const next = steps[i];
-    if (!next) return 0;
-    const { gray, black, chance } = continuations(prev, i === steps.length - 1, context);
-    if (next === "gray") return p * gray;
-    if (next === "black") return p * black;
-    if (!isChanceCutinKind(next)) return 0;
-    p *= (1 - gray - black) * chance(next);
-    prev = next;
+  const used = usedMessages?.length ? new Set(usedMessages) : undefined;
+  if (
+    observations.some((obs) => obs.cards.length) ||
+    observations.length > 2 ||
+    used !== undefined ||
+    targetFor !== cutinTarget
+  )
+    return buildDraw(timing, stopped, observations, used, targetFor);
+  const key = [
+    timing,
+    ...stopped.filter((v) => v !== null).sort(),
+    ...observations.flatMap((obs) => [
+      obs.timing,
+      ...obs.survival,
+      ...buckets.map((b) => obs.likelihood[b]),
+    ]),
+  ].join("/");
+  const cached = commonDraws.get(key);
+  if (cached) return cached;
+  const draw = buildDraw(timing, stopped, observations, undefined, targetFor);
+  if (commonDraws.size >= 128) commonDraws.clear();
+  commonDraws.set(key, draw);
+  return draw;
+}
+
+function present(
+  timing: CutinTiming,
+  cards: readonly BalanceCard[],
+  usedMessages: readonly string[],
+  rng: Rng,
+): CutinTrigger | null {
+  if (!cards.length) return null;
+  const placements = generateCutinStackPlacements(
+    cards.map((c) => c.kind),
+    rng,
+  );
+  const used = new Set(usedMessages);
+  const steps = [];
+  for (const [index, { kind, mode }] of cards.entries()) {
+    const message = pickCutinMessage(kind, rng, used);
+    if (message === null) return null;
+    used.add(message);
+    steps.push({ kind, mode, message, placement: placements[index] ?? null });
   }
-  return p;
+  const last = steps.at(-1);
+  if (!last) return null;
+  const progressionMode = cards[1]?.mode === "auto" ? "auto_burst" : "tap_step";
+  return {
+    kind: last.kind,
+    timing,
+    message: last.message,
+    steps,
+    progressionMode: cards.length === 1 ? "single" : progressionMode,
+  };
+}
+
+export function rollCutinForTiming(
+  timing: CutinTiming,
+  stopped: StoppedReels,
+  hand: ChinchiroHand,
+  observations: readonly CutinObservation[],
+  rng: Rng,
+  usedMessages: readonly string[],
+  targetFor: CutinTargetResolver = cutinTarget,
+) {
+  const { table, candidates, survival } = prepareCutinDraw(
+    timing,
+    stopped,
+    observations,
+    usedMessages,
+    targetFor,
+  );
+  const row = table[balanceBucket(hand)];
+  let draw = row.none === 1 ? 1 : rng();
+  const index = row.probabilities.findIndex((p) => {
+    draw -= p;
+    return draw < 0;
+  });
+  const cards = candidates[index]?.steps ?? [];
+  const likelihood = { ...empty };
+  for (const b of buckets) likelihood[b] = table[b].probabilities[index] ?? table[b].none;
+  const observation: CutinObservation = { timing, cards, likelihood, survival };
+  return { trigger: present(timing, cards, usedMessages, rng), observation };
 }
