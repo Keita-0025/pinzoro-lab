@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { PlayingCard } from "@/domain/games/blackjack/cards";
 import { applyBlackjackAction, createBlackjackRound } from "@/domain/games/blackjack/roundState";
 import type { TrackedActiveRound } from "@/domain/games/chinchiro/onlineRollSync";
+import { applyRollToRound, createChinchiroRound } from "@/domain/games/chinchiro/roundState";
 import type { QueuedBlackjackAction } from "@/domain/session/onlineBlackjackQueue";
 import type { PendingOnlineRoundStart } from "@/domain/session/onlineRoundStartEvent";
 import {
@@ -591,5 +592,51 @@ describe("onlineHostActionCore regressions", () => {
     await finishHarness.actions.finishGame();
 
     expect(finishHarness.snapshotRef.current?.session.status).toBe("finished");
+  });
+
+  it("チンチロ編成の保存待ち中に受理されたロール結果を上書きせず保持する", async () => {
+    const chinchiroSnap = createSnapshot({
+      session: {
+        ...createSnapshot().session,
+        settings: {
+          ...createSnapshot().session.settings,
+          gameType: "chinchiro",
+          activeRoundLineup: null,
+        },
+      },
+    });
+    const rolledDuringSave: TrackedActiveRound = {
+      roundNo: 1,
+      cycleNo: 1,
+      round: {
+        gameType: "chinchiro",
+        state: applyRollToRound(
+          createChinchiroRound({ parentId: P1, childIds: [P2, P3], baseBet: 100 }),
+          [1, 2, 4],
+        ),
+      },
+    };
+
+    const harness = createHarness({
+      initialSnapshot: chinchiroSnap,
+      initialTrackedRound: null,
+      repository: {
+        updateSessionActiveLineup: vi.fn(async (_id, settings, lineup) => {
+          harness.trackedRoundRef.current = rolledDuringSave;
+          return {
+            ...chinchiroSnap.session,
+            settings: { ...settings, activeRoundLineup: lineup },
+          };
+        }),
+      },
+    });
+
+    await harness.actions.nextRound();
+
+    expect(harness.trackedRoundRef.current).toBe(rolledDuringSave);
+    expect(harness.trackedRoundRef.current?.round.gameType).toBe("chinchiro");
+    if (harness.trackedRoundRef.current?.round.gameType === "chinchiro") {
+      expect(harness.trackedRoundRef.current.round.state.rollsUsed).toBe(1);
+    }
   });
 });

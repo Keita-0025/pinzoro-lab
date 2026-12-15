@@ -204,17 +204,22 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
         : undefined,
     );
 
-    deps.updateTrackedRound(prepared.nextTracked);
+    const latestTracked = deps.trackedRoundRef.current;
+    const nextTracked =
+      latestTracked && shouldPreserveActiveChinchiroRound(latestTracked, lineup)
+        ? latestTracked
+        : prepared.nextTracked;
+    deps.updateTrackedRound(nextTracked);
 
     await broadcastDealtRound(deps.channelRef.current, lineup, prepared.deck);
     if (
       lineup.gameType === "blackjack" &&
       prepared.deck &&
-      isActiveRoundSettled(prepared.nextTracked.round)
+      isActiveRoundSettled(nextTracked.round)
     ) {
-      deps.settlingRoundNoRef.current = prepared.nextTracked.roundNo;
+      deps.settlingRoundNoRef.current = nextTracked.roundNo;
       deps.setIsSettling(true);
-      await runSettleAsHost(prepared.nextTracked, nextSnap);
+      await runSettleAsHost(nextTracked, nextSnap);
     }
   };
 
