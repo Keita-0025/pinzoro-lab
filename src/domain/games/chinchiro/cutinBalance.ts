@@ -121,8 +121,15 @@ function validatePolicy(policy: DistributionPolicy, scoring: ScorePolicy) {
   for (const [i, a] of policy.anchors.entries()) {
     checkAnchor(a);
     const prev = policy.anchors[i - 1];
-    if (prev && (a[0] <= prev[0] || a[1] < prev[1] || a[2] < prev[2] || a[4] < prev[4]))
-      throw new RangeError("Unordered cutin anchors");
+    if (
+      prev &&
+      (!Number.isFinite(a[0] - prev[0]) ||
+        a[0] <= prev[0] ||
+        a[1] < prev[1] ||
+        a[2] < prev[2] ||
+        a[4] < prev[4])
+    )
+      throw new RangeError("Invalid cutin anchor sequence");
   }
   for (const [pattern, [h, t]] of Object.entries(policy.blood)) {
     if (

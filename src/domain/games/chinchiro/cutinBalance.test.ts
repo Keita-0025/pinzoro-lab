@@ -130,3 +130,14 @@ it("差替時に不正な配点・確率・順序を拒否する", () => {
     RangeError,
   );
 });
+it("隣接するアンカーの点差がオーバーフローする設定を拒否する", () => {
+  expect(() =>
+    createCutinBalance({
+      ...defaultDistributionPolicy,
+      anchors: [
+        [-Number.MAX_VALUE, 70, 18, 11, 0.2],
+        [Number.MAX_VALUE, 75, 30, 9, 0.3],
+      ],
+    }),
+  ).toThrow(RangeError);
+});
