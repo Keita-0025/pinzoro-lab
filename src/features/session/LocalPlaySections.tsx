@@ -6,11 +6,17 @@ import type { ActiveRound } from "@/domain/games/activeRound";
 import type { BlackjackAction } from "@/domain/games/blackjack/roundState";
 import { formatChinchiroRollAttemptKey } from "@/domain/games/chinchiro/roundState";
 import type { DiceRoll } from "@/domain/games/chinchiro/rules";
+import {
+  findDefaultBetShortageChildIds,
+  type RoundLineup,
+  resolveParticipantTableStatus,
+} from "@/domain/session/participation";
 import type { SessionState } from "@/domain/session/session";
 import { BlackjackTableView } from "@/features/games/blackjack/BlackjackTableView";
 import { formatHandLabel, getHandAccentColor } from "@/features/games/chinchiro/handLabel";
 import { SlotMachineRenderer } from "@/features/games/chinchiro/renderers/slot/SlotMachineRenderer";
-import type { LocalBetPhase } from "@/features/session/localSessionReducer";
+import { LocalPauseCard } from "@/features/session/LocalPauseCard";
+import type { LocalBetPhase, LocalRoundBlock } from "@/features/session/localSessionReducer";
 
 type SessionParticipant = SessionState["participants"][number];
 
@@ -40,12 +46,24 @@ function TurnStatusCard({
   readonly onNextRound: () => void;
 }) {
   if (isSettled) {
+    const participatingIds = new Set<string>([
+      activeRound.state.parentId,
+      ...activeRound.state.childIds,
+    ]);
     return (
       <View style={styles.turnCard}>
         <Text style={styles.turnBadge}>SETTLED</Text>
         <Text style={styles.turnHeading}>精算完了</Text>
         <View style={styles.deltaList}>
           {participants.map((participant) => {
+            if (!participatingIds.has(participant.id)) {
+              return (
+                <View key={participant.id} style={styles.deltaRow}>
+                  <Text style={styles.deltaNameMuted}>{participant.displayName}</Text>
+                  <Text style={styles.deltaSpectating}>観戦（対象外）</Text>
+                </View>
+              );
+            }
             const delta = chipDeltas[participant.id] ?? 0;
             return (
               <View key={participant.id} style={styles.deltaRow}>
@@ -146,9 +164,33 @@ function BetPhaseProgressBar({
   );
 }
 
+function resolveQuickStartShortage(
+  participants: readonly SessionParticipant[],
+  betPhase: LocalBetPhase,
+  baseBet: number,
+): { readonly disabled: boolean; readonly hint: string | null } {
+  const shortageChildIds = findDefaultBetShortageChildIds({
+    participants,
+    childIds: betPhase.childIds,
+    confirmedBets: betPhase.bets,
+    baseBet,
+  });
+  if (shortageChildIds.length === 0) {
+    return { disabled: false, hint: null };
+  }
+  const shortageNames = shortageChildIds
+    .map((id) => participants.find((participant) => participant.id === id)?.displayName)
+    .filter((name): name is string => Boolean(name));
+  return {
+    disabled: true,
+    hint: `${shortageNames.join("・")} は所持チップが基本BET（${baseBet.toLocaleString("en-US")}）未満のため一括開始できません`,
+  };
+}
+
 export function ActiveGameStageSection({
   betPhase,
   activeRound,
+  roundBlock,
   participants,
   activePlayer,
   activeBetChildId,
@@ -163,9 +205,13 @@ export function ActiveGameStageSection({
   onApplyRoll,
   onApplyBlackjackAction,
   onNextRound,
+  onOpenAddChips,
+  onSwitchToChinchiro,
+  onFinishSession,
 }: {
   readonly betPhase: LocalBetPhase | null;
   readonly activeRound: ActiveRound | null;
+  readonly roundBlock: LocalRoundBlock | null;
   readonly participants: readonly SessionParticipant[];
   readonly activePlayer: SessionParticipant | undefined;
   readonly activeBetChildId: string | null;
@@ -180,11 +226,15 @@ export function ActiveGameStageSection({
   readonly onApplyRoll: (dice: DiceRoll) => void;
   readonly onApplyBlackjackAction: (action: BlackjackAction) => void;
   readonly onNextRound: () => void;
+  readonly onOpenAddChips: () => void;
+  readonly onSwitchToChinchiro: () => void;
+  readonly onFinishSession: () => void;
 }) {
   if (betPhase) {
     const currentChildId = activeBetChildId ?? betPhase.childIds[betPhase.activeChildIndex] ?? null;
     const hasConfirmedBets = Object.keys(betPhase.bets).length > 0;
     const quickStartPrefix = hasConfirmedBets ? "残りをデフォルトBET" : "全員デフォルトBET";
+    const quickStartShortage = resolveQuickStartShortage(participants, betPhase, baseBet);
     return (
       <View style={styles.betSection}>
         <BetPhaseProgressBar betPhase={betPhase} participants={participants} />
@@ -201,12 +251,25 @@ export function ActiveGameStageSection({
               : undefined
           }
           quickStartLabel={`${quickStartPrefix}（${baseBet.toLocaleString("en-US")}）で即開始`}
+          quickStartDisabled={quickStartShortage.disabled}
+          quickStartHint={quickStartShortage.hint}
           onQuickStart={onSkipBet}
         />
       </View>
     );
   }
-  if (!activeRound) return null;
+  if (!activeRound) {
+    return (
+      <LocalPauseCard
+        roundBlock={roundBlock}
+        participants={participants}
+        onNextRound={onNextRound}
+        onOpenAddChips={onOpenAddChips}
+        onSwitchToChinchiro={onSwitchToChinchiro}
+        onFinishSession={onFinishSession}
+      />
+    );
+  }
   const { remainingRolls, tableLabel } = resolveChinchiroSlotMeta(activeRound);
   const rollAttemptKey =
     activeRound.gameType === "chinchiro" && activeRound.state.phase !== "SETTLED" && activePlayer
@@ -259,12 +322,16 @@ export function MemberRosterSection({
   activePlayerId,
   isBetPhase,
   childBetsMap,
+  activeLineup,
+  shortageIds,
 }: {
   readonly participants: readonly SessionParticipant[];
   readonly parentId: string;
   readonly activePlayerId: string | null;
   readonly isBetPhase: boolean;
   readonly childBetsMap: Readonly<Record<string, number>> | undefined;
+  readonly activeLineup: Pick<RoundLineup, "parentId" | "childIds"> | null;
+  readonly shortageIds: readonly string[];
 }) {
   return (
     <View style={styles.roster}>
@@ -273,17 +340,48 @@ export function MemberRosterSection({
         const isParent = participant.id === parentId;
         const isTurn = participant.id === activePlayerId;
         const participantBet = childBetsMap?.[participant.id];
+        const tableStatus = resolveParticipantTableStatus({
+          participant,
+          activeLineup,
+          fixedBetShortageIds: shortageIds,
+        });
+        const isSpectating = tableStatus === "spectating";
+        const isPendingReturn = tableStatus === "pending_return";
+        const isBetShortage =
+          tableStatus === "bet_shortage" || shortageIds.includes(participant.id);
         return (
-          <View key={participant.id} style={[styles.playerCard, isTurn && styles.playerCardActive]}>
+          <View
+            key={participant.id}
+            style={[
+              styles.playerCard,
+              isTurn && styles.playerCardActive,
+              isSpectating && styles.playerCardSpectating,
+            ]}
+          >
             <View style={styles.playerHeader}>
-              <Text style={styles.playerName}>{participant.displayName}</Text>
+              <Text style={[styles.playerName, isSpectating && styles.playerNameMuted]}>
+                {participant.displayName}
+              </Text>
               <View style={styles.badges}>
-                {participantBet !== undefined && (
-                  <Text style={styles.betBadge}>BET {participantBet.toLocaleString("en-US")}</Text>
+                {isSpectating && (
+                  <Text style={[styles.badgeBase, styles.spectatingBadge]}>観戦中</Text>
                 )}
-                {isParent && <Text style={styles.parentBadge}>親</Text>}
+                {isPendingReturn && (
+                  <Text style={[styles.badgeBase, styles.pendingReturnBadge]}>次局復帰予定</Text>
+                )}
+                {isBetShortage && (
+                  <Text style={[styles.badgeBase, styles.shortageBadge]}>BET不足</Text>
+                )}
+                {participantBet !== undefined && (
+                  <Text style={[styles.badgeBase, styles.betBadge]}>
+                    BET {participantBet.toLocaleString("en-US")}
+                  </Text>
+                )}
+                {isParent && <Text style={[styles.badgeBase, styles.parentBadge]}>親</Text>}
                 {isTurn && (
-                  <Text style={styles.turnMiniBadge}>{isBetPhase ? "BET中" : "手番"}</Text>
+                  <Text style={[styles.badgeBase, styles.turnMiniBadge]}>
+                    {isBetPhase ? "BET中" : "手番"}
+                  </Text>
                 )}
               </View>
             </View>
@@ -296,14 +394,8 @@ export function MemberRosterSection({
 }
 
 const styles = StyleSheet.create({
-  betSection: {
-    gap: 10,
-  },
-  betProgressRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
+  betSection: { gap: 10 },
+  betProgressRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   betProgressPill: {
     flexGrow: 1,
     minWidth: 96,
@@ -326,11 +418,7 @@ const styles = StyleSheet.create({
     borderColor: "rgba(75, 255, 202, 0.45)",
     backgroundColor: "#14241E",
   },
-  betProgressName: {
-    color: CASINO_THEME.ivoryText,
-    fontSize: 12,
-    fontWeight: "700",
-  },
+  betProgressName: { color: CASINO_THEME.ivoryText, fontSize: 12, fontWeight: "700" },
   betProgressValue: {
     color: CASINO_THEME.goldPrimary,
     fontSize: 11,
@@ -357,13 +445,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 8,
   },
-  compactTurnMain: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
+  compactTurnMain: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 },
   compactRoleBadge: {
     backgroundColor: CASINO_THEME.wineBright,
     color: CASINO_THEME.ivoryText,
@@ -386,47 +468,23 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     fontVariant: ["tabular-nums"],
   },
-  compactParentHand: {
-    fontSize: 12,
-    fontWeight: "800",
-  },
-  slotStageExpand: {
-    marginHorizontal: -8,
-  },
-  turnBadge: {
-    color: CASINO_THEME.goldPrimary,
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  turnHeading: {
-    color: CASINO_THEME.ivoryText,
-    fontSize: 20,
-    fontWeight: "900",
-  },
-  deltaList: {
-    gap: 6,
-  },
-  deltaRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-  },
-  deltaName: {
-    color: CASINO_THEME.ivoryText,
-    fontSize: 14,
-    fontWeight: "600",
-  },
+  compactParentHand: { fontSize: 12, fontWeight: "800" },
+  slotStageExpand: { marginHorizontal: -8 },
+  turnBadge: { color: CASINO_THEME.goldPrimary, fontSize: 12, fontWeight: "700" },
+  turnHeading: { color: CASINO_THEME.ivoryText, fontSize: 20, fontWeight: "900" },
+  deltaList: { gap: 6 },
+  deltaRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  deltaName: { color: CASINO_THEME.ivoryText, fontSize: 14, fontWeight: "600" },
+  deltaNameMuted: { color: CASINO_THEME.dimText, fontSize: 14, fontWeight: "600" },
   deltaValue: {
     color: CASINO_THEME.mutedText,
     fontSize: 15,
     fontWeight: "800",
     fontVariant: ["tabular-nums"],
   },
-  deltaPlus: {
-    color: CASINO_THEME.emeraldWin,
-  },
-  deltaMinus: {
-    color: CASINO_THEME.rubyDanger,
-  },
+  deltaSpectating: { color: CASINO_THEME.dimText, fontSize: 12, fontWeight: "700" },
+  deltaPlus: { color: CASINO_THEME.emeraldWin },
+  deltaMinus: { color: CASINO_THEME.rubyDanger },
   nextRoundButton: {
     marginTop: 6,
     backgroundColor: CASINO_THEME.goldPrimary,
@@ -434,14 +492,8 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     alignItems: "center",
   },
-  nextRoundText: {
-    color: CASINO_THEME.inkOnGold,
-    fontSize: 15,
-    fontWeight: "900",
-  },
-  roster: {
-    gap: 10,
-  },
+  nextRoundText: { color: CASINO_THEME.inkOnGold, fontSize: 15, fontWeight: "900" },
+  roster: { gap: 10 },
   rosterTitle: {
     color: CASINO_THEME.goldPrimary,
     fontSize: 12,
@@ -460,51 +512,57 @@ const styles = StyleSheet.create({
     borderColor: CASINO_THEME.goldPrimary,
     backgroundColor: CASINO_THEME.cardElevatedBg,
   },
+  playerCardSpectating: { opacity: 0.62, backgroundColor: CASINO_THEME.cardDeepBg },
   playerHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 8,
   },
-  playerName: {
-    color: CASINO_THEME.ivoryText,
-    fontSize: 15,
-    fontWeight: "700",
+  playerName: { color: CASINO_THEME.ivoryText, fontSize: 15, fontWeight: "700", flexShrink: 1 },
+  playerNameMuted: { color: CASINO_THEME.mutedText },
+  badges: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 6 },
+  badgeBase: {
+    fontSize: 11,
+    fontWeight: "800",
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    overflow: "hidden",
   },
-  badges: {
-    flexDirection: "row",
-    gap: 6,
+  spectatingBadge: {
+    backgroundColor: "rgba(143, 126, 120, 0.2)",
+    color: CASINO_THEME.mutedText,
+    borderWidth: 1,
+    borderColor: CASINO_THEME.subtleBorder,
+  },
+  pendingReturnBadge: {
+    backgroundColor: "rgba(75, 255, 202, 0.14)",
+    color: CASINO_THEME.emeraldWin,
+    borderWidth: 1,
+    borderColor: "rgba(75, 255, 202, 0.45)",
+  },
+  shortageBadge: {
+    backgroundColor: "rgba(255, 98, 117, 0.16)",
+    color: CASINO_THEME.rubyDanger,
+    borderWidth: 1,
+    borderColor: "rgba(255, 98, 117, 0.45)",
   },
   betBadge: {
     backgroundColor: "rgba(246, 211, 149, 0.16)",
     color: CASINO_THEME.goldWarmText,
     borderWidth: 1,
     borderColor: CASINO_THEME.goldBorder,
-    fontSize: 11,
-    fontWeight: "800",
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
     fontVariant: ["tabular-nums"],
-    overflow: "hidden",
   },
   parentBadge: {
     backgroundColor: CASINO_THEME.wineBright,
     color: CASINO_THEME.ivoryText,
-    fontSize: 11,
-    fontWeight: "800",
     paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-    overflow: "hidden",
   },
   turnMiniBadge: {
     backgroundColor: CASINO_THEME.goldPrimary,
     color: CASINO_THEME.inkOnGold,
-    fontSize: 11,
-    fontWeight: "800",
     paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-    overflow: "hidden",
   },
 });

@@ -11,6 +11,7 @@ import {
   isActiveRoundSettled,
 } from "@/domain/games/activeRound";
 import { getGameCatalogEntry } from "@/domain/games/catalog.data";
+import { findDefaultBetShortageChildIds } from "@/domain/session/participation";
 import { AddChipsModal } from "@/features/session/AddChipsModal";
 import { GameSwitcherModal } from "@/features/session/GameSwitcherModal";
 import { ActiveGameStageSection, MemberRosterSection } from "@/features/session/LocalPlaySections";
@@ -43,6 +44,40 @@ function resolveTurnIds(
   return { parentId: "", activeBetChildId: null, activePlayerId: null };
 }
 
+function resolveDisplayCycleNo(input: {
+  readonly betPhase: LocalBetPhase | null;
+  readonly activeRound: ActiveRound | null;
+  readonly isSettled: boolean;
+  readonly activeCycleNo: number | null;
+  readonly sessionCycleNo: number;
+  readonly lastRecordedCycleNo: number | undefined;
+}): number {
+  if (input.betPhase) {
+    return input.betPhase.cycleNo;
+  }
+  if (!input.activeRound) {
+    return input.sessionCycleNo;
+  }
+  if (input.isSettled) {
+    return input.lastRecordedCycleNo ?? input.activeCycleNo ?? input.sessionCycleNo;
+  }
+  return input.activeCycleNo ?? input.sessionCycleNo;
+}
+
+function resolveActiveLineup(
+  betPhase: LocalBetPhase | null,
+  activeRound: ActiveRound | null,
+  isSettled: boolean,
+): { readonly parentId: string; readonly childIds: readonly string[] } | null {
+  if (betPhase) {
+    return { parentId: betPhase.parentId, childIds: betPhase.childIds };
+  }
+  if (activeRound && !isSettled) {
+    return { parentId: activeRound.state.parentId, childIds: activeRound.state.childIds };
+  }
+  return null;
+}
+
 export default function LocalPlayScreen() {
   const router = useRouter();
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -58,9 +93,9 @@ export default function LocalPlayScreen() {
     addChips,
     finishSession,
   } = useLocalSession();
-  const { session, betPhase, activeRound, config } = state;
+  const { session, betPhase, activeRound, activeCycleNo, roundBlock, config } = state;
 
-  if (!session || (!activeRound && !betPhase)) {
+  if (!session) {
     return (
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.centered}>
@@ -80,13 +115,37 @@ export default function LocalPlayScreen() {
   );
   const isSettled = activeRound ? isActiveRoundSettled(activeRound) : false;
   const chipDeltas = activeRound ? getActiveRoundChipDeltas(activeRound) : {};
-  const displayCycleNo = isSettled
-    ? (session.rounds[session.rounds.length - 1]?.cycleNo ?? session.cycleNo)
-    : session.cycleNo;
+  const displayCycleNo = resolveDisplayCycleNo({
+    betPhase,
+    activeRound,
+    isSettled,
+    activeCycleNo,
+    sessionCycleNo: session.cycleNo,
+    lastRecordedCycleNo: session.rounds[session.rounds.length - 1]?.cycleNo,
+  });
   const currentGameType = activeRound ? activeRound.gameType : config.gameType;
   const currentGame = getGameCatalogEntry(currentGameType);
   const childBetsMap =
     activeRound?.gameType === "chinchiro" ? activeRound.state.childBets : betPhase?.bets;
+  const activeLineup = resolveActiveLineup(betPhase, activeRound, isSettled);
+  const betShortageChildIds = betPhase
+    ? findDefaultBetShortageChildIds({
+        participants: session.participants,
+        childIds: betPhase.childIds,
+        confirmedBets: betPhase.bets,
+        baseBet: config.baseBet,
+      })
+    : [];
+  const rosterShortageIds =
+    roundBlock?.reason === "fixed_bet_shortage"
+      ? roundBlock.shortageParticipantIds
+      : betShortageChildIds;
+  const parentDisplayName = parent?.displayName ?? (roundBlock ? "一時停止中" : "待機中");
+
+  const handleFinishSession = () => {
+    finishSession();
+    router.replace("/local/summary");
+  };
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -101,7 +160,7 @@ export default function LocalPlayScreen() {
               {currentGame.shortLabel} ・ {displayCycleNo}周目・
               {session.rounds.length + (isSettled ? 0 : 1)}局目 / 基本BET {config.baseBet}
             </Text>
-            <Text style={styles.parentLabel}>親：{parent?.displayName ?? "-"}</Text>
+            <Text style={styles.parentLabel}>親：{parentDisplayName}</Text>
           </View>
           <View style={styles.topActions}>
             <Pressable style={styles.switchButton} onPress={() => setGameModalOpen(true)}>
@@ -110,13 +169,7 @@ export default function LocalPlayScreen() {
             <Pressable style={styles.addChipsButton} onPress={() => setAddModalOpen(true)}>
               <Text style={styles.addChipsButtonText}>＋チップ</Text>
             </Pressable>
-            <Pressable
-              style={styles.endButton}
-              onPress={() => {
-                finishSession();
-                router.replace("/local/summary");
-              }}
-            >
+            <Pressable style={styles.endButton} onPress={handleFinishSession}>
               <Text style={styles.endButtonText}>終了</Text>
             </Pressable>
           </View>
@@ -125,6 +178,7 @@ export default function LocalPlayScreen() {
         <ActiveGameStageSection
           betPhase={betPhase}
           activeRound={activeRound}
+          roundBlock={roundBlock}
           participants={session.participants}
           activePlayer={activePlayer}
           activeBetChildId={activeBetChildId}
@@ -139,6 +193,9 @@ export default function LocalPlayScreen() {
           onApplyRoll={applyRoll}
           onApplyBlackjackAction={applyBlackjackAction}
           onNextRound={nextRound}
+          onOpenAddChips={() => setAddModalOpen(true)}
+          onSwitchToChinchiro={() => switchGame("chinchiro")}
+          onFinishSession={handleFinishSession}
         />
 
         <MemberRosterSection
@@ -147,6 +204,8 @@ export default function LocalPlayScreen() {
           activePlayerId={activePlayerId}
           isBetPhase={betPhase !== null}
           childBetsMap={childBetsMap}
+          activeLineup={activeLineup}
+          shortageIds={rosterShortageIds}
         />
       </ScrollView>
 

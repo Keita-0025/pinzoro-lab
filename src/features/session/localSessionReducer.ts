@@ -1,3 +1,4 @@
+import { MAX_CUSTOM_BET_AMOUNT } from "@/domain/chips/customBetInput";
 import { type ActiveRound, isActiveRoundSettled } from "@/domain/games/activeRound";
 import {
   applyBlackjackAction,
@@ -6,6 +7,12 @@ import {
 } from "@/domain/games/blackjack/roundState";
 import { applyRollToRound, createChinchiroRound } from "@/domain/games/chinchiro/roundState";
 import type { DiceRoll } from "@/domain/games/chinchiro/rules";
+import {
+  canPlaceBetAmount,
+  findDefaultBetShortageChildIds,
+  planNextRound,
+  type RoundPlanResult,
+} from "@/domain/session/participation";
 import {
   addChipsToParticipant,
   createSession,
@@ -28,15 +35,32 @@ export interface LocalSessionConfig {
 export interface LocalBetPhase {
   readonly parentId: string;
   readonly childIds: readonly string[];
+  readonly cycleNo: number;
   readonly activeChildIndex: number;
   readonly bets: Readonly<Record<string, number>>;
 }
+
+export type LocalRoundBlock =
+  | {
+      readonly reason: "insufficient_players";
+      readonly eligibleParticipantIds: readonly string[];
+      readonly spectatingParticipantIds: readonly string[];
+    }
+  | {
+      readonly reason: "fixed_bet_shortage";
+      readonly shortageParticipantIds: readonly string[];
+      readonly requiredBet: number;
+      readonly eligibleParticipantIds: readonly string[];
+      readonly spectatingParticipantIds: readonly string[];
+    };
 
 export interface LocalSessionStoreState {
   readonly config: LocalSessionConfig;
   readonly session: SessionState | null;
   readonly betPhase: LocalBetPhase | null;
   readonly activeRound: ActiveRound | null;
+  readonly activeCycleNo: number | null;
+  readonly roundBlock: LocalRoundBlock | null;
   readonly summary: readonly SessionSummaryEntry[];
 }
 
@@ -73,8 +97,42 @@ export const INITIAL_LOCAL_SESSION_STATE: LocalSessionStoreState = {
   session: null,
   betPhase: null,
   activeRound: null,
+  activeCycleNo: null,
+  roundBlock: null,
   summary: [],
 };
+
+function toRoundBlock(plan: Extract<RoundPlanResult, { status: "blocked" }>): LocalRoundBlock {
+  if (plan.reason === "insufficient_players") {
+    return {
+      reason: "insufficient_players",
+      eligibleParticipantIds: plan.eligibleParticipantIds,
+      spectatingParticipantIds: plan.spectatingParticipantIds,
+    };
+  }
+  return {
+    reason: "fixed_bet_shortage",
+    shortageParticipantIds: plan.shortageParticipantIds,
+    requiredBet: plan.requiredBet,
+    eligibleParticipantIds: plan.eligibleParticipantIds,
+    spectatingParticipantIds: plan.spectatingParticipantIds,
+  };
+}
+
+function planSessionRound(session: SessionState, config: LocalSessionConfig): RoundPlanResult {
+  const lastRoundRecord = session.rounds[session.rounds.length - 1] ?? null;
+  return planNextRound({
+    participants: session.participants,
+    lastRound: lastRoundRecord
+      ? {
+          parentParticipantId: lastRoundRecord.parentParticipantId,
+          cycleNo: lastRoundRecord.cycleNo,
+        }
+      : null,
+    betMode: config.gameType === "blackjack" ? "fixed" : "custom",
+    baseBet: config.baseBet,
+  });
+}
 
 function startRoundForSession(
   session: SessionState,
@@ -83,16 +141,25 @@ function startRoundForSession(
   readonly session: SessionState;
   readonly betPhase: LocalBetPhase | null;
   readonly activeRound: ActiveRound | null;
+  readonly activeCycleNo: number | null;
+  readonly roundBlock: LocalRoundBlock | null;
 } {
-  const parent = session.participants[session.currentParentIndex];
-  if (!parent) {
-    throw new Error("親プレイヤーが見つかりません");
+  const plan = planSessionRound(session, config);
+  if (plan.status === "blocked") {
+    return {
+      session,
+      betPhase: null,
+      activeRound: null,
+      activeCycleNo: null,
+      roundBlock: toRoundBlock(plan),
+    };
   }
-  const childIds = session.participants.filter((p) => p.id !== parent.id).map((p) => p.id);
+
+  const { parentId, childIds, cycleNo } = plan.lineup;
 
   if (config.gameType === "blackjack") {
     const bjState = createBlackjackRound({
-      parentId: parent.id,
+      parentId,
       childIds,
       baseBet: config.baseBet,
     });
@@ -101,24 +168,37 @@ function startRoundForSession(
       return {
         session: recordRoundAndAdvanceParent(session, {
           gameType: "blackjack",
+          parentParticipantId: parentId,
+          cycleNo,
           chipDeltas: bjState.chipDeltas,
         }),
         betPhase: null,
         activeRound,
+        activeCycleNo: cycleNo,
+        roundBlock: null,
       };
     }
-    return { session, betPhase: null, activeRound };
+    return {
+      session,
+      betPhase: null,
+      activeRound,
+      activeCycleNo: cycleNo,
+      roundBlock: null,
+    };
   }
 
   return {
     session,
     betPhase: {
-      parentId: parent.id,
+      parentId,
       childIds,
+      cycleNo,
       activeChildIndex: 0,
       bets: {},
     },
     activeRound: null,
+    activeCycleNo: cycleNo,
+    roundBlock: null,
   };
 }
 
@@ -134,12 +214,14 @@ function reduceConfirmChildBet(
   if (state.session.rounds.length !== roundIndex) {
     return state;
   }
-  if (!Number.isInteger(amount) || amount <= 0) {
-    return state;
-  }
 
   const activeChildId = state.betPhase.childIds[state.betPhase.activeChildIndex];
   if (!activeChildId || activeChildId !== childId) {
+    return state;
+  }
+
+  const child = state.session.participants.find((participant) => participant.id === activeChildId);
+  if (!child || amount > MAX_CUSTOM_BET_AMOUNT || !canPlaceBetAmount(child.currentChips, amount)) {
     return state;
   }
 
@@ -172,6 +254,8 @@ function reduceConfirmChildBet(
     ...state,
     betPhase: null,
     activeRound: { gameType: "chinchiro", state: chinchiroState },
+    activeCycleNo: state.betPhase.cycleNo,
+    roundBlock: null,
   };
 }
 
@@ -180,9 +264,35 @@ function reduceSkipBetPhaseWithDefault(state: LocalSessionStoreState): LocalSess
     return state;
   }
 
+  const shortageChildIds = findDefaultBetShortageChildIds({
+    participants: state.session.participants,
+    childIds: state.betPhase.childIds,
+    confirmedBets: state.betPhase.bets,
+    baseBet: state.config.baseBet,
+  });
+  if (shortageChildIds.length > 0) {
+    return state;
+  }
+
+  const participantById = new Map(
+    state.session.participants.map((participant) => [participant.id, participant]),
+  );
   const resolvedBets: Record<string, number> = {};
   for (const childId of state.betPhase.childIds) {
-    resolvedBets[childId] = state.betPhase.bets[childId] ?? state.config.baseBet;
+    const confirmed = state.betPhase.bets[childId];
+    if (confirmed !== undefined) {
+      resolvedBets[childId] = confirmed;
+      continue;
+    }
+    const child = participantById.get(childId);
+    if (
+      !child ||
+      state.config.baseBet > MAX_CUSTOM_BET_AMOUNT ||
+      !canPlaceBetAmount(child.currentChips, state.config.baseBet)
+    ) {
+      return state;
+    }
+    resolvedBets[childId] = state.config.baseBet;
   }
 
   const chinchiroState = createChinchiroRound({
@@ -197,6 +307,8 @@ function reduceSkipBetPhaseWithDefault(state: LocalSessionStoreState): LocalSess
     ...state,
     betPhase: null,
     activeRound: { gameType: "chinchiro", state: chinchiroState },
+    activeCycleNo: state.betPhase.cycleNo,
+    roundBlock: null,
   };
 }
 
@@ -220,6 +332,8 @@ function reduceApplyRoll(
   }
   const updatedSession = recordRoundAndAdvanceParent(state.session, {
     gameType: "chinchiro",
+    parentParticipantId: nextState.parentId,
+    cycleNo: state.activeCycleNo ?? state.session.cycleNo,
     chipDeltas: nextState.chipDeltas,
   });
   return {
@@ -248,12 +362,76 @@ function reduceApplyBlackjackAction(
   }
   const updatedSession = recordRoundAndAdvanceParent(state.session, {
     gameType: "blackjack",
+    parentParticipantId: nextState.parentId,
+    cycleNo: state.activeCycleNo ?? state.session.cycleNo,
     chipDeltas: nextState.chipDeltas,
   });
   return {
     ...state,
     session: updatedSession,
     activeRound: nextRound,
+  };
+}
+
+function reduceSwitchGame(
+  state: LocalSessionStoreState,
+  gameType: GameType,
+): LocalSessionStoreState {
+  if (
+    gameType === state.config.gameType &&
+    (state.betPhase !== null || state.activeRound !== null)
+  ) {
+    return state;
+  }
+  const nextConfig: LocalSessionConfig = {
+    ...state.config,
+    gameType,
+  };
+  if (state.session?.status !== "playing") {
+    return { ...state, config: nextConfig };
+  }
+  return {
+    ...state,
+    config: nextConfig,
+    ...startRoundForSession(state.session, nextConfig),
+  };
+}
+
+function reduceNextRound(state: LocalSessionStoreState): LocalSessionStoreState {
+  if (state.session?.status !== "playing" || state.betPhase !== null) {
+    return state;
+  }
+  const canStartFromSettled = state.activeRound !== null && isActiveRoundSettled(state.activeRound);
+  const canResumeFromPaused = state.activeRound === null;
+  if (!canStartFromSettled && !canResumeFromPaused) {
+    return state;
+  }
+  return {
+    ...state,
+    ...startRoundForSession(state.session, state.config),
+  };
+}
+
+function reduceAddChips(
+  state: LocalSessionStoreState,
+  participantId: string,
+  amount: number,
+): LocalSessionStoreState {
+  if (state.session?.status !== "playing") {
+    return state;
+  }
+  const updatedSession = addChipsToParticipant(state.session, participantId, amount);
+  if (state.betPhase !== null || state.activeRound !== null) {
+    return {
+      ...state,
+      session: updatedSession,
+    };
+  }
+  const plan = planSessionRound(updatedSession, state.config);
+  return {
+    ...state,
+    session: updatedSession,
+    roundBlock: plan.status === "blocked" ? toRoundBlock(plan) : null,
   };
 }
 
@@ -274,12 +452,9 @@ export function localSessionReducer(
         initialChips: action.config.initialChips,
         players,
       });
-      const started = startRoundForSession(baseSession, action.config);
       return {
         config: action.config,
-        session: started.session,
-        betPhase: started.betPhase,
-        activeRound: started.activeRound,
+        ...startRoundForSession(baseSession, action.config),
         summary: [],
       };
     }
@@ -296,57 +471,14 @@ export function localSessionReducer(
     case "APPLY_BLACKJACK_ACTION":
       return reduceApplyBlackjackAction(state, action.action);
 
-    case "SWITCH_GAME": {
-      if (
-        action.gameType === state.config.gameType &&
-        (state.betPhase !== null || state.activeRound !== null)
-      ) {
-        return state;
-      }
-      const nextConfig: LocalSessionConfig = {
-        ...state.config,
-        gameType: action.gameType,
-      };
-      if (state.session?.status !== "playing") {
-        return { ...state, config: nextConfig };
-      }
-      const started = startRoundForSession(state.session, nextConfig);
-      return {
-        ...state,
-        config: nextConfig,
-        session: started.session,
-        betPhase: started.betPhase,
-        activeRound: started.activeRound,
-      };
-    }
+    case "SWITCH_GAME":
+      return reduceSwitchGame(state, action.gameType);
 
-    case "NEXT_ROUND": {
-      if (
-        state.session?.status !== "playing" ||
-        state.betPhase !== null ||
-        !state.activeRound ||
-        !isActiveRoundSettled(state.activeRound)
-      ) {
-        return state;
-      }
-      const started = startRoundForSession(state.session, state.config);
-      return {
-        ...state,
-        session: started.session,
-        betPhase: started.betPhase,
-        activeRound: started.activeRound,
-      };
-    }
+    case "NEXT_ROUND":
+      return reduceNextRound(state);
 
-    case "ADD_CHIPS": {
-      if (state.session?.status !== "playing") {
-        return state;
-      }
-      return {
-        ...state,
-        session: addChipsToParticipant(state.session, action.participantId, action.amount),
-      };
-    }
+    case "ADD_CHIPS":
+      return reduceAddChips(state, action.participantId, action.amount);
 
     case "FINISH_SESSION": {
       if (!state.session) return state;
@@ -356,6 +488,8 @@ export function localSessionReducer(
         session,
         betPhase: null,
         activeRound: null,
+        activeCycleNo: null,
+        roundBlock: null,
         summary,
       };
     }

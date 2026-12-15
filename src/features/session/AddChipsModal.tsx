@@ -18,21 +18,26 @@ interface AddChipsModalProps {
 }
 
 export function AddChipsModal({ visible, participants, onAddChips, onClose }: AddChipsModalProps) {
-  const [selectedId, setSelectedId] = useState<string>(participants[0]?.id ?? "");
+  const defaultTargetId =
+    participants.find((p) => p.currentChips <= 0)?.id ?? participants[0]?.id ?? "";
+  const [selectedId, setSelectedId] = useState<string>("");
   const [selectedAmount, setSelectedAmount] = useState<number>(1000);
 
-  const activeId = participants.some((p) => p.id === selectedId)
-    ? selectedId
-    : (participants[0]?.id ?? "");
+  const activeId = participants.some((p) => p.id === selectedId) ? selectedId : defaultTargetId;
+
+  const handleClose = () => {
+    setSelectedId("");
+    onClose();
+  };
 
   const handleConfirm = () => {
     if (!activeId) return;
     onAddChips(activeId, selectedAmount);
-    onClose();
+    handleClose();
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={handleClose}>
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
           <Text style={styles.title}>チップを追加（リバイ）</Text>
@@ -41,15 +46,19 @@ export function AddChipsModal({ visible, participants, onAddChips, onClose }: Ad
           <View style={styles.playerList}>
             {participants.map((p) => {
               const selected = p.id === activeId;
+              const isSpectating = p.currentChips <= 0;
               return (
                 <Pressable
                   key={p.id}
                   onPress={() => setSelectedId(p.id)}
                   style={[styles.playerChip, selected && styles.playerChipSelected]}
                 >
-                  <Text style={[styles.playerName, selected && styles.playerNameSelected]}>
-                    {p.displayName}
-                  </Text>
+                  <View style={styles.playerNameRow}>
+                    <Text style={[styles.playerName, selected && styles.playerNameSelected]}>
+                      {p.displayName}
+                    </Text>
+                    {isSpectating && <Text style={styles.spectatorTag}>観戦中</Text>}
+                  </View>
                   <Text style={[styles.playerMeta, selected && styles.playerMetaSelected]}>
                     所持 {p.currentChips} / 追加済 {p.addedChips}
                   </Text>
@@ -77,7 +86,7 @@ export function AddChipsModal({ visible, participants, onAddChips, onClose }: Ad
           </View>
 
           <View style={styles.actions}>
-            <Pressable style={styles.cancelButton} onPress={onClose}>
+            <Pressable style={styles.cancelButton} onPress={handleClose}>
               <Text style={styles.cancelText}>キャンセル</Text>
             </Pressable>
             <Pressable style={styles.confirmButton} onPress={handleConfirm}>
@@ -132,6 +141,21 @@ const styles = StyleSheet.create({
   playerChipSelected: {
     borderColor: "#F6D395",
     backgroundColor: "#381120",
+  },
+  playerNameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  spectatorTag: {
+    backgroundColor: "rgba(156, 163, 175, 0.2)",
+    color: "#D1D5DB",
+    fontSize: 10,
+    fontWeight: "800",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    overflow: "hidden",
   },
   playerName: {
     color: "#FFF6E4",
