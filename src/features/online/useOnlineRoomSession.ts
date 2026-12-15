@@ -103,10 +103,19 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
     isHostRef.current = isHost;
   }, [isHost]);
 
-  const updateSnapshot = useCallback((nextSnapshot: RoomSnapshot | null) => {
+  const applySnapshotState = useCallback((nextSnapshot: RoomSnapshot | null) => {
     snapshotRef.current = nextSnapshot;
     setSnapshot(nextSnapshot);
   }, []);
+
+  const updateSnapshot = useCallback(
+    (nextSnapshot: RoomSnapshot | null) => {
+      refreshSeqRef.current += 1;
+      latestRefreshRef.current = null;
+      applySnapshotState(nextSnapshot);
+    },
+    [applySnapshotState],
+  );
 
   const updateTrackedRound = useCallback((nextRound: TrackedActiveRound | null) => {
     trackedRoundRef.current = nextRound;
@@ -155,7 +164,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
 
   const commitLoadedSnapshot = useCallback(
     (next: RoomSnapshot): RoomSnapshot => {
-      updateSnapshot(next);
+      applySnapshotState(next);
       if (next.session.status === "finished") {
         pendingStartRef.current = null;
         pendingBlackjackActionsRef.current = [];
@@ -175,7 +184,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
       setError(null);
       return next;
     },
-    [applyDrainedBlackjackState, updateSnapshot, updateTrackedRound],
+    [applyDrainedBlackjackState, applySnapshotState, updateTrackedRound],
   );
 
   const awaitSupersededRefresh = useCallback((seq: number): Promise<RoomSnapshot | null> => {

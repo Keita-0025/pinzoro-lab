@@ -396,6 +396,10 @@ export function applyOnlineBlackjackActionEvent(
     return { accepted: false, reason: "NO_ACTIVE_BLACKJACK" };
   }
 
+  if (attempt.roundNo !== undefined && attempt.roundNo !== trackedRound.roundNo) {
+    return { accepted: false, reason: "ROUND_MISMATCH" };
+  }
+
   const trackedDealVersion = trackedRound.dealVersion ?? 1;
   if (attempt.dealVersion !== undefined && attempt.dealVersion !== trackedDealVersion) {
     return { accepted: false, reason: "DEAL_VERSION_MISMATCH" };

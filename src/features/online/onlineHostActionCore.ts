@@ -171,7 +171,29 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
     void deps.enqueueHostMutation(() => runSettleAsHost(tracked, currentSnap));
   };
 
-  const publishDealtRoundAsHost = async (nextSnap: RoomSnapshot, lineup: ActiveRoundLineup) => {
+  const prepareDealtRound = (snap: RoomSnapshot, lineup: ActiveRoundLineup) => {
+    const deck = lineup.gameType === "blackjack" ? createBlackjackDeck() : undefined;
+    const nextTracked = shouldPreserveActiveChinchiroRound(deps.trackedRoundRef.current, lineup)
+      ? deps.trackedRoundRef.current
+      : createTrackedRoundFromOnlineLineup({
+          lineup,
+          maxRolls: snap.session.settings.maxRolls,
+          deck,
+        });
+    if (!nextTracked) {
+      throw new Error("局の初期配札を作成できませんでした");
+    }
+    return { deck, nextTracked };
+  };
+
+  const publishDealtRoundAsHost = async (
+    nextSnap: RoomSnapshot,
+    lineup: ActiveRoundLineup,
+    prepared: {
+      readonly deck: readonly PlayingCard[] | undefined;
+      readonly nextTracked: TrackedActiveRound;
+    },
+  ) => {
     deps.updateSnapshot(nextSnap);
     deps.pendingStartRef.current = null;
     deps.pendingBlackjackActionsRef.current = prunePendingBlackjackActions(
@@ -182,22 +204,17 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
         : undefined,
     );
 
-    const deck = lineup.gameType === "blackjack" ? createBlackjackDeck() : undefined;
-    const nextTracked = shouldPreserveActiveChinchiroRound(deps.trackedRoundRef.current, lineup)
-      ? deps.trackedRoundRef.current
-      : createTrackedRoundFromOnlineLineup({
-          lineup,
-          maxRolls: nextSnap.session.settings.maxRolls,
-          deck,
-        });
-    if (!nextTracked) return;
-    deps.updateTrackedRound(nextTracked);
+    deps.updateTrackedRound(prepared.nextTracked);
 
-    await broadcastDealtRound(deps.channelRef.current, lineup, deck);
-    if (lineup.gameType === "blackjack" && deck && isActiveRoundSettled(nextTracked.round)) {
-      deps.settlingRoundNoRef.current = nextTracked.roundNo;
+    await broadcastDealtRound(deps.channelRef.current, lineup, prepared.deck);
+    if (
+      lineup.gameType === "blackjack" &&
+      prepared.deck &&
+      isActiveRoundSettled(prepared.nextTracked.round)
+    ) {
+      deps.settlingRoundNoRef.current = prepared.nextTracked.roundNo;
       deps.setIsSettling(true);
-      await runSettleAsHost(nextTracked, nextSnap);
+      await runSettleAsHost(prepared.nextTracked, nextSnap);
     }
   };
 
@@ -219,12 +236,13 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
       return;
     }
 
+    const prepared = prepareDealtRound(snap, resolved.lineup);
     const updatedSession = await repository.updateSessionActiveLineup(
       deps.sessionId,
       snap.session.settings,
       resolved.lineup,
     );
-    await publishDealtRoundAsHost({ ...snap, session: updatedSession }, resolved.lineup);
+    await publishDealtRoundAsHost({ ...snap, session: updatedSession }, resolved.lineup, prepared);
   };
 
   const ensureSettledPersistedAsHost = async (
@@ -283,6 +301,28 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
     return settledSnap;
   };
 
+  const persistSettledDuringTransitionIfNeeded = async (fallbackSnap: RoomSnapshot) => {
+    const settledTracked = deps.trackedRoundRef.current;
+    const currentSnap = deps.snapshotRef.current ?? fallbackSnap;
+    if (
+      !settledTracked ||
+      !isActiveRoundSettled(settledTracked.round) ||
+      currentSnap.roundCount >= settledTracked.roundNo
+    ) {
+      return;
+    }
+    deps.settlingRoundNoRef.current = settledTracked.roundNo;
+    deps.setIsSettling(true);
+    try {
+      await persistAndBroadcastSettlement(settledTracked, currentSnap);
+    } finally {
+      if (deps.settlingRoundNoRef.current === settledTracked.roundNo) {
+        deps.settlingRoundNoRef.current = null;
+      }
+      deps.setIsSettling(false);
+    }
+  };
+
   const clearTrackedRoundState = () => {
     deps.pendingStartRef.current = null;
     deps.pendingBlackjackActionsRef.current = [];
@@ -307,12 +347,17 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
         plan.lineup,
         1,
       );
+      const prepared = prepareDealtRound(freshBeforeStart, lineup);
       const updatedSession = await repository.startOnlineSessionWithLineup(
         deps.sessionId,
         freshBeforeStart.session.settings,
         lineup,
       );
-      await publishDealtRoundAsHost({ ...freshBeforeStart, session: updatedSession }, lineup);
+      await publishDealtRoundAsHost(
+        { ...freshBeforeStart, session: updatedSession },
+        lineup,
+        prepared,
+      );
     }, "ゲーム開始に失敗しました");
 
   const loadTransitionTargetSnap = async (): Promise<RoomSnapshot | null> => {
@@ -355,16 +400,19 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
       if (!targetSnap) return;
 
       deps.isTransitioningRef.current = true;
+      let committedSnap: RoomSnapshot;
       try {
         const updatedSession = await repository.updateSessionGameType(
           deps.sessionId,
           targetSnap.session.settings,
           gameType,
         );
-        deps.updateSnapshot({
+        await persistSettledDuringTransitionIfNeeded(targetSnap);
+        committedSnap = {
           ...(deps.snapshotRef.current ?? targetSnap),
           session: updatedSession,
-        });
+        };
+        deps.updateSnapshot(committedSnap);
         clearTrackedRoundState();
       } finally {
         deps.isTransitioningRef.current = false;
@@ -372,7 +420,12 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
 
       await deps.channelRef.current?.broadcast({ type: "GAME_CHANGED", gameType });
       const fresh = await deps.refresh();
-      if (fresh?.session.status === "playing") await runDealNewRoundAsHost(fresh, gameType);
+      if (!fresh) return;
+      if (fresh.session.status !== "finished" && fresh.session.settings.gameType !== gameType) {
+        deps.updateSnapshot(committedSnap);
+        return;
+      }
+      if (fresh.session.status === "playing") await runDealNewRoundAsHost(fresh, gameType);
     }, "ゲーム切り替えに失敗しました");
 
   const addChips = (participantId: string, amount: number) =>
@@ -389,18 +442,24 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
       if (!targetSnap) return;
 
       deps.isTransitioningRef.current = true;
+      let finishedSnap: RoomSnapshot;
       try {
         const finishedSession = await repository.updateSessionStatus(deps.sessionId, "finished");
-        deps.updateSnapshot({
+        await persistSettledDuringTransitionIfNeeded(targetSnap);
+        finishedSnap = {
           ...(deps.snapshotRef.current ?? targetSnap),
           session: finishedSession,
-        });
+        };
+        deps.updateSnapshot(finishedSnap);
         clearTrackedRoundState();
       } finally {
         deps.isTransitioningRef.current = false;
       }
 
-      await deps.refresh();
+      const fresh = await deps.refresh();
+      if (fresh && fresh.session.status !== "finished") {
+        deps.updateSnapshot(finishedSnap);
+      }
     }, "セッション終了に失敗しました");
 
   return {

@@ -118,6 +118,10 @@ export function shouldBufferPendingBlackjackAction(input: {
   }
 
   const attemptDealVersion = attempt.dealVersion ?? 1;
+  const currentKnownRoundNo = trackedRound?.roundNo ?? snapshotRoundCount;
+  if (attempt.roundNo > currentKnownRoundNo) {
+    return true;
+  }
 
   if (rejectReason === "DEAL_VERSION_MISMATCH") {
     return Boolean(
@@ -136,11 +140,6 @@ export function shouldBufferPendingBlackjackAction(input: {
     (rejectReason === "ACTION_MISMATCH" || rejectReason === "TURN_MISMATCH") &&
     trackedRound.round.state.childIds.includes(attempt.actorParticipantId)
   ) {
-    return true;
-  }
-
-  const currentKnownRoundNo = trackedRound?.roundNo ?? snapshotRoundCount;
-  if (attempt.roundNo > currentKnownRoundNo) {
     return true;
   }
 

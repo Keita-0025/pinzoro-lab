@@ -273,4 +273,55 @@ describe("onlineBlackjackQueue", () => {
       remainingQueue: queue,
     });
   });
+
+  it("現行局が再配札済み(dealVersion=2)でも未来局(roundNo+1, dealVersion=1)の操作を配札version比較より前に保留する", () => {
+    const round1V2: TrackedActiveRound = {
+      ...createTrackedBj(1),
+      dealVersion: 2,
+    };
+
+    const futureAttempt = {
+      roundNo: 2,
+      actionIndex: 0,
+      actorParticipantId: "p2",
+      dealVersion: 1,
+    };
+    const rejected = applyOnlineBlackjackActionEvent(round1V2, "STAND", futureAttempt);
+    expect(rejected).toEqual({ accepted: false, reason: "ROUND_MISMATCH" });
+
+    expect(
+      shouldBufferPendingBlackjackAction({
+        trackedRound: round1V2,
+        snapshotRoundCount: 0,
+        pendingStart: null,
+        attempt: futureAttempt,
+        rejectReason: "ROUND_MISMATCH",
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldBufferPendingBlackjackAction({
+        trackedRound: round1V2,
+        snapshotRoundCount: 0,
+        pendingStart: null,
+        attempt: futureAttempt,
+        rejectReason: "DEAL_VERSION_MISMATCH",
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldBufferPendingBlackjackAction({
+        trackedRound: round1V2,
+        snapshotRoundCount: 0,
+        pendingStart: null,
+        attempt: {
+          roundNo: 1,
+          actionIndex: 0,
+          actorParticipantId: "p2",
+          dealVersion: 1,
+        },
+        rejectReason: "DEAL_VERSION_MISMATCH",
+      }),
+    ).toBe(false);
+  });
 });

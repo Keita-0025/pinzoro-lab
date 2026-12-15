@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PlayingCard } from "@/domain/games/blackjack/cards";
-import { createBlackjackRound } from "@/domain/games/blackjack/roundState";
+import { applyBlackjackAction, createBlackjackRound } from "@/domain/games/blackjack/roundState";
 import type { TrackedActiveRound } from "@/domain/games/chinchiro/onlineRollSync";
 import type { QueuedBlackjackAction } from "@/domain/session/onlineBlackjackQueue";
 import type { PendingOnlineRoundStart } from "@/domain/session/onlineRoundStartEvent";
@@ -102,6 +102,7 @@ function createHarness(options: {
   initialPendingActions?: readonly QueuedBlackjackAction[];
   repository?: Partial<OnlineHostRepository>;
   refreshImpl?: () => Promise<RoomSnapshot | null>;
+  createBlackjackDeck?: () => readonly PlayingCard[];
 }) {
   const snapshotRef = { current: options.initialSnapshot as RoomSnapshot | null };
   const trackedRoundRef = { current: options.initialTrackedRound ?? null };
@@ -195,7 +196,7 @@ function createHarness(options: {
       errors.push(msg);
     },
     repository,
-    createBlackjackDeck: () => NON_BJ_DECK,
+    createBlackjackDeck: options.createBlackjackDeck ?? (() => NON_BJ_DECK),
   });
 
   return {
@@ -435,5 +436,160 @@ describe("onlineHostActionCore regressions", () => {
 
     expect(harness.repository.addChipsToParticipant).not.toHaveBeenCalled();
     expect(harness.repository.updateSessionGameType).not.toHaveBeenCalled();
+  });
+
+  it("初期配札の作成に失敗する場合はDBへ編成を保存しない（nextRound・startGame共通）", async () => {
+    const shortDeck = () => NON_BJ_DECK.slice(0, 2);
+    const dealHarness = createHarness({
+      initialSnapshot: createSnapshot(),
+      initialTrackedRound: null,
+      createBlackjackDeck: shortDeck,
+    });
+
+    await dealHarness.actions.nextRound();
+
+    expect(dealHarness.repository.updateSessionActiveLineup).not.toHaveBeenCalled();
+    expect(dealHarness.broadcasted).toHaveLength(0);
+    expect(dealHarness.errors.length).toBeGreaterThan(0);
+
+    const waitingSnap = createSnapshot({
+      session: {
+        ...createSnapshot().session,
+        status: "waiting",
+        settings: {
+          ...createSnapshot().session.settings,
+          activeRoundLineup: null,
+        },
+      },
+    });
+    const startHarness = createHarness({
+      initialSnapshot: waitingSnap,
+      initialTrackedRound: null,
+      createBlackjackDeck: shortDeck,
+    });
+
+    await startHarness.actions.startGame();
+
+    expect(startHarness.repository.startOnlineSessionWithLineup).not.toHaveBeenCalled();
+    expect(startHarness.broadcasted).toHaveLength(0);
+    expect(startHarness.errors.length).toBeGreaterThan(0);
+  });
+
+  it("切替・終了の保存待ち中に進行中局がSETTLEDへ確定した場合は破棄せず精算保存してから完了し、精算失敗時は破棄しない", async () => {
+    const initialState = createBlackjackRound({
+      parentId: P1,
+      childIds: [P2],
+      baseBet: 100,
+      deck: NON_BJ_DECK,
+    });
+    const settledState = applyBlackjackAction(initialState, "STAND");
+    expect(settledState.phase).toBe("SETTLED");
+
+    const activeBj: TrackedActiveRound = {
+      roundNo: 1,
+      cycleNo: 1,
+      dealVersion: 1,
+      round: { gameType: "blackjack", state: initialState },
+    };
+    const settledBj: TrackedActiveRound = {
+      ...activeBj,
+      round: { gameType: "blackjack", state: settledState },
+    };
+
+    const switchHarness = createHarness({
+      initialSnapshot: createSnapshot(),
+      initialTrackedRound: activeBj,
+      repository: {
+        updateSessionGameType: vi.fn(async (_id, settings, gameType) => {
+          switchHarness.trackedRoundRef.current = settledBj;
+          return {
+            ...createSnapshot().session,
+            settings: { ...settings, gameType, activeRoundLineup: null },
+          };
+        }),
+        recordOnlineRound: vi.fn(async () => {
+          if (switchHarness.snapshotRef.current) {
+            switchHarness.snapshotRef.current = {
+              ...switchHarness.snapshotRef.current,
+              roundCount: 1,
+            };
+          }
+        }),
+      },
+    });
+
+    await switchHarness.actions.switchGame("chinchiro");
+
+    expect(switchHarness.repository.recordOnlineRound).toHaveBeenCalledWith(
+      expect.objectContaining({
+        roundNo: 1,
+        gameType: "blackjack",
+        parentParticipantId: P1,
+        chipDeltas: settledState.chipDeltas,
+      }),
+    );
+    expect(switchHarness.broadcasted).toContainEqual(
+      expect.objectContaining({
+        type: "ROUND_SETTLED",
+        roundNo: 1,
+      }),
+    );
+
+    const finishFailHarness = createHarness({
+      initialSnapshot: createSnapshot(),
+      initialTrackedRound: activeBj,
+      repository: {
+        updateSessionStatus: vi.fn(async (_id, status) => {
+          finishFailHarness.trackedRoundRef.current = settledBj;
+          return { ...createSnapshot().session, status, endedAt: "2026-12-15T01:00:00Z" };
+        }),
+        recordOnlineRound: vi.fn(async () => {
+          throw new Error("mid-transition settlement failed");
+        }),
+      },
+    });
+
+    await finishFailHarness.actions.finishGame();
+
+    expect(finishFailHarness.repository.recordOnlineRound).toHaveBeenCalledTimes(1);
+    expect(finishFailHarness.trackedRoundRef.current).toBe(settledBj);
+    expect(finishFailHarness.errors).toContain("mid-transition settlement failed");
+  });
+
+  it("switchGame / finishGame 後の再取得が古い状態を返しても切替直後・終了直後の状態を上書きしない", async () => {
+    const staleBlackjackSnap = createSnapshot();
+    let switchRefreshCalls = 0;
+    const switchHarness = createHarness({
+      initialSnapshot: staleBlackjackSnap,
+      refreshImpl: async () => {
+        switchRefreshCalls += 1;
+        if (switchRefreshCalls === 1) {
+          return staleBlackjackSnap;
+        }
+        return staleBlackjackSnap;
+      },
+    });
+
+    await switchHarness.actions.switchGame("chinchiro");
+
+    expect(switchHarness.snapshotRef.current?.session.settings.gameType).toBe("chinchiro");
+    expect(switchHarness.snapshotRef.current?.session.settings.activeRoundLineup).toBeNull();
+    expect(switchHarness.repository.updateSessionActiveLineup).not.toHaveBeenCalled();
+
+    let finishRefreshCalls = 0;
+    const finishHarness = createHarness({
+      initialSnapshot: staleBlackjackSnap,
+      refreshImpl: async () => {
+        finishRefreshCalls += 1;
+        if (finishRefreshCalls === 1) {
+          return staleBlackjackSnap;
+        }
+        return staleBlackjackSnap;
+      },
+    });
+
+    await finishHarness.actions.finishGame();
+
+    expect(finishHarness.snapshotRef.current?.session.status).toBe("finished");
   });
 });
