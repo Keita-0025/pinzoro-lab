@@ -1,3 +1,9 @@
 self-hosted-runner:
   labels:
     - macos-26
+
+paths:
+  .github/workflows/ios-simulator-verify.yml:
+    # GitHub supports queue: max ahead of actionlint 1.7.12. test_ios_report.py checks the policy.
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"$'

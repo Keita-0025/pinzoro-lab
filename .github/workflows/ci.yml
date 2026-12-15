@@ -33,6 +33,7 @@ jobs:
           deps=false
           native_check=false
           app_code=false
+          eas_update_check=false
 
           git diff --name-only -z "$BASE_REF...HEAD" > /tmp/changed-files.bin
           while IFS= read -r -d '' file; do
@@ -44,7 +45,7 @@ jobs:
               db/*|atlas.hcl)
                 db=true
                 ;;
-              package.json|pnpm-lock.yaml|app.json|eas.json|babel.config.*|metro.config.*)
+              package.json|pnpm-lock.yaml|app.json|app.config.*|eas.json|babel.config.*|metro.config.*)
                 deps=true
                 native_check=true
                 ;;
@@ -58,11 +59,22 @@ jobs:
                 app_code=true
                 ;;
             esac
+
+            case "$file" in
+              .github/workflows/*|app.json|app.config.*|eas.json|package.json|pnpm-lock.yaml|scripts/check-eas-update-delivery.mjs|scripts/verify.mjs)
+                eas_update_check=true
+                ;;
+            esac
           done < /tmp/changed-files.bin
 
           needs_node=false
           if [ "$app_code" = "true" ] || [ "$deps" = "true" ] || [ "$native_check" = "true" ]; then
             needs_node=true
+          fi
+
+          run_eas_update_check=false
+          if [ "$needs_node" = "true" ] || [ "$eas_update_check" = "true" ]; then
+            run_eas_update_check=true
           fi
 
           {
@@ -71,6 +83,7 @@ jobs:
             echo "deps=$deps"
             echo "native_check=$native_check"
             echo "app_code=$app_code"
+            echo "eas_update_check=$eas_update_check"
             echo "needs_node=$needs_node"
           } >> "$GITHUB_OUTPUT"
 
@@ -79,6 +92,7 @@ jobs:
             echo "| Scope | Run |"
             echo "|---|---|"
             echo "| Basic Verify (Lint / Typecheck / Boundary / All Tests) | \`$needs_node\` |"
+            echo "| EAS Update Delivery Check (Dedicated App + Expo Go) | \`$run_eas_update_check\` |"
             echo "| Dependency & Expo Checks (Compat / Bundle / Security) | \`$deps\` |"
             echo "| Native Fingerprint Check | \`$native_check\` |"
             echo "| DB Migration Validation (Atlas + Postgres) | \`$db\` |"
@@ -96,23 +110,27 @@ jobs:
           actionlint
 
       - name: Setup pnpm
-        if: steps.changes.outputs.needs_node == 'true'
+        if: steps.changes.outputs.needs_node == 'true' || steps.changes.outputs.eas_update_check == 'true'
         uses: pnpm/action-setup@v6
 
       - name: Setup Node.js
-        if: steps.changes.outputs.needs_node == 'true'
+        if: steps.changes.outputs.needs_node == 'true' || steps.changes.outputs.eas_update_check == 'true'
         uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: pnpm
 
       - name: Install dependencies
-        if: steps.changes.outputs.needs_node == 'true'
+        if: steps.changes.outputs.needs_node == 'true' || steps.changes.outputs.eas_update_check == 'true'
         run: pnpm install --frozen-lockfile
 
       - name: Run basic checks (lint, typecheck, deps:check, all tests)
         if: steps.changes.outputs.needs_node == 'true'
         run: pnpm verify:all
+
+      - name: Verify EAS Update delivery paths (Dedicated App + Expo Go)
+        if: steps.changes.outputs.eas_update_check == 'true' && steps.changes.outputs.needs_node != 'true'
+        run: node scripts/check-eas-update-delivery.mjs
 
       - name: Dependency review
         if: steps.changes.outputs.deps == 'true'

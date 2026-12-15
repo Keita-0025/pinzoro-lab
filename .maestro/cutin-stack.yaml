@@ -1,0 +1,55 @@
+appId: com.ku74n1.pinzorolab
+---
+- runFlow: smoke.yaml
+- evalScript: ${output.bet = true}
+- evalScript: ${output.labels = []}
+# 同一表示中のラベルだけを数え、帯の枚数と種類は recording.mp4 で確認する。
+- repeat:
+    times: 300
+    while:
+      true: ${output.labels.length < 3}
+    commands:
+      - runFlow:
+          when:
+            true: ${output.bet}
+          commands:
+            - scrollUntilVisible:
+                element: "全員デフォルトBET.*で即開始"
+                direction: DOWN
+                timeout: 15000
+            - tapOn: "全員デフォルトBET.*で即開始"
+            - scrollUntilVisible:
+                element: ".*親：.*"
+                direction: UP
+                timeout: 10000
+            - assertVisible: "スタートレバーを引く"
+      - copyTextFrom:
+          text: "スタートレバーを引く|リール[1-3]を(ビタ押し)?停止|次の局へ（親交代）|カットイン演出: .+"
+          enabled: true
+          index: 0
+      - evalScript: ${output.action = maestro.copiedText}
+      - evalScript: ${output.bet = output.action.startsWith("次の局へ")}
+      - evalScript: ${output.cutin = output.action.startsWith("カットイン演出")}
+      - evalScript: "${output.labels = output.cutin ? output.labels : []}"
+      - evalScript: "${output.labels = output.cutin && !output.labels.includes(output.action) ? output.labels.concat([output.action]) : output.labels}"
+      - runFlow:
+          when:
+            true: ${!output.cutin}
+          commands:
+            - tapOn:
+                text: ${output.action}
+                enabled: true
+                retryTapIfNoChange: false
+                waitToSettleTimeoutMs: 500
+      - runFlow:
+          when:
+            true: ${output.cutin && output.labels.length < 3}
+          commands:
+            # 単発と自動連打はラベル取得後に自動で閉じる場合がある。
+            - tapOn:
+                text: "カットイン演出: .+"
+                optional: true
+                retryTapIfNoChange: false
+                waitToSettleTimeoutMs: 500
+- assertTrue: ${output.labels.length === 3}
+- takeScreenshot: 05-three-label-candidate
