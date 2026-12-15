@@ -1,14 +1,7 @@
 import { Canvas, Group, Picture, type SkPicture } from "@shopify/react-native-skia";
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import { isThrowStyleAvailable } from "@/domain/chips/betMotion";
-import {
-  type BetAmountOption,
-  SELECTABLE_THROW_STYLES,
-  type StageModeId,
-  THROW_STYLE_LABELS,
-  type ThrowStyleId,
-} from "@/domain/chips/betMotion.data";
-import type { BetTierLook } from "./palette.data";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import type { BetAmountOption } from "@/domain/chips/betMotion.data";
+import { CUSTOM_BET_RANGE_LABEL } from "@/domain/chips/customBetInput";
 import { CASINO_THEME } from "./theme.data";
 
 interface RackChipPictureItem {
@@ -17,16 +10,17 @@ interface RackChipPictureItem {
 }
 
 interface BetDeckControlsProps {
-  readonly amount: number;
-  readonly mode: StageModeId;
-  readonly tierLook: BetTierLook;
+  readonly selectedPresetAmount: BetAmountOption | null;
   readonly stageWidth: number;
-  readonly isSlowDisabled: boolean;
   readonly rackPictures: readonly RackChipPictureItem[];
   readonly onSelectAmount: (amount: BetAmountOption) => void;
-  readonly onSelectStyle: (styleId: ThrowStyleId) => void;
-  readonly onReplayRandom: () => void;
-  readonly onSlowReplay: () => void;
+  readonly customAmountText: string;
+  readonly customAmountError: string | null;
+  readonly canApplyCustomAmount: boolean;
+  readonly onChangeCustomAmountText: (text: string) => void;
+  readonly onApplyCustomAmount: () => void;
+  readonly onBlurCustomAmount: () => void;
+  readonly confirmAmount: number | null;
   readonly confirmButtonLabel?: string;
   readonly isConfirmDisabled?: boolean;
   readonly onConfirmBet?: (amount: number) => void;
@@ -37,20 +31,32 @@ interface BetDeckControlsProps {
 
 const RACK_LOGICAL_WIDTH = 164;
 const RACK_LOGICAL_HEIGHT = 110;
-const TOP_ROW_STYLES = SELECTABLE_THROW_STYLES.slice(0, 4);
-const BOTTOM_ROW_STYLES = SELECTABLE_THROW_STYLES.slice(4);
+
+function resolveConfirmButtonLabel(
+  confirmButtonLabel: string | undefined,
+  confirmAmount: number | null,
+): string {
+  if (confirmButtonLabel) {
+    return confirmButtonLabel;
+  }
+  if (confirmAmount !== null) {
+    return `${confirmAmount.toLocaleString("en-US")} で BET確定`;
+  }
+  return "BET額を入力してください";
+}
 
 export function BetDeckControls({
-  amount,
-  mode,
-  tierLook,
+  selectedPresetAmount,
   stageWidth,
-  isSlowDisabled,
   rackPictures,
   onSelectAmount,
-  onSelectStyle,
-  onReplayRandom,
-  onSlowReplay,
+  customAmountText,
+  customAmountError,
+  canApplyCustomAmount,
+  onChangeCustomAmountText,
+  onApplyCustomAmount,
+  onBlurCustomAmount,
+  confirmAmount,
   confirmButtonLabel,
   isConfirmDisabled = false,
   onConfirmBet,
@@ -62,37 +68,14 @@ export function BetDeckControls({
   const rackCanvasWidth = Math.min(82, Math.max(20, rackItemWidth - 4));
   const rackCanvasHeight = Math.round((rackCanvasWidth * RACK_LOGICAL_HEIGHT) / RACK_LOGICAL_WIDTH);
   const rackScale = rackCanvasWidth / RACK_LOGICAL_WIDTH;
-
-  const renderStyleButton = (styleId: ThrowStyleId) => {
-    const available = isThrowStyleAvailable(amount, styleId);
-    const active = mode === styleId;
-    return (
-      <Pressable
-        key={styleId}
-        disabled={!available}
-        onPress={() => onSelectStyle(styleId)}
-        style={({ pressed }) => [
-          styles.takeButton,
-          active && styles.takeButtonActive,
-          !available && styles.takeButtonDisabled,
-          pressed && available && styles.buttonPressed,
-        ]}
-      >
-        <Text
-          numberOfLines={1}
-          style={[styles.takeButtonText, active && styles.takeButtonTextActive]}
-        >
-          {THROW_STYLE_LABELS[styleId]}
-        </Text>
-      </Pressable>
-    );
-  };
+  const confirmDisabled = isConfirmDisabled || confirmAmount === null;
+  const resolvedConfirmLabel = resolveConfirmButtonLabel(confirmButtonLabel, confirmAmount);
 
   return (
     <View style={styles.deck}>
       <View style={styles.rackRow}>
         {rackPictures.map(({ value, picture }) => {
-          const selected = value === amount;
+          const selected = selectedPresetAmount === value;
           return (
             <Pressable
               key={value}
@@ -124,56 +107,66 @@ export function BetDeckControls({
         })}
       </View>
 
-      <View style={styles.actionRow}>
-        <View style={styles.tierInfo}>
-          <Text style={[styles.tierRange, { color: tierLook.tint }]}>
-            {tierLook.rangeLabel}
-            {mode !== "opening" ? ` · ${THROW_STYLE_LABELS[mode]}` : ""}
-          </Text>
-          <Text style={styles.tierDetail}>{tierLook.moodLabel}</Text>
+      <View style={styles.customBetBlock}>
+        <View style={styles.customBetHeader}>
+          <Text style={styles.customBetLabel}>自由入力 BET</Text>
+          <Text style={styles.customBetHint}>{CUSTOM_BET_RANGE_LABEL}</Text>
         </View>
-
-        <View style={styles.replayControls}>
-          {!isSlowDisabled && (
-            <Pressable
-              onPress={onSlowReplay}
-              style={({ pressed }) => [styles.slowButton, pressed && styles.buttonPressed]}
-            >
-              <Text style={styles.slowButtonText}>スロー再生</Text>
-            </Pressable>
-          )}
+        <View style={styles.customInputRow}>
+          <TextInput
+            value={customAmountText}
+            onChangeText={onChangeCustomAmountText}
+            onSubmitEditing={onApplyCustomAmount}
+            onEndEditing={onBlurCustomAmount}
+            keyboardType="number-pad"
+            returnKeyType="done"
+            maxLength={12}
+            placeholder="金額を入力"
+            placeholderTextColor={CASINO_THEME.dimText}
+            accessibilityLabel="自由BET額を入力"
+            style={[styles.customInput, customAmountError !== null && styles.customInputError]}
+          />
           <Pressable
-            onPress={onReplayRandom}
-            style={({ pressed }) => [styles.replayButton, pressed && styles.buttonPressed]}
+            accessibilityRole="button"
+            accessibilityLabel="自由BET額を反映"
+            disabled={!canApplyCustomAmount}
+            onPress={onApplyCustomAmount}
+            style={({ pressed }) => [
+              styles.applyButton,
+              !canApplyCustomAmount && styles.applyButtonDisabled,
+              pressed && canApplyCustomAmount && styles.buttonPressed,
+            ]}
           >
-            <Text style={styles.replayIcon}>↻</Text>
-            <Text style={styles.replayButtonText}>ランダムに投げる</Text>
+            <Text
+              style={[
+                styles.applyButtonText,
+                !canApplyCustomAmount && styles.applyButtonTextDisabled,
+              ]}
+            >
+              反映
+            </Text>
           </Pressable>
         </View>
-      </View>
-
-      <View style={styles.takesGrid}>
-        <View style={styles.takesRow}>{TOP_ROW_STYLES.map(renderStyleButton)}</View>
-        <View style={styles.takesRow}>{BOTTOM_ROW_STYLES.map(renderStyleButton)}</View>
+        {customAmountError !== null && (
+          <Text style={styles.customErrorText}>{customAmountError}</Text>
+        )}
       </View>
 
       {onConfirmBet && (
         <View style={styles.confirmBlock}>
           <Pressable
-            disabled={isConfirmDisabled}
+            disabled={confirmDisabled}
             onPress={() => {
-              if (isConfirmDisabled) return;
-              onConfirmBet(amount);
+              if (confirmDisabled || confirmAmount === null) return;
+              onConfirmBet(confirmAmount);
             }}
             style={({ pressed }) => [
               styles.confirmButton,
-              isConfirmDisabled && styles.confirmButtonDisabled,
-              pressed && !isConfirmDisabled && styles.buttonPressed,
+              confirmDisabled && styles.confirmButtonDisabled,
+              pressed && !confirmDisabled && styles.buttonPressed,
             ]}
           >
-            <Text style={styles.confirmButtonText}>
-              {confirmButtonLabel ?? `${amount.toLocaleString("en-US")} で BET確定`}
-            </Text>
+            <Text style={styles.confirmButtonText}>{resolvedConfirmLabel}</Text>
           </Pressable>
           {onQuickStart && quickStartLabel && (
             <Pressable
@@ -257,100 +250,75 @@ const styles = StyleSheet.create({
     color: "#ffe6ae",
     fontWeight: "800",
   },
-  actionRow: {
+  customBetBlock: {
+    gap: 6,
+  },
+  customBetHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 8,
   },
-  tierInfo: {
-    flex: 1,
-    gap: 2,
-  },
-  tierRange: {
+  customBetLabel: {
+    color: CASINO_THEME.goldWarmText,
     fontSize: 12,
     fontWeight: "700",
     letterSpacing: 0.4,
   },
-  tierDetail: {
+  customBetHint: {
     color: CASINO_THEME.mutedText,
     fontSize: 11,
+    fontVariant: ["tabular-nums"],
   },
-  replayControls: {
+  customInputRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 8,
   },
-  slowButton: {
-    borderWidth: 1,
-    borderColor: "rgba(246, 215, 155, 0.28)",
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-    minHeight: 40,
-    justifyContent: "center",
-  },
-  slowButtonText: {
-    color: "#f2dcba",
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  replayButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 9,
-    minHeight: 40,
-    borderRadius: 10,
-    backgroundColor: "#2d171d",
-    borderWidth: 1,
-    borderColor: "rgba(219, 181, 126, 0.5)",
-  },
-  replayIcon: {
-    color: "#ffebbb",
-    fontSize: 16,
-    fontWeight: "600",
-  },
-  replayButtonText: {
-    color: "#ffebbb",
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  takesGrid: {
-    gap: 6,
-  },
-  takesRow: {
-    flexDirection: "row",
-    gap: 5,
-  },
-  takeButton: {
+  customInput: {
     flex: 1,
-    minHeight: 38,
-    borderRadius: 7,
-    backgroundColor: CASINO_THEME.takeSlotBg,
+    minHeight: 42,
+    backgroundColor: CASINO_THEME.cardDeepBg,
+    color: CASINO_THEME.ivoryText,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: "rgba(213, 225, 253, 0.12)",
+    borderColor: CASINO_THEME.goldBorder,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 16,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  customInputError: {
+    borderColor: CASINO_THEME.rubyDanger,
+  },
+  applyButton: {
+    minWidth: 68,
+    minHeight: 42,
+    paddingHorizontal: 14,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 4,
+    backgroundColor: CASINO_THEME.rackSlotSelectedBg,
+    borderWidth: 1,
+    borderColor: CASINO_THEME.goldBorderStrong,
   },
-  takeButtonActive: {
-    backgroundColor: CASINO_THEME.takeSlotSelectedBg,
-    borderColor: "#c09b5b",
+  applyButtonDisabled: {
+    backgroundColor: CASINO_THEME.cardDeepBg,
+    borderColor: CASINO_THEME.subtleBorder,
+    opacity: 0.48,
   },
-  takeButtonDisabled: {
-    opacity: 0.32,
+  applyButtonText: {
+    color: CASINO_THEME.goldWarmText,
+    fontSize: 13,
+    fontWeight: "800",
   },
-  takeButtonText: {
-    color: "#e1d5ce",
+  applyButtonTextDisabled: {
+    color: CASINO_THEME.mutedText,
+  },
+  customErrorText: {
+    color: CASINO_THEME.rubyDanger,
     fontSize: 11,
     fontWeight: "600",
-  },
-  takeButtonTextActive: {
-    color: "#ffe1a3",
-    fontWeight: "700",
   },
   confirmBlock: {
     gap: 8,

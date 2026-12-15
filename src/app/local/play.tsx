@@ -90,7 +90,11 @@ export default function LocalPlayScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+      >
         <View style={styles.topBar}>
           <View style={styles.topInfo}>
             <Text style={styles.meta}>
