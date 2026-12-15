@@ -1,0 +1,97 @@
+# オンデマンド型 iOS シミュレーター検証（GitHub Actions + Maestro）
+
+クラウド上の各 AI セッション（Antigravity Remote / Codex Cloud / Claude Code Cloud）から、必要な時だけ並列・独立に iOS シミュレーター上で実画面検証を実行するための基盤です。
+
+- 通常の小さな PR では起動しません（オンデマンド専用）。
+- `ci.yml`・`auto-merge.yml` の必須チェックには含まれず、Auto Merge をブロックしません。
+- マージ前に iOS 検証の完了を待ちたい場合は、PR を Draft のまま検証してから Ready for review にするか、`gh workflow run` で手動起動してください。
+- Apple 有料アカウント不要の Simulator 向け Debug `.app` をビルドして `actions/cache` に保存し、ネイティブ構成（iOS `@expo/fingerprint`）が変わらない実行では再ビルドをスキップして最新 JS バンドルを Metro 経由で読み込みます。
+
+---
+
+## 1. 起動方法（3 パターン）
+
+### A. `gh workflow run` で手動起動（推奨：任意ブランチ・任意フロー）
+
+```bash
+gh workflow run ios-simulator-verify.yml \
+  -R Keita-0025/pinzoro-lab \
+  --ref <branch-name> \
+  -f flow=.maestro/smoke.yaml \
+  -f pr_number=<PR番号>
+```
+
+| 入力パラメータ      | 既定値                | 説明                                                                                 |
+| ------------------- | --------------------- | ------------------------------------------------------------------------------------ |
+| `flow`              | `.maestro/smoke.yaml` | 実行する Maestro フローファイル（リポジトリ相対パス）                                |
+| `pr_number`         | `""`                  | 結果コメントを投稿・更新する PR 番号（任意・数字のみ）                               |
+| `force_rebuild_app` | `false`               | `true` にするとキャッシュを無視して Debug `.app` を強制再ビルド                      |
+| `ios_simulator`     | `""`                  | 使用する iOS シミュレーター機種名（空なら最新ランタイムの `iPhone 16` 等を自動選択） |
+
+### B. PR に `verify:ios` ラベルを付与
+
+- PR に `verify:ios` ラベルを付けると起動します（`labeled`）。
+- `verify:ios` ラベルが付いた状態で追加 push すると再実行されます（`synchronize`）。
+- 他のラベルを付けただけでは起動しません。
+
+### C. PR 本文に `[verify:ios]` を含める
+
+- PR 本文に `[verify:ios]` を含めて作成・push（`opened` / `synchronize`）するか、本文編集で初めて `[verify:ios]` を追記（`edited`）すると起動します。
+- すでに `[verify:ios]` が含まれている PR の本文追記（CodeRabbit サマリー更新など）やタイトル変更では再発火しません。
+- 不要になったら本文から `[verify:ios]` を外すだけで以後の push では起動しなくなります。
+
+---
+
+## 2. 並列実行の扱い
+
+- `pull_request` トリガーはジョブ単位で PR 番号ごとにグルーピングし、同一 PR への連続 push のみ古い実行をキャンセルします（スキップ対象イベントで実行中の検証がキャンセルされることはありません）。
+- `workflow_dispatch` は `ref` と `flow` 単位で分離され、別ブランチや別セッションの実行を互いにキャンセルしません。
+
+---
+
+## 3. 結果と Artifact（スクショ・録画・ログ）の確認方法
+
+実行完了後、以下から結果を確認できます：
+
+1. **PR コメント**：`pull_request` 実行または `pr_number` 指定時は、対象 PR に結果テーブル（合否・キャッシュ状況・所要時間・Artifact 名）が投稿されます。再実行時は既存コメントを上書き更新します。
+2. **GitHub Actions Summary**：実行ページの Summary にも同じサマリーが出力されます。
+3. **Artifact ダウンロード**：
+
+```bash
+gh run list -R Keita-0025/pinzoro-lab -w ios-simulator-verify.yml --limit 5
+gh run download <RUN_ID> -R Keita-0025/pinzoro-lab -n ios-simulator-verify-<RUN_ID>-<ATTEMPT> -D /tmp/ios-sim-artifacts
+```
+
+Artifact の構成：
+
+- `screenshots/*.png`：Maestro の `takeScreenshot` で撮影した各画面＋終了時スナップショット（`99-final-state.png`）
+- `recording.mp4`：`xcrun simctl io <UDID> recordVideo` による H.264 画面録画
+- `logs/metro.log`：Metro バンドラーログ
+- `logs/maestro.log`・`logs/maestro-debug/`：Maestro 実行ログ・デバッグ出力
+- `logs/prebuild.log`・`logs/xcodebuild.log`：キャッシュミス時／強制再ビルド時のビルドログ
+
+### PR 証跡の扱い
+
+- スクショ・録画・ログはリポジトリ外（`$RUNNER_TEMP`）で生成され、GitHub Actions Artifact に保存されます。**リポジトリの PR 差分には絶対にコミットしないでください。**
+- PR 本文・コメントへ画像や動画を添付する場合は、共通 PR 証跡ルール（`Keita-0025/agents` の `shared/cloud/PR-EVIDENCE.md`）に従い、`gh pr comment --attach` または受け渡し口経由で添付します。
+
+---
+
+## 4. 新しい Maestro フローの追加方法
+
+1. `.maestro/<name>.yaml` を追加します（`appId: com.ku74n1.pinzorolab`）。
+2. `takeScreenshot` にはディレクトリを含めないベース名（例：`01-home`）を指定すると、ワークフロー側が自動的に Artifact の `screenshots/` 配下へ保存します。
+3. 起動直後は `StartScreenOverlay` が表示されるため、`.*(サロンへ入る|ENTER THE SALON).*` をタップしてホーム画面へ遷移させてください。
+4. `gh workflow run ios-simulator-verify.yml --ref <branch> -f flow=.maestro/<name>.yaml` で単独実行できます。
+
+---
+
+## 5. キャッシュ仕様と制限事項
+
+- **キャッシュキー**：`runner.os`・アーキテクチャ・Xcode バージョン/ビルド番号・iOS Simulator SDK バージョン・iOS `@expo/fingerprint` をベースに、ビルドごとに一意なキーで保存し、同一構成の最新キャッシュを優先復元します。
+- **JS のみの変更**：キャッシュヒットして `expo prebuild` / `xcodebuild` をスキップし、Metro から対象ブランチの最新 JS バンドルを読み込みます。
+- **ネイティブ変更時**：iOS `@expo/fingerprint` が変わるため自動的に再ビルド・新キーで保存されます。`force_rebuild_app: true` で強制再ビルドした場合も新しいキャッシュが保存されます。
+- **制限事項**：
+  - Simulator 向け Debug ビルドのため、実機専用機能（カメラ撮影、実機 Haptics、Push 通知、App Store 課金・署名検証）は検証対象外です。
+  - セキュリティ保護のため、Fork からの `pull_request` では実行されません。
+  - `recording.mp4` やスクショは Artifact の保持期間（14 日間）で自動削除されます。

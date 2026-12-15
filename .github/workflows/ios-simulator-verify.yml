@@ -1,0 +1,601 @@
+name: iOS Simulator Verify
+
+on:
+  workflow_dispatch:
+    inputs:
+      flow:
+        description: "実行する Maestro フローファイル（リポジトリ相対パス）"
+        required: false
+        default: ".maestro/smoke.yaml"
+        type: string
+      pr_number:
+        description: "結果コメントを投稿する PR 番号（任意・数字のみ）"
+        required: false
+        default: ""
+        type: string
+      force_rebuild_app:
+        description: "キャッシュを無視して Debug .app を強制再ビルドする"
+        required: false
+        default: false
+        type: boolean
+      ios_simulator:
+        description: "使用する iOS シミュレーター機種名（空なら最新の iPhone を自動選択）"
+        required: false
+        default: ""
+        type: string
+  pull_request:
+    types: [opened, edited, synchronize, labeled]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  MAESTRO_VERSION: "2.14.0"
+
+jobs:
+  verify-ios:
+    name: iOS Simulator Verify
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (
+        github.event_name == 'pull_request'
+        && github.event.pull_request.head.repo.full_name == github.repository
+        && (
+          (github.event.action == 'labeled' && github.event.label.name == 'verify:ios')
+          || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'verify:ios'))
+          || (
+            (github.event.action == 'opened' || github.event.action == 'synchronize')
+            && contains(github.event.pull_request.body || '', '[verify:ios]')
+          )
+          || (
+            github.event.action == 'edited'
+            && github.event.changes.body != null
+            && !contains(github.event.changes.body.from || '', '[verify:ios]')
+            && contains(github.event.pull_request.body || '', '[verify:ios]')
+          )
+        )
+      )
+    concurrency:
+      group: >-
+        ios-simulator-verify-${{
+          github.event_name == 'pull_request'
+          && format('pr-{0}', github.event.pull_request.number)
+          || format('dispatch-{0}-{1}', github.ref, inputs.flow || '.maestro/smoke.yaml')
+        }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Initialize timing and validate inputs
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_FLOW: ${{ inputs.flow }}
+          INPUT_PR_NUMBER: ${{ inputs.pr_number }}
+          INPUT_FORCE_REBUILD: ${{ inputs.force_rebuild_app }}
+          INPUT_IOS_SIMULATOR: ${{ inputs.ios_simulator }}
+          EVENT_PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_PR_SHA: ${{ github.event.pull_request.head.sha }}
+          GITHUB_SHA_VAL: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          STARTED_AT=$(date +%s)
+          FLOW_PATH="${INPUT_FLOW:-.maestro/smoke.yaml}"
+
+          python3 - "$FLOW_PATH" "$INPUT_IOS_SIMULATOR" <<'PY'
+          import re, sys
+          flow, sim = sys.argv[1], sys.argv[2]
+          if any(ord(c) < 32 or ord(c) == 127 for c in flow):
+              sys.exit("flow contains control characters or newlines")
+          if not re.fullmatch(r"[A-Za-z0-9._/-]+\.ya?ml", flow) or flow.startswith("/") or ".." in flow.split("/"):
+              sys.exit(f"invalid flow path: {flow}")
+          if any(ord(c) < 32 or ord(c) == 127 for c in sim):
+              sys.exit("ios_simulator contains control characters or newlines")
+          PY
+
+          PR_NUMBER=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            PR_NUMBER="$EVENT_PR_NUMBER"
+          elif [ -n "$INPUT_PR_NUMBER" ]; then
+            if ! printf '%s' "$INPUT_PR_NUMBER" | grep -Eq '^[0-9]+$'; then
+              echo "::error::Invalid pr_number: ${INPUT_PR_NUMBER}" >&2
+              exit 1
+            fi
+            PR_NUMBER="$INPUT_PR_NUMBER"
+          fi
+
+          FORCE_REBUILD="false"
+          if [ "$INPUT_FORCE_REBUILD" = "true" ]; then
+            FORCE_REBUILD="true"
+          fi
+
+          TARGET_SHA="${EVENT_PR_SHA:-$GITHUB_SHA_VAL}"
+          ARTIFACTS_DIR="${RUNNER_TEMP}/ios-sim-verify-artifacts"
+          APP_CACHE_DIR="${RUNNER_TEMP}/ios-sim-app-cache"
+          mkdir -p "${ARTIFACTS_DIR}/screenshots" "${ARTIFACTS_DIR}/logs" "${APP_CACHE_DIR}"
+
+          {
+            echo "started_at=${STARTED_AT}"
+            echo "flow_path=${FLOW_PATH}"
+            echo "pr_number=${PR_NUMBER}"
+            echo "force_rebuild=${FORCE_REBUILD}"
+            echo "ios_simulator=${INPUT_IOS_SIMULATOR}"
+            echo "target_sha=${TARGET_SHA}"
+            echo "artifacts_dir=${ARTIFACTS_DIR}"
+            echo "app_cache_dir=${APP_CACHE_DIR}"
+            echo "artifact_name=ios-simulator-verify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Verify requested Maestro flow exists inside workspace
+        env:
+          FLOW_PATH: ${{ steps.meta.outputs.flow_path }}
+        run: |
+          set -euo pipefail
+          python3 - "$GITHUB_WORKSPACE" "$FLOW_PATH" <<'PY'
+          import os, sys
+          workspace = os.path.realpath(sys.argv[1])
+          target = os.path.realpath(os.path.join(workspace, sys.argv[2]))
+          if os.path.commonpath([workspace, target]) != workspace:
+              sys.exit(f"flow path escapes workspace: {sys.argv[2]}")
+          if not os.path.isfile(target):
+              sys.exit(f"Maestro flow file not found: {sys.argv[2]}")
+          PY
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Setup Java for Maestro
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Compute iOS fingerprint and Xcode cache key
+        id: cache_key
+        run: |
+          set -euo pipefail
+
+          IOS_FP=$(node -e 'require("@expo/fingerprint").createFingerprintAsync(process.cwd(), { platforms: ["ios"], ignorePaths: ["android/**/*", "ios/**/*"] }).then((r) => console.log(r.hash))')
+          if ! printf '%s' "$IOS_FP" | grep -Eq '^[0-9a-zA-Z_-]+$'; then
+            echo "::error::Invalid iOS fingerprint hash: ${IOS_FP}" >&2
+            exit 1
+          fi
+
+          XCODE_VERSION=$(xcodebuild -version | awk 'NR==1 {print $2}')
+          XCODE_BUILD=$(xcodebuild -version | awk 'NR==2 {print $3}')
+          IOS_SDK=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          RUNNER_ARCH=$(uname -m)
+          BUNDLE_ID=$(node -e 'const cfg = require("./app.json"); console.log(cfg.expo?.ios?.bundleIdentifier ?? "")')
+
+          if [ -z "$BUNDLE_ID" ]; then
+            echo "::error::expo.ios.bundleIdentifier is missing in app.json" >&2
+            exit 1
+          fi
+
+          BASE_KEY="ios-sim-debug-app-v1-${RUNNER_OS}-${RUNNER_ARCH}-xcode-${XCODE_VERSION}-${XCODE_BUILD}-sdk-${IOS_SDK}-fp-${IOS_FP}"
+
+          {
+            echo "ios_fingerprint=${IOS_FP}"
+            echo "xcode_version=${XCODE_VERSION} (${XCODE_BUILD})"
+            echo "ios_sdk=${IOS_SDK}"
+            echo "runner_arch=${RUNNER_ARCH}"
+            echo "bundle_id=${BUNDLE_ID}"
+            echo "base_key=${BASE_KEY}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Cache base key: ${BASE_KEY}"
+
+      - name: Restore cached Simulator Debug .app
+        id: app_cache
+        if: steps.meta.outputs.force_rebuild != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.meta.outputs.app_cache_dir }}
+          key: ${{ steps.cache_key.outputs.base_key }}-
+          restore-keys: |
+            ${{ steps.cache_key.outputs.base_key }}-
+
+      - name: Build Simulator Debug .app
+        id: build_app
+        if: steps.meta.outputs.force_rebuild == 'true' || steps.app_cache.outputs.cache-matched-key == ''
+        env:
+          APP_CACHE_DIR: ${{ steps.meta.outputs.app_cache_dir }}
+          ARTIFACTS_DIR: ${{ steps.meta.outputs.artifacts_dir }}
+          RUNNER_ARCH: ${{ steps.cache_key.outputs.runner_arch }}
+        run: |
+          set -euo pipefail
+
+          BUILD_START=$(date +%s)
+          BUILD_LOG="${ARTIFACTS_DIR}/logs/xcodebuild.log"
+
+          CI=1 npx expo prebuild --platform ios --clean --non-interactive 2>&1 | tee "${ARTIFACTS_DIR}/logs/prebuild.log"
+
+          WORKSPACE_PATH=$(find ios -maxdepth 1 -name '*.xcworkspace' | head -n 1)
+          if [ -z "$WORKSPACE_PATH" ]; then
+            echo "::error::No .xcworkspace found in ios/ after expo prebuild" >&2
+            exit 1
+          fi
+
+          SCHEME=$(basename "$WORKSPACE_PATH" .xcworkspace)
+          DERIVED_DATA="${RUNNER_TEMP}/ios-derived-data"
+          rm -rf "$DERIVED_DATA"
+
+          xcodebuild \
+            -workspace "$WORKSPACE_PATH" \
+            -scheme "$SCHEME" \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath "$DERIVED_DATA" \
+            ARCHS="$RUNNER_ARCH" \
+            ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="-" \
+            DEVELOPMENT_TEAM="" \
+            build 2>&1 | tee "$BUILD_LOG"
+
+          BUILT_APP=$(find "${DERIVED_DATA}/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' | head -n 1)
+          if [ -z "$BUILT_APP" ] || [ ! -d "$BUILT_APP" ]; then
+            echo "::error::Built .app bundle not found in ${DERIVED_DATA}/Build/Products/Debug-iphonesimulator" >&2
+            exit 1
+          fi
+
+          rm -rf "${APP_CACHE_DIR:?}/app.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$BUILT_APP" "${APP_CACHE_DIR}/app.zip"
+
+          BUILD_END=$(date +%s)
+          {
+            echo "duration_sec=$((BUILD_END - BUILD_START))"
+            echo "scheme=${SCHEME}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Save Simulator Debug .app cache
+        if: steps.build_app.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.meta.outputs.app_cache_dir }}
+          key: ${{ steps.cache_key.outputs.base_key }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Unpack Simulator Debug .app
+        id: unpack_app
+        env:
+          APP_CACHE_DIR: ${{ steps.meta.outputs.app_cache_dir }}
+        run: |
+          set -euo pipefail
+
+          if [ ! -f "${APP_CACHE_DIR}/app.zip" ]; then
+            echo "::error::Expected Simulator app archive missing: ${APP_CACHE_DIR}/app.zip" >&2
+            exit 1
+          fi
+
+          APP_EXTRACT_DIR="${RUNNER_TEMP}/ios-sim-app-extracted"
+          rm -rf "$APP_EXTRACT_DIR"
+          mkdir -p "$APP_EXTRACT_DIR"
+          ditto -x -k "${APP_CACHE_DIR}/app.zip" "$APP_EXTRACT_DIR"
+
+          APP_PATH=$(find "$APP_EXTRACT_DIR" -maxdepth 1 -name '*.app' | head -n 1)
+          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+            echo "::error::Failed to locate extracted .app bundle in ${APP_EXTRACT_DIR}" >&2
+            exit 1
+          fi
+
+          echo "app_path=${APP_PATH}" >> "$GITHUB_OUTPUT"
+          echo "Using Simulator app: ${APP_PATH}"
+
+      - name: Cache Maestro CLI
+        id: maestro_cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.maestro
+          key: maestro-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.MAESTRO_VERSION }}
+
+      - name: Install Maestro CLI
+        id: maestro_setup
+        env:
+          MAESTRO_CLI_NO_ANALYTICS: "1"
+          MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: "true"
+        run: |
+          set -euo pipefail
+          if [ ! -x "${HOME}/.maestro/bin/maestro" ]; then
+            curl -fsSL "https://get.maestro.mobile.dev" | bash
+          fi
+          echo "${HOME}/.maestro/bin" >> "$GITHUB_PATH"
+          export PATH="${HOME}/.maestro/bin:${PATH}"
+          MAESTRO_VER=$(maestro --version | tail -n 1)
+          echo "version=${MAESTRO_VER}" >> "$GITHUB_OUTPUT"
+          echo "Maestro version: ${MAESTRO_VER}"
+
+      - name: Boot iOS Simulator
+        id: simulator
+        env:
+          REQUESTED_SIM: ${{ steps.meta.outputs.ios_simulator }}
+        run: |
+          set -euo pipefail
+
+          DEVICES_JSON=$(xcrun simctl list devices available --json)
+          SELECTED=$(printf '%s' "$DEVICES_JSON" | jq -r --arg req "$REQUESTED_SIM" '
+            [
+              .devices
+              | to_entries[]
+              | select(.key | startswith("com.apple.CoreSimulator.SimRuntime.iOS-"))
+              | .key as $runtime
+              | ($runtime | sub("^com\\.apple\\.CoreSimulator\\.SimRuntime\\.iOS-"; "") | split("-") | map(tonumber? // 0)) as $ver
+              | .value[]
+              | select(.isAvailable == true)
+              | { runtime: $runtime, ver: $ver, name: .name, udid: .udid }
+            ] as $all
+            | ($all | map(select(.name | startswith("iPhone")))) as $iphones
+            | if ($req | length) > 0 then
+                ($all | map(select(.name == $req)) | sort_by(.ver) | reverse | first)
+              else
+                (
+                  ($iphones | map(select(.name == "iPhone 16")) | sort_by(.ver) | reverse | first)
+                  // ($iphones | map(select(.name == "iPhone 16 Pro")) | sort_by(.ver) | reverse | first)
+                  // ($iphones | map(select(.name == "iPhone 15")) | sort_by(.ver) | reverse | first)
+                  // ($iphones | sort_by(.ver) | reverse | first)
+                )
+              end
+            | if . == null then "" else "\(.udid)\t\(.name)\t\(.runtime)" end
+          ')
+
+          if [ -z "$SELECTED" ]; then
+            echo "::error::No matching available iOS Simulator found (requested: '${REQUESTED_SIM}')" >&2
+            xcrun simctl list devices available >&2
+            exit 1
+          fi
+
+          UDID=$(printf '%s' "$SELECTED" | awk -F '\t' '{print $1}')
+          SIM_NAME=$(printf '%s' "$SELECTED" | awk -F '\t' '{print $2}')
+          SIM_RUNTIME=$(printf '%s' "$SELECTED" | awk -F '\t' '{print $3}')
+
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+
+          {
+            echo "udid=${UDID}"
+            echo "name=${SIM_NAME}"
+            echo "runtime=${SIM_RUNTIME}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Booted Simulator: ${SIM_NAME} (${UDID}, ${SIM_RUNTIME})"
+
+      - name: Run Metro, record screen, and execute Maestro flow
+        id: run_verify
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+          APP_PATH: ${{ steps.unpack_app.outputs.app_path }}
+          BUNDLE_ID: ${{ steps.cache_key.outputs.bundle_id }}
+          FLOW_PATH: ${{ steps.meta.outputs.flow_path }}
+          ARTIFACTS_DIR: ${{ steps.meta.outputs.artifacts_dir }}
+          MAESTRO_CLI_NO_ANALYTICS: "1"
+          MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: "true"
+        run: |
+          set -euo pipefail
+
+          VERIFY_START=$(date +%s)
+          METRO_LOG="${ARTIFACTS_DIR}/logs/metro.log"
+          MAESTRO_LOG="${ARTIFACTS_DIR}/logs/maestro.log"
+          RECORD_LOG="${ARTIFACTS_DIR}/logs/record-video.log"
+          RECORD_FILE="${ARTIFACTS_DIR}/recording.mp4"
+
+          METRO_PID=""
+          RECORD_PID=""
+
+          # shellcheck disable=SC2317
+          cleanup() {
+            if [ -n "$RECORD_PID" ] && kill -0 "$RECORD_PID" 2>/dev/null; then
+              # simctl recordVideo requires SIGINT to flush the MP4 moov atom cleanly.
+              kill -INT "$RECORD_PID" 2>/dev/null || true
+              for _ in $(seq 1 20); do
+                if ! kill -0 "$RECORD_PID" 2>/dev/null; then
+                  break
+                fi
+                sleep 0.5
+              done
+              kill -TERM "$RECORD_PID" 2>/dev/null || true
+              wait "$RECORD_PID" 2>/dev/null || true
+            fi
+            if [ -n "$METRO_PID" ] && kill -0 "$METRO_PID" 2>/dev/null; then
+              pkill -TERM -P "$METRO_PID" 2>/dev/null || true
+              kill -TERM "$METRO_PID" 2>/dev/null || true
+              wait "$METRO_PID" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
+          xcrun simctl uninstall "$UDID" "$BUNDLE_ID" 2>/dev/null || true
+          xcrun simctl install "$UDID" "$APP_PATH"
+
+          CI=1 npx expo start --localhost --port 8081 --clear >"$METRO_LOG" 2>&1 &
+          METRO_PID=$!
+
+          METRO_READY=false
+          for _ in $(seq 1 60); do
+            if ! kill -0 "$METRO_PID" 2>/dev/null; then
+              echo "::error::Metro exited unexpectedly before becoming ready" >&2
+              tail -n 80 "$METRO_LOG" >&2 || true
+              exit 1
+            fi
+            if curl -sf http://127.0.0.1:8081/status | grep -q "packager-status:running"; then
+              METRO_READY=true
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$METRO_READY" != "true" ]; then
+            echo "::error::Timed out waiting for Metro bundler on port 8081" >&2
+            tail -n 80 "$METRO_LOG" >&2 || true
+            exit 1
+          fi
+
+          # Warm up the initial Metro JS bundle before recording so Maestro sees fast startup.
+          xcrun simctl launch "$UDID" "$BUNDLE_ID" >/dev/null
+          for _ in $(seq 1 90); do
+            if ! kill -0 "$METRO_PID" 2>/dev/null; then
+              echo "::error::Metro exited during initial JS bundle warm-up" >&2
+              tail -n 80 "$METRO_LOG" >&2 || true
+              exit 1
+            fi
+            if grep -Eq "Bundling failed|Unable to resolve module" "$METRO_LOG" 2>/dev/null; then
+              echo "::error::Metro failed to bundle JS during warm-up" >&2
+              tail -n 80 "$METRO_LOG" >&2 || true
+              exit 1
+            fi
+            if grep -Eq "iOS Bundled|Bundled [0-9]+ms" "$METRO_LOG" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          sleep 2
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
+
+          # Restore SIGINT to SIG_DFL because non-interactive bash starts '&' children with SIG_IGN.
+          SIMCTL_BIN=$(xcrun --find simctl)
+          python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
+            "$SIMCTL_BIN" io "$UDID" recordVideo --codec=h264 --force "$RECORD_FILE" \
+            >"$RECORD_LOG" 2>&1 &
+          RECORD_PID=$!
+          sleep 1
+
+          set +e
+          (
+            cd "${ARTIFACTS_DIR}/screenshots" || exit 1
+            maestro --device "$UDID" test \
+              --debug-output "${ARTIFACTS_DIR}/logs/maestro-debug" \
+              "${GITHUB_WORKSPACE}/${FLOW_PATH}"
+          ) 2>&1 | tee "$MAESTRO_LOG"
+          MAESTRO_EXIT=${PIPESTATUS[0]}
+          set -e
+
+          xcrun simctl io "$UDID" screenshot "${ARTIFACTS_DIR}/screenshots/99-final-state.png" 2>/dev/null || true
+
+          VERIFY_END=$(date +%s)
+          echo "duration_sec=$((VERIFY_END - VERIFY_START))" >> "$GITHUB_OUTPUT"
+          echo "maestro_exit=${MAESTRO_EXIT}" >> "$GITHUB_OUTPUT"
+
+          exit "$MAESTRO_EXIT"
+
+      - name: Upload verification artifacts
+        if: ${{ !cancelled() && steps.meta.outputs.artifacts_dir != '' && steps.meta.outputs.artifact_name != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.artifact_name }}
+          path: ${{ steps.meta.outputs.artifacts_dir }}
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Write job summary and post PR comment
+        if: ${{ !cancelled() && steps.meta.outputs.artifacts_dir != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.meta.outputs.pr_number }}
+          FLOW_PATH: ${{ steps.meta.outputs.flow_path }}
+          TARGET_SHA: ${{ steps.meta.outputs.target_sha }}
+          FORCE_REBUILD: ${{ steps.meta.outputs.force_rebuild }}
+          CACHE_MATCHED_KEY: ${{ steps.app_cache.outputs.cache-matched-key }}
+          IOS_FP: ${{ steps.cache_key.outputs.ios_fingerprint }}
+          XCODE_VERSION: ${{ steps.cache_key.outputs.xcode_version }}
+          SIM_NAME: ${{ steps.simulator.outputs.name }}
+          STARTED_AT: ${{ steps.meta.outputs.started_at }}
+          BUILD_DURATION: ${{ steps.build_app.outputs.duration_sec }}
+          VERIFY_DURATION: ${{ steps.run_verify.outputs.duration_sec }}
+          RUN_OUTCOME: ${{ steps.run_verify.outcome }}
+          BUILD_OUTCOME: ${{ steps.build_app.outcome }}
+          ARTIFACT_NAME: ${{ steps.meta.outputs.artifact_name }}
+          ARTIFACTS_DIR: ${{ steps.meta.outputs.artifacts_dir }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          NOW_TS=$(date +%s)
+          TOTAL_SEC=$((NOW_TS - ${STARTED_AT:-$NOW_TS}))
+
+          if [ "$RUN_OUTCOME" = "success" ]; then
+            STATUS_ICON="✅"
+            STATUS_TEXT="PASS"
+          else
+            STATUS_ICON="❌"
+            STATUS_TEXT="FAIL"
+          fi
+
+          if [ "$FORCE_REBUILD" = "true" ]; then
+            if [ "$BUILD_OUTCOME" = "success" ]; then
+              CACHE_STATUS="FORCED_REBUILD (built & saved new .app)"
+            elif [ "$BUILD_OUTCOME" = "failure" ]; then
+              CACHE_STATUS="FORCED_REBUILD (build failed)"
+            else
+              CACHE_STATUS="FORCED_REBUILD (not built)"
+            fi
+          elif [ -n "$CACHE_MATCHED_KEY" ]; then
+            CACHE_STATUS="HIT (reused cached .app)"
+          elif [ "$BUILD_OUTCOME" = "success" ]; then
+            CACHE_STATUS="MISS (built new .app)"
+          elif [ "$BUILD_OUTCOME" = "failure" ]; then
+            CACHE_STATUS="MISS (build failed)"
+          else
+            CACHE_STATUS="MISS (not built)"
+          fi
+
+          SCREENSHOT_LIST=$(find "${ARTIFACTS_DIR}/screenshots" -maxdepth 1 -name '*.png' -exec basename {} \; 2>/dev/null | sort | paste -sd ', ' - || true)
+          RECORDING_SIZE="N/A"
+          if [ -f "${ARTIFACTS_DIR}/recording.mp4" ]; then
+            RECORDING_SIZE=$(du -h "${ARTIFACTS_DIR}/recording.mp4" | awk '{print $1}')
+          fi
+
+          SUMMARY_MD=$(cat <<EOF
+          <!-- ios-simulator-verify-comment -->
+          ### ${STATUS_ICON} iOS Simulator Verify: ${STATUS_TEXT}
+
+          | Item | Value |
+          |---|---|
+          | Flow | \`${FLOW_PATH}\` |
+          | Commit | \`${TARGET_SHA}\` |
+          | Simulator | \`${SIM_NAME:-N/A}\` |
+          | App Cache | \`${CACHE_STATUS}\` |
+          | iOS Fingerprint | \`${IOS_FP:-N/A}\` |
+          | Xcode | \`${XCODE_VERSION:-N/A}\` |
+          | Build / Verify / Total | \`${BUILD_DURATION:-0}s\` / \`${VERIFY_DURATION:-0}s\` / \`${TOTAL_SEC}s\` |
+          | Screenshots | \`${SCREENSHOT_LIST:-none}\` |
+          | Recording (MP4) | \`${RECORDING_SIZE}\` |
+          | Workflow Run | [Run #${RUN_ID}](${RUN_URL}) |
+          | Artifact | \`${ARTIFACT_NAME}\` |
+
+          Artifact ダウンロード:
+          \`\`\`bash
+          gh run download ${RUN_ID} -R ${REPO} -n ${ARTIFACT_NAME}
+          \`\`\`
+          EOF
+          )
+
+          printf '%s\n' "$SUMMARY_MD" >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -n "$PR_NUMBER" ]; then
+            EXISTING_ID=$(gh api "repos/${REPO}/issues/${PR_NUMBER}/comments" --paginate \
+              --jq '.[] | select(.user.login == "github-actions[bot]" and ((.body // "") | contains("<!-- ios-simulator-verify-comment -->"))) | .id' \
+              | head -n 1 || true)
+            if [ -n "$EXISTING_ID" ]; then
+              gh api -X PATCH "repos/${REPO}/issues/comments/${EXISTING_ID}" -f body="$SUMMARY_MD" >/dev/null
+            else
+              gh pr comment "$PR_NUMBER" -R "$REPO" --body "$SUMMARY_MD" >/dev/null
+            fi
+          fi
