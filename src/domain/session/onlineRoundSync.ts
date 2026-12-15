@@ -458,11 +458,11 @@ export type ApplyOnlineRoundStartEventResult =
       readonly clearTracked: boolean;
     };
 
-function matchesActiveTrackedRoundForEvent(
+function matchesCurrentTrackedRoundForEvent(
   currentTracked: TrackedActiveRound | null,
   event: PendingOnlineRoundStart,
 ): boolean {
-  if (!currentTracked || currentTracked.round.state.phase === "SETTLED") {
+  if (!currentTracked) {
     return false;
   }
   const expectedGame: GameType =
@@ -479,6 +479,72 @@ function matchesActiveTrackedRoundForEvent(
     childIds.length === event.childIds.length &&
     childIds.every((childId, index) => childId === event.childIds?.[index])
   );
+}
+
+function hasEnoughBlackjackDeckCards(
+  event: PendingOnlineRoundStart,
+  childCount: number | null,
+): boolean {
+  if (event.type !== "BLACKJACK_ROUND_STARTED") {
+    return true;
+  }
+  const requiredCards = childCount !== null ? (childCount + 1) * 2 : 4;
+  return event.deck.length >= Math.max(4, requiredCards);
+}
+
+function hasDistinctLineupMembers(parentId: string, childIds: readonly string[]): boolean {
+  if (childIds.length === 0) {
+    return false;
+  }
+  const seen = new Set<string>();
+  for (const childId of childIds) {
+    if (childId === parentId || seen.has(childId)) {
+      return false;
+    }
+    seen.add(childId);
+  }
+  return true;
+}
+
+function canEventRecoverAfterSnapshotRefresh(
+  event: PendingOnlineRoundStart,
+  snapshot: OnlineRoundSnapshotSyncInput,
+): boolean {
+  if (event.baseBet !== undefined && !isPositiveInt(event.baseBet)) {
+    return false;
+  }
+  if (!event.parentId || !event.childIds) {
+    const persistedChildCount =
+      snapshot.persistedLineup &&
+      snapshot.persistedLineup.roundNo === event.roundNo &&
+      snapshot.persistedLineup.gameType === "blackjack"
+        ? snapshot.persistedLineup.childIds.length
+        : null;
+    return hasEnoughBlackjackDeckCards(event, persistedChildCount);
+  }
+  if (
+    !hasDistinctLineupMembers(event.parentId, event.childIds) ||
+    !hasEnoughBlackjackDeckCards(event, event.childIds.length)
+  ) {
+    return false;
+  }
+  const knownIds = new Set(snapshot.participants.map((participant) => participant.id));
+  return !knownIds.has(event.parentId) || event.childIds.some((childId) => !knownIds.has(childId));
+}
+
+function deferIfNotSuperseded(
+  event: PendingOnlineRoundStart,
+  currentPending: PendingOnlineRoundStart | null | undefined,
+  clearTracked: boolean,
+): ApplyOnlineRoundStartEventResult {
+  if (currentPending && currentPending.roundNo >= event.roundNo) {
+    return { action: "ignore" };
+  }
+  return {
+    action: "defer",
+    pending: event,
+    clearTracked,
+  };
 }
 
 function resolvePendingOnlineRoundStart(
@@ -505,10 +571,11 @@ export function applyOnlineRoundStartEvent(input: {
   readonly currentTracked: TrackedActiveRound | null;
   readonly snapshot: OnlineRoundSnapshotSyncInput | null;
   readonly event: PendingOnlineRoundStart;
+  readonly currentPending?: PendingOnlineRoundStart | null;
 }): ApplyOnlineRoundStartEventResult {
-  const { currentTracked, snapshot, event } = input;
+  const { currentTracked, snapshot, event, currentPending } = input;
   if (snapshot === null) {
-    return { action: "defer", pending: event, clearTracked: false };
+    return deferIfNotSuperseded(event, currentPending, false);
   }
   if (snapshot.roundCount >= event.roundNo) {
     return { action: "ignore" };
@@ -516,7 +583,10 @@ export function applyOnlineRoundStartEvent(input: {
   if (currentTracked && currentTracked.roundNo > event.roundNo) {
     return { action: "ignore" };
   }
-  if (matchesActiveTrackedRoundForEvent(currentTracked, event)) {
+  if (currentPending && currentPending.roundNo > event.roundNo) {
+    return { action: "ignore" };
+  }
+  if (matchesCurrentTrackedRoundForEvent(currentTracked, event)) {
     return { action: "ignore" };
   }
 
@@ -525,13 +595,16 @@ export function applyOnlineRoundStartEvent(input: {
     return { action: "apply", trackedRound: resolved };
   }
   if (consumed) {
+    if (canEventRecoverAfterSnapshotRefresh(event, snapshot)) {
+      return deferIfNotSuperseded(event, currentPending, false);
+    }
     return { action: "ignore" };
   }
-  return {
-    action: "defer",
-    pending: event,
-    clearTracked: Boolean(currentTracked && currentTracked.round.state.phase === "SETTLED"),
-  };
+  return deferIfNotSuperseded(
+    event,
+    currentPending,
+    Boolean(currentTracked && currentTracked.round.state.phase === "SETTLED"),
+  );
 }
 
 export function reconcilePendingStartOnSnapshot(
@@ -545,7 +618,7 @@ export function reconcilePendingStartOnSnapshot(
   if (!pending) {
     return { trackedRound: reconciled, nextPending: null };
   }
-  if (matchesActiveTrackedRoundForEvent(reconciled, pending)) {
+  if (matchesCurrentTrackedRoundForEvent(reconciled, pending)) {
     return { trackedRound: reconciled, nextPending: null };
   }
   const { resolved, consumed } = resolvePendingOnlineRoundStart({ ...syncFields, pending });

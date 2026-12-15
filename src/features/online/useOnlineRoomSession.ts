@@ -219,8 +219,18 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
   const runSettleAsHost = useCallback(
     async (tracked: TrackedActiveRound, fallbackSnap: RoomSnapshot) => {
       const currentSnap = snapshotRef.current ?? fallbackSnap;
+      const currentTracked = trackedRoundRef.current;
+      const isStillCurrentSettledRound =
+        currentSnap.session.status === "playing" &&
+        currentSnap.session.settings.gameType === tracked.round.gameType &&
+        currentSnap.roundCount < tracked.roundNo &&
+        currentTracked !== null &&
+        currentTracked.roundNo === tracked.roundNo &&
+        currentTracked.round.gameType === tracked.round.gameType &&
+        isActiveRoundSettled(currentTracked.round) &&
+        getActiveRoundParentId(currentTracked.round) === getActiveRoundParentId(tracked.round);
       try {
-        if (currentSnap.roundCount < tracked.roundNo) {
+        if (isStillCurrentSettledRound) {
           await persistAndBroadcastSettlement(tracked, currentSnap);
         }
       } catch (err: unknown) {
@@ -302,6 +312,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
         currentTracked: trackedRoundRef.current,
         snapshot: currentSnap ? toSnapshotSyncFields(currentSnap) : null,
         event,
+        currentPending: pendingStartRef.current,
       });
       if (result.action === "ignore") return;
 
