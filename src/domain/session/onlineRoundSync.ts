@@ -27,6 +27,7 @@ export interface OnlineActiveRoundLineup {
   readonly parentId: string;
   readonly childIds: readonly string[];
   readonly baseBet: number;
+  readonly dealVersion?: number;
 }
 
 export interface OnlineChinchiroStartEvent {
@@ -44,12 +45,14 @@ export interface OnlineBlackjackStartEvent {
   readonly parentId?: string;
   readonly childIds?: readonly string[];
   readonly baseBet?: number;
+  readonly dealVersion?: number;
 }
 
 export interface BlackjackActionAttemptIdentity {
   readonly roundNo: number;
   readonly actorParticipantId: string;
   readonly actionIndex: number;
+  readonly dealVersion?: number;
 }
 
 export type ApplyOnlineBlackjackActionEventResult =
@@ -58,6 +61,7 @@ export type ApplyOnlineBlackjackActionEventResult =
       readonly accepted: false;
       readonly reason:
         | "NO_ACTIVE_BLACKJACK"
+        | "DEAL_VERSION_MISMATCH"
         | Extract<ApplyVerifiedBlackjackActionResult, { readonly accepted: false }>["reason"];
     };
 
@@ -301,6 +305,16 @@ export function resolveOnlineBlackjackRoundFromEvent(input: {
     return null;
   }
 
+  const eventDealVersion = input.event.dealVersion ?? 1;
+  if (
+    input.persistedLineup &&
+    input.persistedLineup.roundNo === input.event.roundNo &&
+    input.persistedLineup.gameType === "blackjack" &&
+    (input.persistedLineup.dealVersion ?? 1) > eventDealVersion
+  ) {
+    return null;
+  }
+
   const lineup = resolveEventLineup({
     gameType: "blackjack",
     roundNo: input.event.roundNo,
@@ -323,6 +337,7 @@ export function resolveOnlineBlackjackRoundFromEvent(input: {
   return {
     roundNo: input.event.roundNo,
     cycleNo: lineup.cycleNo,
+    dealVersion: eventDealVersion,
     round: {
       gameType: "blackjack",
       state: createBlackjackRound({
@@ -356,6 +371,7 @@ export function resolveSubmittedBlackjackAttempt(input: {
     roundNo: trackedRound.roundNo,
     actorParticipantId: selfParticipantId,
     actionIndex: trackedRound.round.state.actionCount,
+    dealVersion: trackedRound.dealVersion ?? 1,
   };
 }
 
@@ -380,6 +396,11 @@ export function applyOnlineBlackjackActionEvent(
     return { accepted: false, reason: "NO_ACTIVE_BLACKJACK" };
   }
 
+  const trackedDealVersion = trackedRound.dealVersion ?? 1;
+  if (attempt.dealVersion !== undefined && attempt.dealVersion !== trackedDealVersion) {
+    return { accepted: false, reason: "DEAL_VERSION_MISMATCH" };
+  }
+
   const verified = applyVerifiedBlackjackAction(
     trackedRound.round.state,
     action,
@@ -395,6 +416,7 @@ export function applyOnlineBlackjackActionEvent(
     trackedRound: {
       roundNo: trackedRound.roundNo,
       ...(trackedRound.cycleNo !== undefined ? { cycleNo: trackedRound.cycleNo } : {}),
+      ...(trackedRound.dealVersion !== undefined ? { dealVersion: trackedRound.dealVersion } : {}),
       round: { gameType: "blackjack", state: verified.state },
     },
   };
@@ -406,7 +428,7 @@ export function resolveOnlinePlanCycleNo(plan: RoundPlanResult | null, fallback:
   return fallback;
 }
 
-interface OnlineRoundSnapshotSyncInput {
+export interface OnlineRoundSnapshotSyncInput {
   readonly sessionStatus: "waiting" | "playing" | "finished";
   readonly gameType: GameType;
   readonly roundCount: number;
@@ -436,210 +458,17 @@ export function reconcileTrackedRoundWithSnapshot(
       gameType: input.gameType,
       roundCount: input.roundCount,
       expectedLineup: matchingPersisted
-        ? { parentId: matchingPersisted.parentId, childIds: matchingPersisted.childIds }
+        ? {
+            parentId: matchingPersisted.parentId,
+            childIds: matchingPersisted.childIds,
+            dealVersion: matchingPersisted.dealVersion,
+          }
         : null,
       isExplicitlyPaused: input.persistedLineup === null,
       nextCycleNo: builtChinchiro?.cycleNo,
     },
     () => builtChinchiro?.round ?? null,
   );
-}
-
-export type PendingOnlineRoundStart =
-  | ({ readonly type: "NEXT_ROUND_STARTED" } & OnlineChinchiroStartEvent)
-  | ({ readonly type: "BLACKJACK_ROUND_STARTED" } & OnlineBlackjackStartEvent);
-
-export type ApplyOnlineRoundStartEventResult =
-  | { readonly action: "ignore" }
-  | { readonly action: "apply"; readonly trackedRound: TrackedActiveRound }
-  | {
-      readonly action: "defer";
-      readonly pending: PendingOnlineRoundStart;
-      readonly clearTracked: boolean;
-    };
-
-function matchesCurrentTrackedRoundForEvent(
-  currentTracked: TrackedActiveRound | null,
-  event: PendingOnlineRoundStart,
-): boolean {
-  if (!currentTracked) {
-    return false;
-  }
-  const expectedGame: GameType =
-    event.type === "BLACKJACK_ROUND_STARTED" ? "blackjack" : "chinchiro";
-  if (currentTracked.roundNo !== event.roundNo || currentTracked.round.gameType !== expectedGame) {
-    return false;
-  }
-  if (!event.parentId || !event.childIds) {
-    return true;
-  }
-  const { parentId, childIds } = currentTracked.round.state;
-  return (
-    parentId === event.parentId &&
-    childIds.length === event.childIds.length &&
-    childIds.every((childId, index) => childId === event.childIds?.[index])
-  );
-}
-
-function hasEnoughBlackjackDeckCards(
-  event: PendingOnlineRoundStart,
-  childCount: number | null,
-): boolean {
-  if (event.type !== "BLACKJACK_ROUND_STARTED") {
-    return true;
-  }
-  const requiredCards = childCount !== null ? (childCount + 1) * 2 : 4;
-  return event.deck.length >= Math.max(4, requiredCards);
-}
-
-function hasDistinctLineupMembers(parentId: string, childIds: readonly string[]): boolean {
-  if (childIds.length === 0) {
-    return false;
-  }
-  const seen = new Set<string>();
-  for (const childId of childIds) {
-    if (childId === parentId || seen.has(childId)) {
-      return false;
-    }
-    seen.add(childId);
-  }
-  return true;
-}
-
-function canEventRecoverAfterSnapshotRefresh(
-  event: PendingOnlineRoundStart,
-  snapshot: OnlineRoundSnapshotSyncInput,
-): boolean {
-  if (event.baseBet !== undefined && !isPositiveInt(event.baseBet)) {
-    return false;
-  }
-  if (!event.parentId || !event.childIds) {
-    const persistedChildCount =
-      snapshot.persistedLineup &&
-      snapshot.persistedLineup.roundNo === event.roundNo &&
-      snapshot.persistedLineup.gameType === "blackjack"
-        ? snapshot.persistedLineup.childIds.length
-        : null;
-    return hasEnoughBlackjackDeckCards(event, persistedChildCount);
-  }
-  if (
-    !hasDistinctLineupMembers(event.parentId, event.childIds) ||
-    !hasEnoughBlackjackDeckCards(event, event.childIds.length)
-  ) {
-    return false;
-  }
-  const knownIds = new Set(snapshot.participants.map((participant) => participant.id));
-  return !knownIds.has(event.parentId) || event.childIds.some((childId) => !knownIds.has(childId));
-}
-
-function deferIfNotSuperseded(
-  event: PendingOnlineRoundStart,
-  currentPending: PendingOnlineRoundStart | null | undefined,
-  clearTracked: boolean,
-): ApplyOnlineRoundStartEventResult {
-  if (currentPending && currentPending.roundNo >= event.roundNo) {
-    return { action: "ignore" };
-  }
-  return {
-    action: "defer",
-    pending: event,
-    clearTracked,
-  };
-}
-
-function resolvePendingOnlineRoundStart(
-  input: OnlineRoundSnapshotSyncInput & { readonly pending: PendingOnlineRoundStart },
-): { readonly resolved: TrackedActiveRound | null; readonly consumed: boolean } {
-  const { pending } = input;
-  if (input.sessionStatus !== "playing") return { resolved: null, consumed: false };
-  if (input.roundCount >= pending.roundNo) return { resolved: null, consumed: true };
-
-  const expectedGame: GameType =
-    pending.type === "BLACKJACK_ROUND_STARTED" ? "blackjack" : "chinchiro";
-  if (input.gameType !== expectedGame || input.roundCount + 1 !== pending.roundNo) {
-    return { resolved: null, consumed: false };
-  }
-
-  const resolved =
-    pending.type === "BLACKJACK_ROUND_STARTED"
-      ? resolveOnlineBlackjackRoundFromEvent({ ...input, event: pending })
-      : resolveOnlineChinchiroRoundFromEvent({ ...input, event: pending });
-  return { resolved, consumed: true };
-}
-
-export function applyOnlineRoundStartEvent(input: {
-  readonly currentTracked: TrackedActiveRound | null;
-  readonly snapshot: OnlineRoundSnapshotSyncInput | null;
-  readonly event: PendingOnlineRoundStart;
-  readonly currentPending?: PendingOnlineRoundStart | null;
-}): ApplyOnlineRoundStartEventResult {
-  const { currentTracked, snapshot, event, currentPending } = input;
-  if (snapshot === null) {
-    return deferIfNotSuperseded(event, currentPending, false);
-  }
-  if (snapshot.roundCount >= event.roundNo) {
-    return { action: "ignore" };
-  }
-  if (currentTracked && currentTracked.roundNo > event.roundNo) {
-    return { action: "ignore" };
-  }
-  if (currentPending && currentPending.roundNo > event.roundNo) {
-    return { action: "ignore" };
-  }
-  if (matchesCurrentTrackedRoundForEvent(currentTracked, event)) {
-    return { action: "ignore" };
-  }
-
-  const { resolved, consumed } = resolvePendingOnlineRoundStart({ ...snapshot, pending: event });
-  if (resolved) {
-    return { action: "apply", trackedRound: resolved };
-  }
-  if (consumed) {
-    if (canEventRecoverAfterSnapshotRefresh(event, snapshot)) {
-      return deferIfNotSuperseded(event, currentPending, false);
-    }
-    return { action: "ignore" };
-  }
-  return deferIfNotSuperseded(
-    event,
-    currentPending,
-    Boolean(currentTracked && currentTracked.round.state.phase === "SETTLED"),
-  );
-}
-
-export function reconcilePendingStartOnSnapshot(
-  reconciled: TrackedActiveRound | null,
-  syncFields: OnlineRoundSnapshotSyncInput,
-  pending: PendingOnlineRoundStart | null,
-): {
-  readonly trackedRound: TrackedActiveRound | null;
-  readonly nextPending: PendingOnlineRoundStart | null;
-} {
-  if (!pending) {
-    return { trackedRound: reconciled, nextPending: null };
-  }
-  if (syncFields.sessionStatus === "finished") {
-    return { trackedRound: reconciled, nextPending: null };
-  }
-  if (matchesCurrentTrackedRoundForEvent(reconciled, pending)) {
-    return { trackedRound: reconciled, nextPending: null };
-  }
-  const { resolved, consumed } = resolvePendingOnlineRoundStart({ ...syncFields, pending });
-  if (resolved) {
-    return { trackedRound: resolved, nextPending: null };
-  }
-  if (
-    consumed &&
-    syncFields.sessionStatus === "playing" &&
-    syncFields.roundCount < pending.roundNo &&
-    canEventRecoverAfterSnapshotRefresh(pending, syncFields)
-  ) {
-    return { trackedRound: reconciled, nextPending: pending };
-  }
-  return {
-    trackedRound: reconciled,
-    nextPending: consumed ? null : pending,
-  };
 }
 
 export function createTrackedRoundFromOnlineLineup(input: {
@@ -652,6 +481,7 @@ export function createTrackedRoundFromOnlineLineup(input: {
     return {
       roundNo: lineup.roundNo,
       cycleNo: lineup.cycleNo,
+      dealVersion: lineup.dealVersion ?? 1,
       round: {
         gameType: "blackjack",
         state: createBlackjackRound({

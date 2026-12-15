@@ -30,6 +30,7 @@ export interface BlackjackActionAttempt {
   readonly roundNo?: number;
   readonly actorParticipantId: string;
   readonly actionIndex?: number;
+  readonly dealVersion?: number;
 }
 
 type BlackjackActionRejectReason =

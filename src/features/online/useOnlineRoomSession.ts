@@ -19,10 +19,12 @@ import {
   shouldBufferPendingBlackjackAction,
 } from "@/domain/session/onlineBlackjackQueue";
 import {
-  applyOnlineBlackjackActionEvent,
   applyOnlineRoundStartEvent,
   type PendingOnlineRoundStart,
   reconcilePendingStartOnSnapshot,
+} from "@/domain/session/onlineRoundStartEvent";
+import {
+  applyOnlineBlackjackActionEvent,
   reconcileTrackedRoundWithSnapshot,
   resolveSubmittedBlackjackAttempt,
 } from "@/domain/session/onlineRoundSync";
@@ -89,6 +91,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
   } | null>(null);
   const pendingStartRef = useRef<PendingOnlineRoundStart | null>(null);
   const pendingBlackjackActionsRef = useRef<readonly QueuedBlackjackAction[]>([]);
+  const isTransitioningRef = useRef(false);
   const isHostRef = useRef(false);
   const settleIfHostRef = useRef<(tracked: TrackedActiveRound, snap: RoomSnapshot) => void>(
     () => undefined,
@@ -119,6 +122,9 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
         pendingBlackjackActionsRef.current = prunePendingBlackjackActions(
           pendingBlackjackActionsRef.current,
           currentSnap.roundCount,
+          nextTracked?.round.gameType === "blackjack"
+            ? { roundNo: nextTracked.roundNo, dealVersion: nextTracked.dealVersion ?? 1 }
+            : undefined,
         );
       }
       if (nextTracked?.round.gameType !== "blackjack") {
@@ -207,6 +213,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
     trackedRoundRef,
     pendingStartRef,
     pendingBlackjackActionsRef,
+    isTransitioningRef,
     settleIfHostRef,
     refresh,
     updateSnapshot,
@@ -243,32 +250,46 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
     [hostActions.settleIfHost, updateTrackedRound],
   );
 
+  const bufferRejectedBlackjackAction = useCallback(
+    (
+      action: BlackjackAction,
+      attempt: BlackjackActionAttempt,
+      rejectReason: Extract<
+        ReturnType<typeof applyOnlineBlackjackActionEvent>,
+        { readonly accepted: false }
+      >["reason"],
+      currentSnap: RoomSnapshot | null,
+    ) => {
+      if (attempt.roundNo === undefined || attempt.actionIndex === undefined) return;
+      const shouldBuffer = shouldBufferPendingBlackjackAction({
+        trackedRound: trackedRoundRef.current,
+        snapshotRoundCount: currentSnap?.roundCount ?? 0,
+        pendingStart: pendingStartRef.current,
+        attempt,
+        rejectReason,
+      });
+      if (!shouldBuffer) return;
+
+      pendingBlackjackActionsRef.current = enqueuePendingBlackjackAction(
+        pendingBlackjackActionsRef.current,
+        {
+          roundNo: attempt.roundNo,
+          actionIndex: attempt.actionIndex,
+          actorParticipantId: attempt.actorParticipantId,
+          action,
+          ...(attempt.dealVersion !== undefined ? { dealVersion: attempt.dealVersion } : {}),
+        },
+      );
+    },
+    [],
+  );
+
   const applySyncedBlackjackAction = useCallback(
     (action: BlackjackAction, attempt: BlackjackActionAttempt): boolean => {
       const currentSnap = snapshotRef.current;
       const verified = applyOnlineBlackjackActionEvent(trackedRoundRef.current, action, attempt);
       if (!verified.accepted) {
-        if (
-          attempt.roundNo !== undefined &&
-          attempt.actionIndex !== undefined &&
-          shouldBufferPendingBlackjackAction({
-            trackedRound: trackedRoundRef.current,
-            snapshotRoundCount: currentSnap?.roundCount ?? 0,
-            pendingStart: pendingStartRef.current,
-            attempt,
-            rejectReason: verified.reason,
-          })
-        ) {
-          pendingBlackjackActionsRef.current = enqueuePendingBlackjackAction(
-            pendingBlackjackActionsRef.current,
-            {
-              roundNo: attempt.roundNo,
-              actionIndex: attempt.actionIndex,
-              actorParticipantId: attempt.actorParticipantId,
-              action,
-            },
-          );
-        }
+        bufferRejectedBlackjackAction(action, attempt, verified.reason, currentSnap);
         return false;
       }
 
@@ -291,7 +312,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
       hostActions.settleIfHost(finalTracked, currentSnap);
       return true;
     },
-    [hostActions.settleIfHost, updateTrackedRound],
+    [bufferRejectedBlackjackAction, hostActions.settleIfHost, updateTrackedRound],
   );
 
   const handleRoundStartEvent = useCallback(
@@ -340,6 +361,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
               actorParticipantId: event.actorParticipantId,
               roundNo: event.roundNo,
               actionIndex: event.actionIndex,
+              dealVersion: event.dealVersion,
             });
             return;
           case "BLACKJACK_ROUND_STARTED":
@@ -393,7 +415,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
 
   const submitMyRoll = useCallback(
     (dice: DiceRoll, attemptKey?: string): boolean => {
-      if (!view.selfParticipant) return false;
+      if (isTransitioningRef.current || !view.selfParticipant) return false;
       const attempt = resolveSubmittedRollAttempt({
         selfParticipantId: view.selfParticipant.id,
         trackedRound: trackedRoundRef.current,
@@ -418,7 +440,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
 
   const submitBlackjackAction = useCallback(
     (action: BlackjackAction): boolean => {
-      if (!view.selfParticipant) return false;
+      if (isTransitioningRef.current || !view.selfParticipant) return false;
       const attempt = resolveSubmittedBlackjackAttempt({
         selfParticipantId: view.selfParticipant.id,
         trackedRound: trackedRoundRef.current,
@@ -432,6 +454,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
           action,
           roundNo: attempt.roundNo,
           actionIndex: attempt.actionIndex,
+          ...(attempt.dealVersion !== undefined ? { dealVersion: attempt.dealVersion } : {}),
         },
         "アクションの送信に失敗しました",
       );

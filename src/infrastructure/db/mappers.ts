@@ -123,6 +123,7 @@ const RoomEventSchema = z.discriminatedUnion("type", [
     parentId: z.string().uuid().optional(),
     childIds: z.array(z.string().uuid()).min(1).optional(),
     baseBet: z.number().int().positive().optional(),
+    dealVersion: z.number().int().min(1).optional(),
   }),
   z.object({
     type: z.literal("BLACKJACK_ACTION"),
@@ -130,6 +131,7 @@ const RoomEventSchema = z.discriminatedUnion("type", [
     action: z.enum(["HIT", "STAND"]),
     roundNo: z.number().int().min(1).optional(),
     actionIndex: z.number().int().min(0).optional(),
+    dealVersion: z.number().int().min(1).optional(),
   }),
   z.object({
     type: z.literal("GAME_CHANGED"),

@@ -7,6 +7,7 @@ const ActiveRoundLineupSchema = z.object({
   parentId: z.string().min(1),
   childIds: z.array(z.string().min(1)).min(1),
   baseBet: z.number().int().positive(),
+  dealVersion: z.number().int().min(1).optional(),
 });
 
 export type ActiveRoundLineup = z.infer<typeof ActiveRoundLineupSchema>;

@@ -67,11 +67,11 @@ function SelfStatusBanner({
         <Text
           style={isNextRoundBetShortage ? styles.shortageBannerTitle : styles.pendingBannerTitle}
         >
-          {isNextRoundBetShortage ? "次局復帰にチップ不足" : "次局から自動復帰予定"}
+          {isNextRoundBetShortage ? "次局復帰にチップ不足の見込み" : "次局から自動復帰予定"}
         </Text>
         <Text style={isNextRoundBetShortage ? styles.shortageBannerBody : styles.pendingBannerBody}>
           {isNextRoundBetShortage
-            ? `チップは補充されましたが、次局の基本ベット（${baseBet}）に不足しています。追加で補充すると次の局から参加できます。`
+            ? `現在の残高では次局の基本ベット（${baseBet}）に不足する見込みです（進行中局の精算結果により変わる場合があります）。追加で補充すると次の局から参加できます。`
             : "チップが補充されました。進行中の局が終わると、次の局から自動で参加します。"}
         </Text>
       </View>
@@ -94,12 +94,14 @@ function BlockedPlayingCard({
   roundBlock,
   participants,
   isHost,
+  isMutating,
   onOpenAddChips,
   onFinishGame,
 }: {
   readonly roundBlock: OnlineRoundBlock;
   readonly participants: readonly ParticipantRecord[];
   readonly isHost: boolean;
+  readonly isMutating: boolean;
   readonly onOpenAddChips: () => void;
   readonly onFinishGame: () => void;
 }) {
@@ -122,10 +124,18 @@ function BlockedPlayingCard({
       </Text>
       {isHost ? (
         <View style={styles.blockActions}>
-          <Pressable style={styles.primaryButton} onPress={onOpenAddChips}>
+          <Pressable
+            disabled={isMutating}
+            style={[styles.primaryButton, isMutating && styles.disabled]}
+            onPress={onOpenAddChips}
+          >
             <Text style={styles.primaryText}>＋チップ（リバイ）</Text>
           </Pressable>
-          <Pressable style={styles.finishButton} onPress={onFinishGame}>
+          <Pressable
+            disabled={isMutating}
+            style={[styles.finishButton, isMutating && styles.disabled]}
+            onPress={onFinishGame}
+          >
             <Text style={styles.finishText}>セッション終了（履歴へ確定）</Text>
           </Pressable>
         </View>
@@ -140,10 +150,29 @@ function BlockedPlayingCard({
   );
 }
 
+function resolveIdleActionLabel(
+  currentGameType: "chinchiro" | "blackjack",
+  isInterruptedBlackjack: boolean,
+): string {
+  if (isInterruptedBlackjack) return "進行中の局を配り直す";
+  if (currentGameType === "blackjack") return "カードを配って開始する";
+  return "次の局を開始する";
+}
+
+function resolveIdleWaitingText(
+  currentGameType: "chinchiro" | "blackjack",
+  isInterruptedBlackjack: boolean,
+): string {
+  if (isInterruptedBlackjack) return "進行中のブラックジャック局を再同期・再配札待機中...";
+  if (currentGameType === "blackjack") return "ホストがカードを配るのを待機中...";
+  return "ホストが次の局を開始するのを待機中...";
+}
+
 function IdlePlayingPanel({
   roundBlock,
   participants,
   currentGameType,
+  hasActivePersistedLineup,
   isHost,
   isMutating,
   onNextRound,
@@ -153,18 +182,22 @@ function IdlePlayingPanel({
   readonly roundBlock: OnlineRoundBlock | null;
   readonly participants: readonly ParticipantRecord[];
   readonly currentGameType: "chinchiro" | "blackjack";
+  readonly hasActivePersistedLineup: boolean;
   readonly isHost: boolean;
   readonly isMutating: boolean;
   readonly onNextRound: () => void;
   readonly onOpenAddChips: () => void;
   readonly onFinishGame: () => void;
 }) {
-  if (roundBlock) {
+  const isInterruptedBlackjack = currentGameType === "blackjack" && hasActivePersistedLineup;
+
+  if (roundBlock && !isInterruptedBlackjack) {
     return (
       <BlockedPlayingCard
         roundBlock={roundBlock}
         participants={participants}
         isHost={isHost}
+        isMutating={isMutating}
         onOpenAddChips={onOpenAddChips}
         onFinishGame={onFinishGame}
       />
@@ -175,13 +208,18 @@ function IdlePlayingPanel({
     <View style={styles.eventBanner}>
       {isHost ? (
         <View style={styles.blockActions}>
+          {isInterruptedBlackjack && (
+            <Text style={styles.statusText}>
+              再読込により進行中のブラックジャック手札がリセットされました。同じ編成のままこの局を配り直せます。
+            </Text>
+          )}
           <Pressable
             disabled={isMutating}
             style={[styles.primaryButton, isMutating && styles.disabled]}
             onPress={onNextRound}
           >
             <Text style={styles.primaryText}>
-              {currentGameType === "blackjack" ? "カードを配って開始する" : "次の局を開始する"}
+              {resolveIdleActionLabel(currentGameType, isInterruptedBlackjack)}
             </Text>
           </Pressable>
           <Pressable
@@ -194,9 +232,7 @@ function IdlePlayingPanel({
         </View>
       ) : (
         <Text style={styles.statusText}>
-          {currentGameType === "blackjack"
-            ? "ホストがカードを配るのを待機中..."
-            : "ホストが次の局を開始するのを待機中..."}
+          {resolveIdleWaitingText(currentGameType, isInterruptedBlackjack)}
         </Text>
       )}
     </View>
@@ -343,6 +379,7 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
           roundBlock={room.roundBlock}
           participants={snapshot.participants}
           currentGameType={room.currentGameType}
+          hasActivePersistedLineup={room.activeLineup !== null}
           isHost={room.isHost}
           isMutating={room.isMutating}
           onNextRound={() => void room.nextRound()}

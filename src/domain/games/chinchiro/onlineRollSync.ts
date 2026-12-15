@@ -9,6 +9,7 @@ import type { GameType } from "@/domain/session/session";
 export interface TrackedActiveRound {
   readonly roundNo: number;
   readonly cycleNo?: number;
+  readonly dealVersion?: number;
   readonly round: ActiveRound;
 }
 
@@ -19,6 +20,7 @@ export interface SnapshotRoundSyncInput {
   readonly expectedLineup?: {
     readonly parentId: string;
     readonly childIds: readonly string[];
+    readonly dealVersion?: number;
   } | null;
   readonly isExplicitlyPaused?: boolean;
   readonly nextCycleNo?: number;
@@ -46,6 +48,47 @@ function buildTrackedChinchiroRound(
   };
 }
 
+function resolveCurrentActiveTrackedRound(
+  prev: TrackedActiveRound,
+  next: SnapshotRoundSyncInput,
+  buildChinchiroRound: () => ActiveRound | null,
+): TrackedActiveRound | null {
+  if (next.gameType === "blackjack" && next.expectedLineup) {
+    const prevDealVersion = prev.dealVersion ?? 1;
+    const expectedDealVersion = next.expectedLineup.dealVersion ?? 1;
+    if (expectedDealVersion > prevDealVersion) return null;
+    if (expectedDealVersion < prevDealVersion) return prev;
+  }
+  if (!next.expectedLineup || matchesExpectedLineup(prev.round, next.expectedLineup)) {
+    return prev;
+  }
+  return next.gameType === "chinchiro"
+    ? buildTrackedChinchiroRound(next, buildChinchiroRound)
+    : null;
+}
+
+function resolveSettledTrackedRound(
+  prev: TrackedActiveRound,
+  next: SnapshotRoundSyncInput,
+  buildChinchiroRound: () => ActiveRound | null,
+): TrackedActiveRound | null {
+  const isReplacedBlackjackDeal =
+    next.gameType === "blackjack" &&
+    prev.roundNo === next.roundCount + 1 &&
+    Boolean(next.expectedLineup) &&
+    (next.expectedLineup?.dealVersion ?? 1) > (prev.dealVersion ?? 1);
+  if (isReplacedBlackjackDeal) {
+    return null;
+  }
+  if (next.isExplicitlyPaused && prev.roundNo === next.roundCount) {
+    return null;
+  }
+  if (next.gameType === "chinchiro" && prev.roundNo === next.roundCount && next.expectedLineup) {
+    return buildTrackedChinchiroRound(next, buildChinchiroRound);
+  }
+  return prev;
+}
+
 function resolveExistingTrackedRound(
   prev: TrackedActiveRound,
   next: SnapshotRoundSyncInput,
@@ -56,12 +99,7 @@ function resolveExistingTrackedRound(
   const isCurrentActive =
     prev.round.state.phase !== "SETTLED" && prev.roundNo === next.roundCount + 1;
   if (isCurrentActive) {
-    if (!next.expectedLineup || matchesExpectedLineup(prev.round, next.expectedLineup)) {
-      return prev;
-    }
-    return next.gameType === "chinchiro"
-      ? buildTrackedChinchiroRound(next, buildChinchiroRound)
-      : null;
+    return resolveCurrentActiveTrackedRound(prev, next, buildChinchiroRound);
   }
 
   const isAwaitingNextRound =
@@ -69,14 +107,7 @@ function resolveExistingTrackedRound(
     (prev.roundNo === next.roundCount || prev.roundNo === next.roundCount + 1);
   if (!isAwaitingNextRound) return undefined;
 
-  if (next.isExplicitlyPaused && prev.roundNo === next.roundCount) {
-    return null;
-  }
-
-  if (next.gameType === "chinchiro" && prev.roundNo === next.roundCount && next.expectedLineup) {
-    return buildTrackedChinchiroRound(next, buildChinchiroRound);
-  }
-  return prev;
+  return resolveSettledTrackedRound(prev, next, buildChinchiroRound);
 }
 
 export function resolveTrackedRoundForSnapshot(

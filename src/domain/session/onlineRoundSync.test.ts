@@ -3,12 +3,14 @@ import type { PlayingCard } from "@/domain/games/blackjack/cards";
 import { resolveSubmittedRollAttempt } from "@/domain/games/chinchiro/onlineRollSync";
 import { applyVerifiedRollToRound } from "@/domain/games/chinchiro/roundState";
 import {
-  applyOnlineBlackjackActionEvent,
   applyOnlineRoundStartEvent,
+  reconcilePendingStartOnSnapshot,
+} from "@/domain/session/onlineRoundStartEvent";
+import {
+  applyOnlineBlackjackActionEvent,
   canActorSubmitBlackjackAction,
   isValidOnlineLineupForParticipants,
   type OnlineActiveRoundLineup,
-  reconcilePendingStartOnSnapshot,
   reconcileTrackedRoundWithSnapshot,
   resolveOnlineBlackjackRoundFromEvent,
   resolveOnlineChinchiroRoundFromEvent,
@@ -298,7 +300,12 @@ describe("onlineRoundSync", () => {
     );
 
     const attempt = resolveSubmittedBlackjackAttempt({ selfParticipantId: "p2", trackedRound: bj });
-    expect(attempt).toEqual({ roundNo: 2, actorParticipantId: "p2", actionIndex: 0 });
+    expect(attempt).toEqual({
+      roundNo: 2,
+      actorParticipantId: "p2",
+      actionIndex: 0,
+      dealVersion: 1,
+    });
 
     expect(
       applyOnlineBlackjackActionEvent(bj, "HIT", {

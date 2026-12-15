@@ -3,6 +3,7 @@ import type { TrackedActiveRound } from "@/domain/games/chinchiro/onlineRollSync
 import { applyRollToRound, createChinchiroRound } from "@/domain/games/chinchiro/roundState";
 import {
   needsSettlementFlushBeforeSwitch,
+  resolveDealLineupForHost,
   shouldPreserveActiveChinchiroRound,
 } from "@/features/online/onlineRoomHelpers";
 import type { RoomSnapshot } from "@/infrastructure/db/sessionRepository";
@@ -37,6 +38,103 @@ function makeSnap(overrides?: Partial<RoomSnapshot>): RoomSnapshot {
 }
 
 describe("onlineRoomHelpers", () => {
+  it("resolveDealLineupForHost は進行中BJの保存済み編成では編成を維持してdealVersionを上げ、待機状態では新規編成を作成する", () => {
+    const participants = [
+      {
+        id: "p1",
+        sessionId: "s1",
+        userId: "u1",
+        displayName: "親",
+        seatOrder: 0,
+        initialChips: 1000,
+        addedChips: 0,
+        currentChips: 1000,
+      },
+      {
+        id: "p2",
+        sessionId: "s1",
+        userId: "u2",
+        displayName: "子",
+        seatOrder: 1,
+        initialChips: 1000,
+        addedChips: 0,
+        currentChips: 1000,
+      },
+      {
+        id: "p3",
+        sessionId: "s1",
+        userId: "u3",
+        displayName: "復帰者",
+        seatOrder: 2,
+        initialChips: 1000,
+        addedChips: 1000,
+        currentChips: 1000,
+      },
+    ];
+
+    const interruptedBjSnap = makeSnap({
+      participants,
+      roundCount: 1,
+      lastRound: { roundNo: 1, cycleNo: 1, parentParticipantId: "p1" },
+      session: {
+        ...makeSnap().session,
+        settings: {
+          ...makeSnap().session.settings,
+          gameType: "blackjack",
+          activeRoundLineup: {
+            roundNo: 2,
+            cycleNo: 1,
+            gameType: "blackjack",
+            parentId: "p2",
+            childIds: ["p1"],
+            baseBet: 100,
+            dealVersion: 1,
+          },
+        },
+      },
+    });
+
+    expect(resolveDealLineupForHost(interruptedBjSnap, "blackjack")).toEqual({
+      status: "redeal",
+      lineup: {
+        roundNo: 2,
+        cycleNo: 1,
+        gameType: "blackjack",
+        parentId: "p2",
+        childIds: ["p1"],
+        baseBet: 100,
+        dealVersion: 2,
+      },
+    });
+
+    const idleBjSnap = makeSnap({
+      participants,
+      roundCount: 1,
+      lastRound: { roundNo: 1, cycleNo: 1, parentParticipantId: "p1" },
+      session: {
+        ...makeSnap().session,
+        settings: {
+          ...makeSnap().session.settings,
+          gameType: "blackjack",
+          activeRoundLineup: null,
+        },
+      },
+    });
+
+    expect(resolveDealLineupForHost(idleBjSnap, "blackjack")).toEqual({
+      status: "new",
+      lineup: {
+        roundNo: 2,
+        cycleNo: 1,
+        gameType: "blackjack",
+        parentId: "p2",
+        childIds: ["p1", "p3"],
+        baseBet: 100,
+        dealVersion: 1,
+      },
+    });
+  });
+
   it("shouldPreserveActiveChinchiroRound は同一lineupで進行済みチンチロ局のみ保護する", () => {
     const lineup = {
       roundNo: 1,

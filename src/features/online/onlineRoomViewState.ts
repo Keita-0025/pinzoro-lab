@@ -71,10 +71,14 @@ function resolveActiveLineupFromView(
   snapshot: RoomSnapshot | null,
   trackedRound: TrackedActiveRound | null,
   isSettled: boolean,
-): Pick<RoundLineup, "parentId" | "childIds"> | null {
+): RoundLineup | null {
   const activeRound = trackedRound?.round ?? null;
   if (activeRound && !isSettled) {
-    return { parentId: activeRound.state.parentId, childIds: activeRound.state.childIds };
+    return {
+      parentId: activeRound.state.parentId,
+      childIds: activeRound.state.childIds,
+      cycleNo: trackedRound?.cycleNo ?? snapshot?.lastRound?.cycleNo ?? 1,
+    };
   }
   if (snapshot?.session.status !== "playing") {
     return null;
@@ -86,9 +90,35 @@ function resolveActiveLineupFromView(
     persisted.gameType === snapshot.session.settings.gameType &&
     isValidOnlineLineupForParticipants(persisted, snapshot.participants)
   ) {
-    return { parentId: persisted.parentId, childIds: persisted.childIds };
+    return {
+      parentId: persisted.parentId,
+      childIds: persisted.childIds,
+      cycleNo: persisted.cycleNo,
+    };
   }
   return null;
+}
+
+function resolveProjectedShortageIds(
+  snapshot: RoomSnapshot | null,
+  activeLineupWithCycle: RoundLineup | null,
+  nextRoundPlan: RoundPlanResult | null,
+): readonly string[] {
+  const projectedPlan =
+    snapshot && activeLineupWithCycle
+      ? planNextRound({
+          participants: snapshot.participants,
+          lastRound: {
+            parentParticipantId: activeLineupWithCycle.parentId,
+            cycleNo: activeLineupWithCycle.cycleNo,
+          },
+          betMode: "fixed",
+          baseBet: snapshot.session.settings.baseBet,
+        })
+      : nextRoundPlan;
+  return projectedPlan?.status === "blocked" && projectedPlan.reason === "fixed_bet_shortage"
+    ? projectedPlan.shortageParticipantIds
+    : [];
 }
 
 export function deriveRoomViewState(
@@ -106,7 +136,15 @@ export function deriveRoomViewState(
   const roundBlock = nextRoundPlan?.status === "blocked" ? nextRoundPlan : null;
   const shortageParticipantIds: readonly string[] =
     roundBlock?.reason === "fixed_bet_shortage" ? roundBlock.shortageParticipantIds : [];
-  const activeLineup = resolveActiveLineupFromView(snapshot, trackedRound, isSettled);
+  const activeLineupWithCycle = resolveActiveLineupFromView(snapshot, trackedRound, isSettled);
+  const activeLineup: Pick<RoundLineup, "parentId" | "childIds"> | null = activeLineupWithCycle
+    ? { parentId: activeLineupWithCycle.parentId, childIds: activeLineupWithCycle.childIds }
+    : null;
+  const projectedShortageParticipantIds = resolveProjectedShortageIds(
+    snapshot,
+    activeLineupWithCycle,
+    nextRoundPlan,
+  );
 
   return {
     activeRound,
@@ -124,7 +162,7 @@ export function deriveRoomViewState(
     roundBlock,
     shortageParticipantIds,
     selfNextRoundBetShortage: Boolean(
-      selfParticipant && shortageParticipantIds.includes(selfParticipant.id),
+      selfParticipant && projectedShortageParticipantIds.includes(selfParticipant.id),
     ),
     activeLineup,
     selfTableStatus: selfParticipant
@@ -136,6 +174,7 @@ export function deriveRoomViewState(
       : null,
     cycleNo:
       trackedRound?.cycleNo ??
+      activeLineupWithCycle?.cycleNo ??
       resolveOnlinePlanCycleNo(nextRoundPlan, snapshot?.lastRound?.cycleNo ?? 1),
   };
 }

@@ -151,13 +151,26 @@ appId: com.ku74n1.pinzorolab
       true: ${output.outcome === "paused"}
     commands:
       - takeScreenshot: 05-insufficient-players-paused
-      - tapOn: "＋チップ（リバイ）"
-      - extendedWaitUntil:
-          visible: "チップを追加（リバイ）"
-          timeout: 10000
-      - assertVisible: "観戦中"
-      - takeScreenshot: 06-add-chips-modal
-      - tapOn: "+1000 追加"
+      - evalScript: ${output.rebuyAttempts = 0}
+      - repeat:
+          times: 6
+          while:
+            notVisible: "次の局を開始できます"
+          commands:
+            - tapOn: "＋チップ（リバイ）"
+            - extendedWaitUntil:
+                visible: "チップを追加（リバイ）"
+                timeout: 10000
+            - runFlow:
+                when:
+                  true: ${output.rebuyAttempts === 0}
+                commands:
+                  - assertVisible: "観戦中"
+                  - takeScreenshot: 06-add-chips-modal
+            - tapOn: "+5000"
+            - tapOn: "+5000 追加"
+            - evalScript: ${output.rebuyAttempts += 1}
+            - waitForAnimationToEnd
       - extendedWaitUntil:
           visible: "次の局を開始できます"
           timeout: 10000
@@ -172,20 +185,38 @@ appId: com.ku74n1.pinzorolab
       true: ${output.outcome === "spectating"}
     commands:
       - takeScreenshot: 05-spectating-roster
-      - scrollUntilVisible:
-          element: "＋チップ"
-          direction: UP
-          timeout: 10000
-      - tapOn: "＋チップ"
-      - extendedWaitUntil:
-          visible: "チップを追加（リバイ）"
-          timeout: 10000
-      - assertVisible: "観戦中"
-      - takeScreenshot: 06-add-chips-modal
-      - tapOn: "+1000 追加"
-      - scrollUntilVisible:
-          element: "次局復帰予定"
-          direction: DOWN
-          timeout: 10000
+      - evalScript: ${output.rebuyAttempts = 0}
+      - evalScript: ${output.returnScheduled = false}
+      - repeat:
+          times: 6
+          while:
+            true: ${!output.returnScheduled}
+          commands:
+            - scrollUntilVisible:
+                element: "＋チップ"
+                direction: UP
+                timeout: 10000
+            - tapOn: "＋チップ"
+            - extendedWaitUntil:
+                visible: "チップを追加（リバイ）"
+                timeout: 10000
+            - runFlow:
+                when:
+                  true: ${output.rebuyAttempts === 0}
+                commands:
+                  - assertVisible: "観戦中"
+                  - takeScreenshot: 06-add-chips-modal
+            - tapOn: "+5000"
+            - tapOn: "+5000 追加"
+            - evalScript: ${output.rebuyAttempts += 1}
+            - scrollUntilVisible:
+                element: "参加メンバーの持ちチップ"
+                direction: DOWN
+                timeout: 10000
+            - runFlow:
+                when:
+                  visible: "次局復帰予定"
+                commands:
+                  - evalScript: ${output.returnScheduled = true}
       - assertVisible: "次局復帰予定"
       - takeScreenshot: 07-pending-return-mid-round

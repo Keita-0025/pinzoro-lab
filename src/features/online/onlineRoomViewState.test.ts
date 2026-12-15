@@ -71,8 +71,8 @@ function createSnapshot(overrides?: Partial<RoomSnapshot>): RoomSnapshot {
 }
 
 describe("deriveRoomViewState", () => {
-  it("局中リバイで正の残高だが基本ベット未満の場合に pending_return と selfNextRoundBetShortage=true を返す", () => {
-    const baseSnapshot = createSnapshot({
+  it("進行中の親を起点に次局BET不足を見積もり、次局親になるリバイ復帰者は不足扱いにしない", () => {
+    const parentBSnapshot = createSnapshot({
       session: {
         ...createSnapshot().session,
         settings: {
@@ -88,8 +88,9 @@ describe("deriveRoomViewState", () => {
           },
         },
       },
+      lastRound: { roundNo: 1, cycleNo: 1, parentParticipantId: "p1" },
     });
-    const tracked: TrackedActiveRound = {
+    const parentBTracked: TrackedActiveRound = {
       roundNo: 2,
       cycleNo: 1,
       round: {
@@ -98,17 +99,48 @@ describe("deriveRoomViewState", () => {
       },
     };
 
-    const shortView = deriveRoomViewState(baseSnapshot, tracked, "u3");
-    expect(shortView.selfTableStatus).toBe("pending_return");
-    expect(shortView.selfNextRoundBetShortage).toBe(true);
+    const nextParentView = deriveRoomViewState(parentBSnapshot, parentBTracked, "u3");
+    expect(nextParentView.selfTableStatus).toBe("pending_return");
+    expect(nextParentView.selfNextRoundBetShortage).toBe(false);
+
+    const parentASnapshot = createSnapshot({
+      session: {
+        ...createSnapshot().session,
+        settings: {
+          ...createSnapshot().session.settings,
+          gameType: "chinchiro",
+          activeRoundLineup: {
+            roundNo: 2,
+            cycleNo: 1,
+            gameType: "chinchiro",
+            parentId: "p1",
+            childIds: ["p2"],
+            baseBet: 100,
+          },
+        },
+      },
+      lastRound: { roundNo: 1, cycleNo: 1, parentParticipantId: "p3" },
+    });
+    const parentATracked: TrackedActiveRound = {
+      roundNo: 2,
+      cycleNo: 1,
+      round: {
+        gameType: "chinchiro",
+        state: createChinchiroRound({ parentId: "p1", childIds: ["p2"], baseBet: 100 }),
+      },
+    };
+
+    const shortChildView = deriveRoomViewState(parentASnapshot, parentATracked, "u3");
+    expect(shortChildView.selfTableStatus).toBe("pending_return");
+    expect(shortChildView.selfNextRoundBetShortage).toBe(true);
 
     const enoughSnapshot = createSnapshot({
-      ...baseSnapshot,
-      participants: baseSnapshot.participants.map((p) =>
+      ...parentASnapshot,
+      participants: parentASnapshot.participants.map((p) =>
         p.id === "p3" ? { ...p, addedChips: 100, currentChips: 100 } : p,
       ),
     });
-    const enoughView = deriveRoomViewState(enoughSnapshot, tracked, "u3");
+    const enoughView = deriveRoomViewState(enoughSnapshot, parentATracked, "u3");
     expect(enoughView.selfTableStatus).toBe("pending_return");
     expect(enoughView.selfNextRoundBetShortage).toBe(false);
   });
@@ -141,5 +173,6 @@ describe("deriveRoomViewState", () => {
     const staleView = deriveRoomViewState(staleLineupSnapshot, null, "u3");
     expect(staleView.activeLineup).toBeNull();
     expect(staleView.selfTableStatus).toBe("bet_shortage");
+    expect(staleView.selfNextRoundBetShortage).toBe(true);
   });
 });

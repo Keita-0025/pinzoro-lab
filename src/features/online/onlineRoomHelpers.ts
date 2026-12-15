@@ -2,8 +2,13 @@ import { getActiveRoundParentId, isActiveRoundSettled } from "@/domain/games/act
 import type { PlayingCard } from "@/domain/games/blackjack/cards";
 import type { BlackjackAction } from "@/domain/games/blackjack/roundState";
 import type { TrackedActiveRound } from "@/domain/games/chinchiro/onlineRollSync";
+import { isValidOnlineLineupForParticipants } from "@/domain/session/onlineRoundSync";
 import type { RoundLineup } from "@/domain/session/participation";
 import type { GameType } from "@/domain/session/session";
+import {
+  type OnlineRoundBlock,
+  planSnapshotNextRound,
+} from "@/features/online/onlineRoomViewState";
 import type { ParticipantRecord } from "@/infrastructure/db/mappers";
 import type { RoomSnapshot } from "@/infrastructure/db/sessionRepository";
 import type { ActiveRoundLineup } from "@/infrastructure/db/sessionSettings.schema";
@@ -22,6 +27,7 @@ export function buildActiveRoundLineup(
   snap: RoomSnapshot,
   gameType: GameType,
   lineup: RoundLineup,
+  dealVersion = 1,
 ): ActiveRoundLineup {
   return {
     roundNo: snap.roundCount + 1,
@@ -30,6 +36,45 @@ export function buildActiveRoundLineup(
     parentId: lineup.parentId,
     childIds: [...lineup.childIds],
     baseBet: snap.session.settings.baseBet,
+    dealVersion,
+  };
+}
+
+export type HostDealLineupResolution =
+  | { readonly status: "blocked"; readonly plan: OnlineRoundBlock }
+  | { readonly status: "new"; readonly lineup: ActiveRoundLineup }
+  | { readonly status: "redeal"; readonly lineup: ActiveRoundLineup };
+
+export function resolveDealLineupForHost(
+  snap: RoomSnapshot,
+  gameType: GameType,
+): HostDealLineupResolution {
+  const persisted = snap.session.settings.activeRoundLineup;
+  if (
+    gameType === "blackjack" &&
+    persisted &&
+    persisted.roundNo === snap.roundCount + 1 &&
+    persisted.gameType === "blackjack" &&
+    isValidOnlineLineupForParticipants(persisted, snap.participants)
+  ) {
+    return {
+      status: "redeal",
+      lineup: {
+        ...persisted,
+        childIds: [...persisted.childIds],
+        dealVersion: (persisted.dealVersion ?? 1) + 1,
+      },
+    };
+  }
+
+  const plan = planSnapshotNextRound(snap);
+  if (plan.status === "blocked") {
+    return { status: "blocked", plan };
+  }
+
+  return {
+    status: "new",
+    lineup: buildActiveRoundLineup(snap, gameType, plan.lineup, 1),
   };
 }
 
@@ -102,6 +147,7 @@ export async function broadcastDealtRound(
     await channel?.broadcast({
       type: "BLACKJACK_ROUND_STARTED",
       ...lineupPayload,
+      ...(lineup.dealVersion !== undefined ? { dealVersion: lineup.dealVersion } : {}),
       deck: [...deck],
     });
     return;

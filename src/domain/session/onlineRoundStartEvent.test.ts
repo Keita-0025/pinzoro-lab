@@ -4,9 +4,19 @@ import { applyBlackjackAction, createBlackjackRound } from "@/domain/games/black
 import type { TrackedActiveRound } from "@/domain/games/chinchiro/onlineRollSync";
 import { applyRollToRound, createChinchiroRound } from "@/domain/games/chinchiro/roundState";
 import {
+  drainPendingBlackjackActions,
+  enqueuePendingBlackjackAction,
+  prunePendingBlackjackActions,
+  shouldBufferPendingBlackjackAction,
+} from "@/domain/session/onlineBlackjackQueue";
+import {
   applyOnlineRoundStartEvent,
   type PendingOnlineRoundStart,
   reconcilePendingStartOnSnapshot,
+} from "@/domain/session/onlineRoundStartEvent";
+import {
+  applyOnlineBlackjackActionEvent,
+  reconcileTrackedRoundWithSnapshot,
 } from "@/domain/session/onlineRoundSync";
 
 const P1 = "11111111-1111-4111-8111-111111111111";
@@ -383,5 +393,151 @@ describe("onlineRoundStartEvent concurrency regressions", () => {
       trackedRound: null,
       nextPending: null,
     });
+  });
+
+  it("ホスト再読込後の同一roundNo BJ再配札(dealVersion=2)はゲストの進行中局を新しい山札へ置き換え、旧dealVersion=1の開始・操作イベントを拒否する", () => {
+    const deckV1 = NON_BJ_DECK;
+    const deckV2: readonly PlayingCard[] = [
+      { suit: "clubs", rank: 4 },
+      { suit: "diamonds", rank: 5 },
+      { suit: "spades", rank: 6 },
+      { suit: "hearts", rank: 7 },
+      { suit: "clubs", rank: 8 },
+      { suit: "diamonds", rank: 9 },
+      { suit: "spades", rank: 10 },
+      { suit: "hearts", rank: 2 },
+    ];
+    const guestTrackedV1: TrackedActiveRound = {
+      roundNo: 2,
+      cycleNo: 1,
+      dealVersion: 1,
+      round: {
+        gameType: "blackjack",
+        state: createBlackjackRound({
+          parentId: P1,
+          childIds: [P2],
+          baseBet: 100,
+          deck: deckV1,
+        }),
+      },
+    };
+    const snapshotV2 = {
+      sessionStatus: "playing" as const,
+      gameType: "blackjack" as const,
+      roundCount: 1,
+      baseBet: 100,
+      maxRolls: 3,
+      participants: THREE_PARTICIPANTS.slice(0, 2),
+      lastRound: { parentParticipantId: P2, cycleNo: 1 },
+      persistedLineup: {
+        roundNo: 2,
+        cycleNo: 1,
+        gameType: "blackjack" as const,
+        parentId: P1,
+        childIds: [P2],
+        baseBet: 100,
+        dealVersion: 2,
+      },
+    };
+    const redealEventV2: PendingOnlineRoundStart = {
+      type: "BLACKJACK_ROUND_STARTED",
+      roundNo: 2,
+      cycleNo: 1,
+      parentId: P1,
+      childIds: [P2],
+      baseBet: 100,
+      dealVersion: 2,
+      deck: deckV2,
+    };
+
+    const applied = applyOnlineRoundStartEvent({
+      currentTracked: guestTrackedV1,
+      snapshot: snapshotV2,
+      event: redealEventV2,
+    });
+    expect(applied.action).toBe("apply");
+    if (applied.action !== "apply") return;
+    expect(applied.trackedRound.dealVersion).toBe(2);
+    expect(applied.trackedRound.round.gameType).toBe("blackjack");
+    if (applied.trackedRound.round.gameType === "blackjack") {
+      expect(applied.trackedRound.round.state.childCards[P2]?.[0]).toEqual(deckV2[0]);
+    }
+
+    const lateStartV1: PendingOnlineRoundStart = {
+      type: "BLACKJACK_ROUND_STARTED",
+      roundNo: 2,
+      cycleNo: 1,
+      parentId: P1,
+      childIds: [P2],
+      baseBet: 100,
+      dealVersion: 1,
+      deck: deckV1,
+    };
+    expect(
+      applyOnlineRoundStartEvent({
+        currentTracked: applied.trackedRound,
+        snapshot: snapshotV2,
+        event: lateStartV1,
+      }),
+    ).toEqual({ action: "ignore" });
+
+    expect(reconcileTrackedRoundWithSnapshot(guestTrackedV1, snapshotV2)).toBeNull();
+    expect(
+      reconcileTrackedRoundWithSnapshot(applied.trackedRound, {
+        ...snapshotV2,
+        persistedLineup: { ...snapshotV2.persistedLineup, dealVersion: 1 },
+      }),
+    ).toBe(applied.trackedRound);
+
+    const staleAction = applyOnlineBlackjackActionEvent(applied.trackedRound, "STAND", {
+      actorParticipantId: P2,
+      roundNo: 2,
+      actionIndex: 0,
+      dealVersion: 1,
+    });
+    expect(staleAction).toEqual({ accepted: false, reason: "DEAL_VERSION_MISMATCH" });
+    expect(
+      shouldBufferPendingBlackjackAction({
+        trackedRound: applied.trackedRound,
+        snapshotRoundCount: 1,
+        pendingStart: null,
+        attempt: { actorParticipantId: P2, roundNo: 2, actionIndex: 0, dealVersion: 1 },
+        rejectReason: "DEAL_VERSION_MISMATCH",
+      }),
+    ).toBe(false);
+
+    const earlyV2Action = {
+      roundNo: 2,
+      actionIndex: 0,
+      actorParticipantId: P2,
+      action: "STAND" as const,
+      dealVersion: 2,
+    };
+    expect(
+      shouldBufferPendingBlackjackAction({
+        trackedRound: guestTrackedV1,
+        snapshotRoundCount: 1,
+        pendingStart: null,
+        attempt: earlyV2Action,
+        rejectReason: "DEAL_VERSION_MISMATCH",
+      }),
+    ).toBe(true);
+
+    const mixedQueue = enqueuePendingBlackjackAction(
+      enqueuePendingBlackjackAction([], {
+        roundNo: 2,
+        actionIndex: 0,
+        actorParticipantId: P2,
+        action: "HIT",
+        dealVersion: 1,
+      }),
+      earlyV2Action,
+    );
+    const pruned = prunePendingBlackjackActions(mixedQueue, 1, { roundNo: 2, dealVersion: 2 });
+    expect(pruned).toEqual([earlyV2Action]);
+    const drained = drainPendingBlackjackActions(applied.trackedRound, pruned);
+    expect(drained.appliedActions).toEqual([earlyV2Action]);
+    expect(drained.trackedRound?.dealVersion).toBe(2);
+    expect(drained.trackedRound?.round.state.phase).toBe("SETTLED");
   });
 });

@@ -199,7 +199,7 @@ export function OnlineActiveRoundSection({
       {activeRound.gameType === "chinchiro" ? (
         <View style={styles.slotStageExpand}>
           <SlotMachineRenderer
-            disabled={!isMyTurn}
+            disabled={!isMyTurn || isMutating}
             allowVita={false}
             vitaTriggerRate={0}
             rollAttemptKey={rollAttemptKey}
@@ -213,13 +213,17 @@ export function OnlineActiveRoundSection({
         <BlackjackTableView
           round={activeRound.state}
           participants={participants}
-          disabled={!isMyTurn}
+          disabled={!isMyTurn || isMutating}
           onAction={onBlackjackAction}
         />
       )}
 
       {isHost && (
-        <Pressable style={styles.finishButton} onPress={onFinishGame}>
+        <Pressable
+          disabled={isMutating}
+          style={[styles.finishButton, isMutating && styles.disabledButton]}
+          onPress={onFinishGame}
+        >
           <Text style={styles.finishText}>セッション終了（履歴へ確定）</Text>
         </Pressable>
       )}
