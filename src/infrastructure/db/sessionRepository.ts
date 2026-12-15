@@ -3,6 +3,7 @@ import type { ReplayRound } from "@/domain/session/replay";
 import type { GameType } from "@/domain/session/session";
 import {
   type AppUserRecord,
+  type LastRoundSummary,
   type ParsedSessionHistoryRow,
   type ParticipantRecord,
   parseParticipantRow,
@@ -10,17 +11,22 @@ import {
   parseSettingsReplay,
   type SessionRecord,
   type SessionRoundRecord,
+  safeParseLastRoundSummary,
   safeParseParticipantRow,
   safeParseSessionHistoryRow,
   safeParseSessionRoundRow,
   toOnlineReplayRounds,
 } from "@/infrastructure/db/mappers";
-import type { SessionSettings } from "@/infrastructure/db/sessionSettings.schema";
+import type {
+  ActiveRoundLineup,
+  SessionSettings,
+} from "@/infrastructure/db/sessionSettings.schema";
 import { getSupabaseClient } from "@/infrastructure/supabase/client";
 
 const INVITE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const HISTORY_SESSION_LIMIT = 30;
 const ROUNDS_PAGE_SIZE = 500;
+const CHIP_UPDATE_MAX_RETRIES = 5;
 
 function generateInviteCode(length = 6): string {
   const bytes = Crypto.getRandomValues(new Uint8Array(length));
@@ -31,6 +37,7 @@ export interface RoomSnapshot {
   readonly session: SessionRecord;
   readonly participants: readonly ParticipantRecord[];
   readonly roundCount: number;
+  readonly lastRound: LastRoundSummary | null;
 }
 
 export interface SessionHistoryItem {
@@ -52,6 +59,51 @@ function requireClient() {
     throw new Error("Supabase の環境変数が設定されていません");
   }
   return client;
+}
+
+async function applyParticipantChipDeltaWithRetry(
+  client: ReturnType<typeof requireClient>,
+  participantId: string,
+  deltas: { readonly chipDelta: number; readonly addedDelta: number },
+): Promise<void> {
+  for (let attempt = 0; attempt < CHIP_UPDATE_MAX_RETRIES; attempt += 1) {
+    const current = await client
+      .from("session_participants")
+      .select("added_chips, current_chips")
+      .eq("id", participantId)
+      .single();
+
+    if (current.error) throw new Error(current.error.message);
+
+    const addedChips = current.data?.added_chips;
+    const currentChips = current.data?.current_chips;
+    if (
+      typeof addedChips !== "number" ||
+      typeof currentChips !== "number" ||
+      !Number.isInteger(addedChips) ||
+      !Number.isInteger(currentChips)
+    ) {
+      throw new Error("参加者のチップ残高の取得に失敗しました");
+    }
+
+    const updated = await client
+      .from("session_participants")
+      .update({
+        added_chips: addedChips + deltas.addedDelta,
+        current_chips: currentChips + deltas.chipDelta,
+      })
+      .eq("id", participantId)
+      .eq("added_chips", addedChips)
+      .eq("current_chips", currentChips)
+      .select("id");
+
+    if (updated.error) throw new Error(updated.error.message);
+    if ((updated.data?.length ?? 0) > 0) {
+      return;
+    }
+  }
+
+  throw new Error("チップ残高の同時更新が競合しました。再試行してください");
 }
 
 async function fetchOnlineSessionRounds(
@@ -160,18 +212,22 @@ export const supabaseSessionRepository = {
         .order("seat_order", { ascending: true }),
       client
         .from("session_rounds")
-        .select("id", { count: "exact", head: true })
-        .eq("session_id", sessionId),
+        .select("round_no, cycle_no, parent_participant_id", { count: "exact" })
+        .eq("session_id", sessionId)
+        .order("round_no", { ascending: false })
+        .limit(1),
     ]);
 
     if (sessionRes.error) throw new Error(sessionRes.error.message);
     if (participantsRes.error) throw new Error(participantsRes.error.message);
     if (roundsRes.error) throw new Error(roundsRes.error.message);
 
+    const latestRoundRow = roundsRes.data?.[0];
     return {
       session: parseSessionRow(sessionRes.data),
       participants: (participantsRes.data ?? []).map(parseParticipantRow),
       roundCount: roundsRes.count ?? 0,
+      lastRound: latestRoundRow ? safeParseLastRoundSummary(latestRoundRow) : null,
     };
   },
 
@@ -193,6 +249,28 @@ export const supabaseSessionRepository = {
     return parseSessionRow(updated.data);
   },
 
+  async updateSessionActiveLineup(
+    sessionId: string,
+    currentSettings: SessionSettings,
+    activeRoundLineup: ActiveRoundLineup | null,
+  ): Promise<SessionRecord> {
+    const client = requireClient();
+    const updated = await client
+      .from("sessions")
+      .update({
+        settings_json: {
+          ...currentSettings,
+          activeRoundLineup,
+        },
+      })
+      .eq("id", sessionId)
+      .select("*")
+      .single();
+
+    if (updated.error) throw new Error(updated.error.message);
+    return parseSessionRow(updated.data);
+  },
+
   async updateSessionGameType(
     sessionId: string,
     currentSettings: SessionSettings,
@@ -205,6 +283,7 @@ export const supabaseSessionRepository = {
         settings_json: {
           ...currentSettings,
           gameType,
+          activeRoundLineup: null,
         },
       })
       .eq("id", sessionId)
@@ -237,34 +316,33 @@ export const supabaseSessionRepository = {
     if (roundInsert.error) throw new Error(roundInsert.error.message);
 
     const updates = input.participants
-      .filter((p) => (input.chipDeltas[p.id] ?? 0) !== 0)
-      .map((p) =>
-        client
-          .from("session_participants")
-          .update({ current_chips: p.currentChips + (input.chipDeltas[p.id] ?? 0) })
-          .eq("id", p.id),
+      .map((participant) => ({
+        participantId: participant.id,
+        chipDelta: input.chipDeltas[participant.id] ?? 0,
+      }))
+      .filter((entry) => entry.chipDelta !== 0)
+      .map((entry) =>
+        applyParticipantChipDeltaWithRetry(client, entry.participantId, {
+          chipDelta: entry.chipDelta,
+          addedDelta: 0,
+        }),
       );
 
-    const results = await Promise.all(updates);
-    const failed = results.find((res) => res.error);
-    if (failed?.error) throw new Error(failed.error.message);
+    await Promise.all(updates);
   },
 
   async addChipsToParticipant(input: {
     readonly participantId: string;
-    readonly nextAddedChips: number;
-    readonly nextCurrentChips: number;
+    readonly amount: number;
   }): Promise<void> {
+    if (!Number.isInteger(input.amount) || input.amount <= 0) {
+      throw new Error("追加チップは正の整数である必要があります");
+    }
     const client = requireClient();
-    const updated = await client
-      .from("session_participants")
-      .update({
-        added_chips: input.nextAddedChips,
-        current_chips: input.nextCurrentChips,
-      })
-      .eq("id", input.participantId);
-
-    if (updated.error) throw new Error(updated.error.message);
+    await applyParticipantChipDeltaWithRetry(client, input.participantId, {
+      chipDelta: input.amount,
+      addedDelta: input.amount,
+    });
   },
 
   async saveLocalSessionHistory(input: {

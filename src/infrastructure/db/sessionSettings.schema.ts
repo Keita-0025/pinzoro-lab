@@ -1,5 +1,16 @@
 import { z } from "zod";
 
+const ActiveRoundLineupSchema = z.object({
+  roundNo: z.number().int().min(1),
+  cycleNo: z.number().int().min(1),
+  gameType: z.enum(["chinchiro", "blackjack"]),
+  parentId: z.string().min(1),
+  childIds: z.array(z.string().min(1)).min(1),
+  baseBet: z.number().int().positive(),
+});
+
+export type ActiveRoundLineup = z.infer<typeof ActiveRoundLineupSchema>;
+
 const SessionSettingsSchema = z.object({
   gameType: z.enum(["chinchiro", "blackjack"]).default("chinchiro"),
   initialChips: z.number().int().positive().default(1000),
@@ -8,6 +19,7 @@ const SessionSettingsSchema = z.object({
   allowVita: z.boolean().default(false),
   vitaTriggerRate: z.number().min(0).max(1).default(0.15),
   chipTheme: z.enum(["classic"]).default("classic"),
+  activeRoundLineup: ActiveRoundLineupSchema.nullable().optional(),
 });
 
 export type SessionSettings = z.infer<typeof SessionSettingsSchema>;

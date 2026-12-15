@@ -68,6 +68,12 @@ const SessionRoundRowSchema = z.object({
   }),
 });
 
+const LastRoundSummarySchema = z.object({
+  round_no: z.number().int().min(1),
+  cycle_no: z.number().int().min(1),
+  parent_participant_id: z.string().uuid(),
+});
+
 const CardSuitSchema = z.enum(["spades", "hearts", "diamonds", "clubs"]);
 
 const CardRankSchema = z.union([
@@ -114,11 +120,16 @@ const RoomEventSchema = z.discriminatedUnion("type", [
     roundNo: z.number().int().min(1),
     cycleNo: z.number().int().min(1),
     deck: z.array(PlayingCardSchema).min(4),
+    parentId: z.string().uuid().optional(),
+    childIds: z.array(z.string().uuid()).min(1).optional(),
+    baseBet: z.number().int().positive().optional(),
   }),
   z.object({
     type: z.literal("BLACKJACK_ACTION"),
     actorParticipantId: z.string().uuid(),
     action: z.enum(["HIT", "STAND"]),
+    roundNo: z.number().int().min(1).optional(),
+    actionIndex: z.number().int().min(0).optional(),
   }),
   z.object({
     type: z.literal("GAME_CHANGED"),
@@ -134,6 +145,9 @@ const RoomEventSchema = z.discriminatedUnion("type", [
     type: z.literal("NEXT_ROUND_STARTED"),
     roundNo: z.number().int().min(1),
     cycleNo: z.number().int().min(1),
+    parentId: z.string().uuid().optional(),
+    childIds: z.array(z.string().uuid()).min(1).optional(),
+    baseBet: z.number().int().positive().optional(),
   }),
   z.object({
     type: z.literal("CHIPS_ADDED"),
@@ -184,6 +198,12 @@ export interface SessionRoundRecord {
   readonly gameType: GameType;
   readonly roundNo: number;
   readonly chipDeltas: Readonly<Record<string, number>>;
+}
+
+export interface LastRoundSummary {
+  readonly roundNo: number;
+  readonly cycleNo: number;
+  readonly parentParticipantId: string;
 }
 
 export type RoomEvent = z.infer<typeof RoomEventSchema>;
@@ -280,6 +300,16 @@ export function safeParseSessionRoundRow(raw: unknown): SessionRoundRecord | nul
     gameType: row.game_type,
     roundNo: row.round_no,
     chipDeltas: row.result_json.chipDeltas,
+  };
+}
+
+export function safeParseLastRoundSummary(raw: unknown): LastRoundSummary | null {
+  const parsed = LastRoundSummarySchema.safeParse(raw);
+  if (!parsed.success) return null;
+  return {
+    roundNo: parsed.data.round_no,
+    cycleNo: parsed.data.cycle_no,
+    parentParticipantId: parsed.data.parent_participant_id,
   };
 }
 

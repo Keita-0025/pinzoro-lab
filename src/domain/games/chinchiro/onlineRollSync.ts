@@ -1,12 +1,14 @@
 import type { ActiveRound } from "@/domain/games/activeRound";
 import {
   type ChinchiroRollAttemptIdentity,
+  getChinchiroTurnPlayerId,
   parseChinchiroRollAttemptKey,
 } from "@/domain/games/chinchiro/roundState";
 import type { GameType } from "@/domain/session/session";
 
 export interface TrackedActiveRound {
   readonly roundNo: number;
+  readonly cycleNo?: number;
   readonly round: ActiveRound;
 }
 
@@ -14,6 +16,62 @@ export interface SnapshotRoundSyncInput {
   readonly sessionStatus: "waiting" | "playing" | "finished";
   readonly gameType: GameType;
   readonly roundCount: number;
+  readonly expectedLineup?: {
+    readonly parentId: string;
+    readonly childIds: readonly string[];
+  } | null;
+  readonly nextCycleNo?: number;
+}
+
+function matchesExpectedLineup(
+  round: ActiveRound,
+  expectedLineup: { readonly parentId: string; readonly childIds: readonly string[] },
+): boolean {
+  if (round.state.parentId !== expectedLineup.parentId) return false;
+  if (round.state.childIds.length !== expectedLineup.childIds.length) return false;
+  return round.state.childIds.every((childId, index) => childId === expectedLineup.childIds[index]);
+}
+
+function buildTrackedChinchiroRound(
+  next: SnapshotRoundSyncInput,
+  buildChinchiroRound: () => ActiveRound | null,
+): TrackedActiveRound | null {
+  const round = buildChinchiroRound();
+  if (!round) return null;
+  return {
+    roundNo: next.roundCount + 1,
+    ...(next.nextCycleNo !== undefined ? { cycleNo: next.nextCycleNo } : {}),
+    round,
+  };
+}
+
+function resolveExistingTrackedRound(
+  prev: TrackedActiveRound,
+  next: SnapshotRoundSyncInput,
+  buildChinchiroRound: () => ActiveRound | null,
+): TrackedActiveRound | null | undefined {
+  if (prev.round.gameType !== next.gameType) return undefined;
+
+  const isCurrentActive =
+    prev.round.state.phase !== "SETTLED" && prev.roundNo === next.roundCount + 1;
+  if (isCurrentActive) {
+    if (!next.expectedLineup || matchesExpectedLineup(prev.round, next.expectedLineup)) {
+      return prev;
+    }
+    return next.gameType === "chinchiro"
+      ? buildTrackedChinchiroRound(next, buildChinchiroRound)
+      : null;
+  }
+
+  const isAwaitingNextRound =
+    prev.round.state.phase === "SETTLED" &&
+    (prev.roundNo === next.roundCount || prev.roundNo === next.roundCount + 1);
+  if (!isAwaitingNextRound) return undefined;
+
+  if (next.gameType === "chinchiro" && prev.roundNo === next.roundCount && next.expectedLineup) {
+    return buildTrackedChinchiroRound(next, buildChinchiroRound);
+  }
+  return prev;
 }
 
 export function resolveTrackedRoundForSnapshot(
@@ -22,21 +80,13 @@ export function resolveTrackedRoundForSnapshot(
   buildChinchiroRound: () => ActiveRound | null,
 ): TrackedActiveRound | null {
   if (next.sessionStatus !== "playing") return null;
-  if (prev && prev.round.gameType === next.gameType) {
-    const isCurrentActive =
-      prev.round.state.phase !== "SETTLED" && prev.roundNo === next.roundCount + 1;
-    const isAwaitingNextRound =
-      prev.round.state.phase === "SETTLED" &&
-      (prev.roundNo === next.roundCount || prev.roundNo === next.roundCount + 1);
-    if (isCurrentActive || isAwaitingNextRound) {
-      return prev;
-    }
+  if (prev) {
+    const resolved = resolveExistingTrackedRound(prev, next, buildChinchiroRound);
+    if (resolved !== undefined) return resolved;
   }
-  if (next.gameType === "chinchiro") {
-    const round = buildChinchiroRound();
-    return round ? { roundNo: next.roundCount + 1, round } : null;
-  }
-  return null;
+  return next.gameType === "chinchiro"
+    ? buildTrackedChinchiroRound(next, buildChinchiroRound)
+    : null;
 }
 
 export function resolveSubmittedRollAttempt(input: {
@@ -49,6 +99,10 @@ export function resolveSubmittedRollAttempt(input: {
     trackedRound?.round.gameType !== "chinchiro" ||
     trackedRound.round.state.phase === "SETTLED"
   ) {
+    return null;
+  }
+
+  if (getChinchiroTurnPlayerId(trackedRound.round.state) !== selfParticipantId) {
     return null;
   }
 

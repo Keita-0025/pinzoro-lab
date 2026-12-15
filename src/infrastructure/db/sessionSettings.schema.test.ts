@@ -34,4 +34,27 @@ describe("parseSessionSettings", () => {
     expect(safeParseSessionSettings("broken")).toEqual(parseSessionSettings({}));
     expect(safeParseSessionSettings(null)).toEqual(parseSessionSettings({}));
   });
+
+  it("activeRoundLineupの確定メンバー・null・不正値を検証する", () => {
+    const lineup = {
+      roundNo: 2,
+      cycleNo: 1,
+      gameType: "chinchiro" as const,
+      parentId: "p1",
+      childIds: ["p2", "p3"],
+      baseBet: 100,
+    };
+    expect(parseSessionSettings({ activeRoundLineup: lineup }).activeRoundLineup).toEqual(lineup);
+    expect(parseSessionSettings({ activeRoundLineup: null }).activeRoundLineup).toBeNull();
+    expect(parseSessionSettings({}).activeRoundLineup).toBeUndefined();
+
+    expect(() =>
+      parseSessionSettings({ activeRoundLineup: { ...lineup, childIds: [] } }),
+    ).toThrow();
+    expect(() => parseSessionSettings({ activeRoundLineup: { ...lineup, roundNo: 0 } })).toThrow();
+    expect(() => parseSessionSettings({ activeRoundLineup: { ...lineup, baseBet: 0 } })).toThrow();
+    expect(safeParseSessionSettings({ activeRoundLineup: { ...lineup, childIds: [] } })).toEqual(
+      parseSessionSettings({}),
+    );
+  });
 });

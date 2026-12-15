@@ -22,8 +22,56 @@ interface OnlineActiveRoundSectionProps {
   readonly onFinishGame: () => void;
 }
 
+function formatChipDelta(delta: number): string {
+  if (delta > 0) return `+${delta}`;
+  if (delta < 0) return `${delta}`;
+  return "±0";
+}
+
+function SettlementSummaryList({
+  activeRound,
+  participants,
+}: {
+  readonly activeRound: ActiveRound;
+  readonly participants: readonly ParticipantRecord[];
+}) {
+  const activeParticipantIds = new Set<string>([
+    activeRound.state.parentId,
+    ...activeRound.state.childIds,
+  ]);
+  const deltas = activeRound.state.chipDeltas;
+
+  return (
+    <View style={styles.settlementList}>
+      {participants.map((participant) => {
+        const participated = activeParticipantIds.has(participant.id);
+        const delta = deltas[participant.id] ?? 0;
+        return (
+          <View key={participant.id} style={styles.settlementRow}>
+            <Text style={styles.settlementName}>{participant.displayName}</Text>
+            {participated ? (
+              <Text
+                style={[
+                  styles.settlementDelta,
+                  delta > 0 && styles.deltaPositive,
+                  delta < 0 && styles.deltaNegative,
+                ]}
+              >
+                {formatChipDelta(delta)}
+              </Text>
+            ) : (
+              <Text style={styles.settlementSpectator}>観戦（対象外）</Text>
+            )}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
 function TurnCardContent({
   activeRound,
+  participants,
   activePlayer,
   isHost,
   isSettled,
@@ -33,6 +81,7 @@ function TurnCardContent({
 }: Pick<
   OnlineActiveRoundSectionProps,
   | "activeRound"
+  | "participants"
   | "activePlayer"
   | "isHost"
   | "isSettled"
@@ -44,6 +93,7 @@ function TurnCardContent({
     return (
       <>
         <Text style={styles.turnHeading}>精算完了！</Text>
+        <SettlementSummaryList activeRound={activeRound} participants={participants} />
         {isHost ? (
           <Pressable
             disabled={isSettling}
@@ -130,6 +180,7 @@ export function OnlineActiveRoundSection({
       <View style={[styles.turnCard, isActiveChinchiro && styles.compactTurnCard]}>
         <TurnCardContent
           activeRound={activeRound}
+          participants={participants}
           activePlayer={activePlayer}
           isHost={isHost}
           isSettled={isSettled}
@@ -233,6 +284,38 @@ const styles = StyleSheet.create({
     color: "#F9FAFB",
     fontSize: 19,
     fontWeight: "900",
+  },
+  settlementList: {
+    gap: 4,
+    paddingVertical: 4,
+  },
+  settlementRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
+  },
+  settlementName: {
+    color: "#E5E7EB",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  settlementDelta: {
+    color: "#D1D5DB",
+    fontSize: 13,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
+  },
+  deltaPositive: {
+    color: "#34D399",
+  },
+  deltaNegative: {
+    color: "#F87171",
+  },
+  settlementSpectator: {
+    color: "#9CA3AF",
+    fontSize: 12,
+    fontWeight: "700",
   },
   parentHandText: {
     fontSize: 12,
