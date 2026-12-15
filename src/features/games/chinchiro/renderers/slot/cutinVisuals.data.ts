@@ -60,15 +60,6 @@ export const VIP_CUTIN_ASSETS: Readonly<Record<VipCutinAssetKey, number>> = {
   vip_mpose: require("../../../../../../assets/cutin/vip-mpose.jpg"),
 };
 
-export const RAINBOW_PRISM_STOPS: readonly string[] = [
-  "rgba(56, 189, 248, 0.34)",
-  "rgba(52, 211, 153, 0.34)",
-  "rgba(255, 224, 130, 0.42)",
-  "rgba(255, 98, 135, 0.38)",
-  "rgba(192, 132, 252, 0.36)",
-  "rgba(56, 189, 248, 0.34)",
-];
-
 export const CUTIN_VISUAL_SPECS: Readonly<Record<CutinKind, CutinVisualSpec>> = {
   blue: {
     stageMode: "banner",
