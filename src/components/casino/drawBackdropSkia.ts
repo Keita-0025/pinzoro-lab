@@ -358,6 +358,7 @@ export function createBackdropPicture(
         labelY + 11,
         amountFont,
         makeFillPaint(amountShader),
+        STAGE_LOGICAL_WIDTH - 64,
       );
 
       drawFeltTableAndGoldLeaf(canvas, stageHeight, horizonY, tableCenterY, tier, nextUnit);

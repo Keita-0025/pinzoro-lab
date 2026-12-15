@@ -1,6 +1,6 @@
 import { Canvas, Group, Picture } from "@shopify/react-native-skia";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type LayoutChangeEvent, StyleSheet, Text, View } from "react-native";
+import { Keyboard, type LayoutChangeEvent, StyleSheet, Text, View } from "react-native";
 import {
   type FrameCallback,
   type FrameInfo,
@@ -13,38 +13,32 @@ import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import {
   createBetShow,
   evaluateShowPlaybackTime,
-  formatBetChipBreakdown,
+  formatBetAmountBreakdown,
   pickNextThrowStyle,
 } from "@/domain/chips/betMotion";
 import {
   BET_AMOUNTS,
+  type BetAmountOption,
   STAGE_LOGICAL_WIDTH,
   type StageModeId,
   type ThrowStyleId,
 } from "@/domain/chips/betMotion.data";
 import type { BetShow } from "@/domain/chips/betShowBuilder";
 import {
-  type BetConfirmGuardState,
   type BetStageResetInput,
-  clearBetConfirmGuard,
-  createBetConfirmGuardState,
   createBetStageResetInput,
-  evaluateBetConfirmGuard,
   isSameBetStageResetInput,
-  normalizeBetStageTurnKey,
   resolveInitialBetAmount,
   resolveInitialStageMode,
-  syncBetConfirmGuardTurn,
-  tryConfirmBetTurn,
-  tryQuickStartTurn,
 } from "@/domain/chips/betStageState";
+import { evaluateCustomBetControlState, parseCustomBetInput } from "@/domain/chips/customBetInput";
 import { BetDeckControls } from "./BetDeckControls";
 import { createBackdropPicture } from "./drawBackdropSkia";
 import { createRackChipPicture } from "./drawChipPicturesSkia";
 import { createShowFramePicture } from "./drawShowEffectsSkia";
-import { TIER_LOOKS } from "./palette.data";
 import { getSharedCasinoSkiaFonts, getSharedChipSpadePath } from "./skiaPrimitives";
 import { CASINO_THEME } from "./theme.data";
+import { useBetConfirmGuard } from "./useBetConfirmGuard";
 
 export interface BetTableStageProps {
   readonly turnKey?: string;
@@ -61,70 +55,13 @@ export interface BetTableStageProps {
   readonly onQuickStart?: () => void;
 }
 
-function useBetConfirmGuard(
-  turnKey: string | undefined,
-  confirmGuardMs: number,
-  onConfirmBet: ((amount: number) => void) | undefined,
-  onQuickStart: (() => void) | undefined,
-) {
-  const resolvedTurnKey = normalizeBetStageTurnKey(turnKey);
-  const confirmedTurnKeyRef = useRef<string | null>(null);
-  const [guardState, setGuardState] = useState<BetConfirmGuardState>(() =>
-    createBetConfirmGuardState(resolvedTurnKey, confirmGuardMs),
-  );
-
-  const flags = evaluateBetConfirmGuard(guardState, resolvedTurnKey, confirmGuardMs);
-
-  useEffect(() => {
-    if (confirmedTurnKeyRef.current !== resolvedTurnKey) {
-      confirmedTurnKeyRef.current = null;
-    }
-    setGuardState((prev) => syncBetConfirmGuardTurn(prev, resolvedTurnKey, confirmGuardMs));
-    if (!Number.isFinite(confirmGuardMs) || confirmGuardMs <= 0) {
-      return;
-    }
-    const timer = setTimeout(() => {
-      setGuardState((prev) => clearBetConfirmGuard(prev, resolvedTurnKey, confirmGuardMs));
-    }, confirmGuardMs);
-    return () => clearTimeout(timer);
-  }, [confirmGuardMs, resolvedTurnKey]);
-
-  const handleConfirmBet = useCallback(
-    (confirmedAmount: number) => {
-      if (
-        !onConfirmBet ||
-        confirmedTurnKeyRef.current === resolvedTurnKey ||
-        flags.isConfirmDisabled
-      ) {
-        return;
-      }
-      confirmedTurnKeyRef.current = resolvedTurnKey;
-      setGuardState((prev) => tryConfirmBetTurn(prev, resolvedTurnKey, confirmGuardMs).nextState);
-      onConfirmBet(confirmedAmount);
-    },
-    [confirmGuardMs, flags.isConfirmDisabled, onConfirmBet, resolvedTurnKey],
-  );
-
-  const handleQuickStart = useCallback(() => {
-    if (
-      !onQuickStart ||
-      confirmedTurnKeyRef.current === resolvedTurnKey ||
-      flags.isQuickStartDisabled
-    ) {
-      return;
-    }
-    confirmedTurnKeyRef.current = resolvedTurnKey;
-    setGuardState((prev) => tryQuickStartTurn(prev, resolvedTurnKey, confirmGuardMs).nextState);
-    onQuickStart();
-  }, [confirmGuardMs, flags.isQuickStartDisabled, onQuickStart, resolvedTurnKey]);
-
-  return {
-    isConfirmDisabled: flags.isConfirmDisabled,
-    isQuickStartDisabled: flags.isQuickStartDisabled,
-    handleConfirmBet: onConfirmBet ? handleConfirmBet : undefined,
-    handleQuickStart: onQuickStart ? handleQuickStart : undefined,
-  };
+interface BetStageSnapshot {
+  readonly amount: number;
+  readonly mode: StageModeId;
+  readonly show: BetShow;
 }
+
+const CUSTOM_THROW_DEBOUNCE_MS = 450;
 
 export function BetTableStage({
   turnKey,
@@ -147,25 +84,41 @@ export function BetTableStage({
     [resolvedInitial, startWithOpening, turnKey],
   );
   const styleBagsRef = useRef<Map<number, ThrowStyleId[]>>(new Map());
+  const customThrowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [stageWidth, setStageWidth] = useState(340);
   const confirmGuard = useBetConfirmGuard(turnKey, confirmGuardMs, onConfirmBet, onQuickStart);
 
-  const initialMode = resolveInitialStageMode(resolvedInitial, startWithOpening);
   const [prevResetInput, setPrevResetInput] = useState<BetStageResetInput>(resetInput);
-  const [amount, setAmount] = useState<number>(resolvedInitial);
-  const [mode, setMode] = useState<StageModeId>(initialMode);
-  const [show, setShow] = useState<BetShow>(() => createBetShow(resolvedInitial, initialMode));
+  const [stage, setStage] = useState<BetStageSnapshot>(() => {
+    const initialMode = resolveInitialStageMode(resolvedInitial, startWithOpening);
+    return {
+      amount: resolvedInitial,
+      mode: initialMode,
+      show: createBetShow(resolvedInitial, initialMode),
+    };
+  });
+  const [inputText, setInputText] = useState<string>(() => String(resolvedInitial));
   const [initialBreakdown] = useState<string>(() =>
-    formatBetChipBreakdown(show.bodies.flatMap((body) => body.ids)),
+    formatBetAmountBreakdown(
+      stage.show.amount,
+      stage.show.bodies.flatMap((body) => body.ids),
+    ),
   );
   const lastSyncedResetInputRef = useRef<BetStageResetInput | null>(null);
+  const latestInputTextRef = useRef<string>(inputText);
+  const stageAmountRef = useRef<number>(stage.amount);
+  const stageModeRef = useRef<StageModeId>(stage.mode);
+  const skipBlurForConfirmRef = useRef<boolean>(false);
 
   if (!isSameBetStageResetInput(prevResetInput, resetInput)) {
+    const nextMode = resolveInitialStageMode(resolvedInitial, startWithOpening, stage.mode);
+    const nextShow = createBetShow(resolvedInitial, nextMode);
     setPrevResetInput(resetInput);
-    setAmount(resolvedInitial);
-    setMode(initialMode);
-    setShow(createBetShow(resolvedInitial, initialMode));
+    setStage({ amount: resolvedInitial, mode: nextMode, show: nextShow });
+    setInputText(String(resolvedInitial));
   }
+
+  const controlState = evaluateCustomBetControlState(inputText, stage.amount);
 
   const isCompactStage = stageWidth <= 580;
   const stageAspectRatio = isCompactStage ? 800 / 680 : 800 / 540;
@@ -186,17 +139,18 @@ export function BetTableStage({
   );
 
   const backdropPicture = useMemo(
-    () => createBackdropPicture(amount, stageLogicalHeight, fonts),
-    [amount, stageLogicalHeight, fonts],
+    () => createBackdropPicture(stage.amount, stageLogicalHeight, fonts),
+    [stage.amount, stageLogicalHeight, fonts],
   );
 
-  const showShared = useSharedValue<BetShow>(show);
+  const showShared = useSharedValue<BetShow>(stage.show);
   const breakdownShared = useSharedValue<string>(initialBreakdown);
   const stageHeightShared = useSharedValue<number>(stageLogicalHeight);
   const elapsedSecShared = useSharedValue<number>(0);
-  const speedShared = useSharedValue<number>(1);
-  const shouldSnapInitially = initialMode === "opening" || reducedMotion;
-  const playbackSecShared = useSharedValue<number>(shouldSnapInitially ? show.lengthSec + 1 : 0);
+  const shouldSnapInitially = stage.mode === "opening" || reducedMotion;
+  const playbackSecShared = useSharedValue<number>(
+    shouldSnapInitially ? stage.show.lengthSec + 1 : 0,
+  );
   const isPlayingShared = useSharedValue<boolean>(false);
   const playbackIdRef = useRef<number>(0);
   const playbackIdShared = useSharedValue<number>(0);
@@ -205,6 +159,13 @@ export function BetTableStage({
   const stopFrameLoop = useCallback((expectedPlaybackId: number) => {
     if (playbackIdRef.current !== expectedPlaybackId) return;
     frameCallbackRef.current?.setActive(false);
+  }, []);
+
+  const clearCustomThrowTimer = useCallback(() => {
+    if (customThrowTimerRef.current !== null) {
+      clearTimeout(customThrowTimerRef.current);
+      customThrowTimerRef.current = null;
+    }
   }, []);
 
   const handleFrame = useCallback(
@@ -218,11 +179,7 @@ export function BetTableStage({
       const deltaSec = Math.min(0.034, Math.max(0, deltaMs * 0.001));
       elapsedSecShared.value += deltaSec;
       const currentShow = showShared.value;
-      const nextTime = evaluateShowPlaybackTime(
-        elapsedSecShared.value,
-        currentShow.endSec,
-        speedShared.value,
-      );
+      const nextTime = evaluateShowPlaybackTime(elapsedSecShared.value, currentShow.endSec, 1);
       playbackSecShared.value = nextTime;
       if (nextTime >= currentShow.lengthSec) {
         isPlayingShared.value = false;
@@ -235,7 +192,6 @@ export function BetTableStage({
       playbackIdShared,
       playbackSecShared,
       showShared,
-      speedShared,
       stopFrameLoop,
     ],
   );
@@ -256,17 +212,19 @@ export function BetTableStage({
   }, [frameCallback, isPlayingShared]);
 
   const startPlayback = useCallback(
-    (nextShow: BetShow, speed: number, snapToEnd: boolean) => {
+    (nextShow: BetShow, snapToEnd: boolean) => {
       const nextPlaybackId = playbackIdRef.current + 1;
       playbackIdRef.current = nextPlaybackId;
-      const nextBreakdown = formatBetChipBreakdown(nextShow.bodies.flatMap((body) => body.ids));
+      const nextBreakdown = formatBetAmountBreakdown(
+        nextShow.amount,
+        nextShow.bodies.flatMap((body) => body.ids),
+      );
       const shouldSnap = snapToEnd || reducedMotion;
 
       scheduleOnUI(() => {
         "worklet";
         showShared.value = nextShow;
         breakdownShared.value = nextBreakdown;
-        speedShared.value = speed;
         elapsedSecShared.value = 0;
         playbackSecShared.value = shouldSnap ? nextShow.lengthSec + 1 : 0;
         isPlayingShared.value = !shouldSnap;
@@ -287,7 +245,6 @@ export function BetTableStage({
       playbackSecShared,
       reducedMotion,
       showShared,
-      speedShared,
       stopFrameLoop,
     ],
   );
@@ -319,9 +276,13 @@ export function BetTableStage({
   useEffect(() => {
     if (isSameBetStageResetInput(lastSyncedResetInputRef.current, resetInput)) return;
     lastSyncedResetInputRef.current = resetInput;
+    latestInputTextRef.current = String(stage.amount);
+    stageAmountRef.current = stage.amount;
+    stageModeRef.current = stage.mode;
+    skipBlurForConfirmRef.current = false;
     styleBagsRef.current.clear();
-    startPlayback(show, 1, mode === "opening");
-  }, [mode, resetInput, show, startPlayback]);
+    startPlayback(stage.show, stage.mode === "opening");
+  }, [resetInput, stage.amount, stage.mode, stage.show, startPlayback]);
 
   const dynamicFramePicture = useDerivedValue(() => {
     return createShowFramePicture(
@@ -334,23 +295,108 @@ export function BetTableStage({
     );
   }, [fonts, spadePath]);
 
+  const onAmountChangeRef = useRef(onAmountChange);
+  useEffect(() => {
+    onAmountChangeRef.current = onAmountChange;
+  }, [onAmountChange]);
+
   const triggerThrow = useCallback(
-    (nextAmount: number, chosenStyle?: ThrowStyleId) => {
-      const nextStyle = chosenStyle ?? pickNextThrowStyle(nextAmount, mode, styleBagsRef.current);
+    (nextAmount: number) => {
+      const nextStyle = pickNextThrowStyle(nextAmount, stageModeRef.current, styleBagsRef.current);
       const nextShow = createBetShow(nextAmount, nextStyle);
-      setAmount(nextAmount);
-      setMode(nextStyle);
-      setShow(nextShow);
-      onAmountChange?.(nextAmount);
-      startPlayback(nextShow, 1, false);
+      stageAmountRef.current = nextAmount;
+      stageModeRef.current = nextStyle;
+      setStage({ amount: nextAmount, mode: nextStyle, show: nextShow });
+      onAmountChangeRef.current?.(nextAmount);
+      startPlayback(nextShow, false);
     },
-    [mode, onAmountChange, startPlayback],
+    [startPlayback],
   );
 
-  const handleSlowReplay = useCallback(() => {
-    if (mode === "opening" || reducedMotion) return;
-    startPlayback(show, 0.35, false);
-  }, [mode, reducedMotion, show, startPlayback]);
+  useEffect(() => {
+    void resetInput;
+    clearCustomThrowTimer();
+    if (!controlState.canApplyToStage || controlState.confirmAmount === null) {
+      return;
+    }
+    const nextAmount = controlState.confirmAmount;
+    customThrowTimerRef.current = setTimeout(() => {
+      customThrowTimerRef.current = null;
+      triggerThrow(nextAmount);
+    }, CUSTOM_THROW_DEBOUNCE_MS);
+    return clearCustomThrowTimer;
+  }, [
+    clearCustomThrowTimer,
+    controlState.canApplyToStage,
+    controlState.confirmAmount,
+    resetInput,
+    triggerThrow,
+  ]);
+
+  const commitParsedCustomAmount = useCallback(() => {
+    const parsed = parseCustomBetInput(latestInputTextRef.current);
+    if (!parsed.ok) return;
+    const normalizedText = String(parsed.amount);
+    if (normalizedText !== latestInputTextRef.current) {
+      latestInputTextRef.current = normalizedText;
+      setInputText(normalizedText);
+    }
+    if (parsed.amount !== stageAmountRef.current) {
+      triggerThrow(parsed.amount);
+    }
+  }, [triggerThrow]);
+
+  const handleChangeCustomAmountText = useCallback((nextText: string) => {
+    skipBlurForConfirmRef.current = false;
+    latestInputTextRef.current = nextText;
+    setInputText(nextText);
+  }, []);
+
+  const handleSelectPreset = useCallback(
+    (value: BetAmountOption) => {
+      clearCustomThrowTimer();
+      skipBlurForConfirmRef.current = false;
+      const nextText = String(value);
+      latestInputTextRef.current = nextText;
+      setInputText(nextText);
+      triggerThrow(value);
+      Keyboard.dismiss();
+    },
+    [clearCustomThrowTimer, triggerThrow],
+  );
+
+  const handleApplyCustomAmount = useCallback(() => {
+    clearCustomThrowTimer();
+    skipBlurForConfirmRef.current = false;
+    commitParsedCustomAmount();
+    Keyboard.dismiss();
+  }, [clearCustomThrowTimer, commitParsedCustomAmount]);
+
+  const handleBlurCustomAmount = useCallback(() => {
+    clearCustomThrowTimer();
+    if (skipBlurForConfirmRef.current) {
+      skipBlurForConfirmRef.current = false;
+      return;
+    }
+    commitParsedCustomAmount();
+  }, [clearCustomThrowTimer, commitParsedCustomAmount]);
+
+  const handleConfirmBet = useCallback(
+    (confirmedAmount: number) => {
+      clearCustomThrowTimer();
+      skipBlurForConfirmRef.current = true;
+      Keyboard.dismiss();
+      confirmGuard.handleConfirmBet?.(confirmedAmount);
+    },
+    [clearCustomThrowTimer, confirmGuard.handleConfirmBet],
+  );
+
+  const handleQuickStart = useCallback(() => {
+    clearCustomThrowTimer();
+    skipBlurForConfirmRef.current = true;
+    Keyboard.dismiss();
+    confirmGuard.handleQuickStart?.();
+  }, [clearCustomThrowTimer, confirmGuard.handleQuickStart]);
 
   const handleStageLayout = useCallback((event: LayoutChangeEvent) => {
     const measured = Math.round(event.nativeEvent.layout.width);
@@ -359,7 +405,8 @@ export function BetTableStage({
     }
   }, []);
 
-  const isOverChips = playerChips !== undefined && (playerChips < 0 || amount > playerChips);
+  const isOverChips =
+    playerChips !== undefined && (playerChips < 0 || controlState.effectiveAmount > playerChips);
 
   return (
     <View style={styles.salon}>
@@ -389,22 +436,23 @@ export function BetTableStage({
       </View>
 
       <BetDeckControls
-        amount={amount}
-        mode={mode}
-        tierLook={TIER_LOOKS[show.tier]}
+        selectedPresetAmount={controlState.selectedPresetAmount}
         stageWidth={stageWidth}
-        isSlowDisabled={mode === "opening" || reducedMotion}
         rackPictures={rackPictures}
-        onSelectAmount={(value) => triggerThrow(value)}
-        onSelectStyle={(styleId) => triggerThrow(amount, styleId)}
-        onReplayRandom={() => triggerThrow(amount)}
-        onSlowReplay={handleSlowReplay}
+        onSelectAmount={handleSelectPreset}
+        customAmountText={inputText}
+        customAmountError={controlState.errorMessage}
+        canApplyCustomAmount={controlState.canApplyToStage}
+        onChangeCustomAmountText={handleChangeCustomAmountText}
+        onApplyCustomAmount={handleApplyCustomAmount}
+        onBlurCustomAmount={handleBlurCustomAmount}
+        confirmAmount={controlState.confirmAmount}
         confirmButtonLabel={confirmButtonLabel}
-        isConfirmDisabled={confirmGuard.isConfirmDisabled}
-        onConfirmBet={confirmGuard.handleConfirmBet}
+        isConfirmDisabled={confirmGuard.isConfirmDisabled || controlState.confirmAmount === null}
+        onConfirmBet={confirmGuard.handleConfirmBet ? handleConfirmBet : undefined}
         quickStartLabel={quickStartLabel}
         isQuickStartDisabled={confirmGuard.isQuickStartDisabled}
-        onQuickStart={confirmGuard.handleQuickStart}
+        onQuickStart={confirmGuard.handleQuickStart ? handleQuickStart : undefined}
       />
     </View>
   );

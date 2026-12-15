@@ -1,4 +1,6 @@
-import type { StageModeId } from "./betMotion.data";
+import { pickNextThrowStyle } from "./betMotion";
+import type { StageModeId, ThrowStyleId } from "./betMotion.data";
+import { MAX_CUSTOM_BET_AMOUNT, MIN_CUSTOM_BET_AMOUNT } from "./customBetInput";
 
 const DEFAULT_BET_STAGE_TURN_KEY = "__default__";
 
@@ -46,14 +48,28 @@ export function normalizeBetStageTurnKey(turnKey: string | undefined): string {
 }
 
 export function resolveInitialBetAmount(candidate: number | undefined): number {
-  if (candidate !== undefined && Number.isFinite(candidate) && candidate > 0) {
+  if (
+    candidate !== undefined &&
+    Number.isSafeInteger(candidate) &&
+    candidate >= MIN_CUSTOM_BET_AMOUNT &&
+    candidate <= MAX_CUSTOM_BET_AMOUNT
+  ) {
     return candidate;
   }
   return 5000;
 }
 
-export function resolveInitialStageMode(amount: number, startWithOpening: boolean): StageModeId {
-  return startWithOpening && amount === 5000 ? "opening" : "stack";
+export function resolveInitialStageMode(
+  amount: number,
+  startWithOpening: boolean,
+  previousMode: StageModeId = "opening",
+  bags: Map<number, ThrowStyleId[]> = new Map(),
+  rng: () => number = Math.random,
+): StageModeId {
+  if (startWithOpening && amount === 5000) {
+    return "opening";
+  }
+  return pickNextThrowStyle(amount, previousMode, bags, rng);
 }
 
 export function createBetStageResetInput(

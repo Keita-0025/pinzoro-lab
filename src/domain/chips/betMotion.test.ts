@@ -3,6 +3,7 @@ import {
   createBetShow,
   evaluateChipBodyPose,
   evaluateShowPlaybackTime,
+  formatBetAmountBreakdown,
   formatBetChipBreakdown,
   getChipIdsForBetAmount,
   isThrowStyleAvailable,
@@ -10,7 +11,12 @@ import {
   projectChipOrientation,
   resolveBetTier,
 } from "@/domain/chips/betMotion";
-import { BET_AMOUNTS, STAGE_TILT_RATIO, type ThrowStyleId } from "@/domain/chips/betMotion.data";
+import {
+  ALL_THROW_STYLES,
+  BET_AMOUNTS,
+  STAGE_TILT_RATIO,
+  type ThrowStyleId,
+} from "@/domain/chips/betMotion.data";
 
 function createDeterministicRng(seed = 1234567): () => number {
   let state = seed;
@@ -18,6 +24,15 @@ function createDeterministicRng(seed = 1234567): () => number {
     state = (state * 48271) % 2147483647;
     return state / 2147483647;
   };
+}
+
+function sumBreakdownLabel(label: string): number {
+  return label.split("   +   ").reduce((total, segment) => {
+    const [unitRaw, countRaw] = segment.split(" × ");
+    const unit = Number((unitRaw ?? "0").replace(/,/g, ""));
+    const count = Number((countRaw ?? "0").replace(/,/g, ""));
+    return total + unit * count;
+  }, 0);
 }
 
 describe("betMotion pure domain logic", () => {
@@ -89,26 +104,59 @@ describe("betMotion pure domain logic", () => {
     const nonDefaultOpening = createBetShow(500, "opening", rng);
     expect(nonDefaultOpening.bodies.flatMap((body) => body.ids)).toEqual([3, 3, 3, 3, 3]);
 
-    const styles: readonly ThrowStyleId[] = [
-      "stack",
-      "drop2",
-      "drop3",
-      "drop4",
-      "slam",
-      "roll",
-      "spin",
-      "pause",
-      "waves",
-      "cascade",
-    ];
-
-    for (const style of styles) {
+    for (const style of ALL_THROW_STYLES) {
       const show = createBetShow(5000, style, rng);
       const totalChips = show.bodies.reduce((sum, body) => sum + body.ids.length, 0);
       expect(totalChips).toBe(6);
       expect(show.pulses.length).toBe(show.bodies.length);
       expect(show.endSec).toBeGreaterThan(0);
       expect(show.lengthSec).toBeGreaterThan(show.endSec);
+    }
+  });
+
+  it("プリセット外の自由入力BET額でも全利用可能スタイルで破綻なく演出が生成される", () => {
+    const rng = createDeterministicRng(2026);
+    const customAmounts = [1, 75, 250, 777, 1500, 10000, 1_000_000] as const;
+
+    for (const amount of customAmounts) {
+      const chipIds = getChipIdsForBetAmount(amount);
+      expect(chipIds.length).toBeGreaterThanOrEqual(1);
+      expect(chipIds.length).toBeLessThanOrEqual(6);
+      for (const chipId of chipIds) {
+        expect(chipId).toBeGreaterThanOrEqual(0);
+        expect(chipId).toBeLessThanOrEqual(5);
+      }
+
+      const availableStyles = ALL_THROW_STYLES.filter((style) =>
+        isThrowStyleAvailable(amount, style),
+      );
+      expect(availableStyles.length).toBeGreaterThan(0);
+
+      for (const style of availableStyles) {
+        const show = createBetShow(amount, style, rng);
+        expect(show.bodies.length).toBeGreaterThan(0);
+        expect(show.pulses.length).toBe(show.bodies.length);
+        expect(show.endSec).toBeGreaterThan(0);
+        expect(show.lengthSec).toBeGreaterThan(show.endSec);
+
+        for (const body of show.bodies) {
+          expect(Number.isFinite(body.x)).toBe(true);
+          expect(Number.isFinite(body.y)).toBe(true);
+          expect(Number.isFinite(body.startX)).toBe(true);
+          expect(Number.isFinite(body.startY)).toBe(true);
+          expect(Number.isFinite(body.hitSec)).toBe(true);
+
+          const midPose = evaluateChipBodyPose(
+            body,
+            body.startSec + body.durationSec * 0.5,
+            680,
+            436,
+          );
+          expect(Number.isFinite(midPose.x)).toBe(true);
+          expect(Number.isFinite(midPose.y)).toBe(true);
+          expect(Number.isFinite(midPose.pitch)).toBe(true);
+        }
+      }
     }
   });
 
@@ -165,9 +213,28 @@ describe("betMotion pure domain logic", () => {
     expect(evaluateShowPlaybackTime(boundary + 0.5, showEnd, 0.35)).toBeCloseTo(1.3, 6);
   });
 
-  it("チップ内訳ラベルが高額チップ順にフォーマットされる", () => {
+  it("チップ内訳ラベルが高額チップ順にフォーマットされ、自由入力額も正確な合計内訳を返す", () => {
     expect(formatBetChipBreakdown([4, 5, 5, 5, 4, 5])).toBe("1,000 × 4   +   500 × 2");
     expect(formatBetChipBreakdown([2, 2])).toBe("25 × 2");
     expect(formatBetChipBreakdown([3, 3, 3, 3, 3])).toBe("100 × 5");
+
+    expect(formatBetAmountBreakdown(5000, getChipIdsForBetAmount(5000))).toBe(
+      "1,000 × 4   +   500 × 2",
+    );
+    expect(formatBetAmountBreakdown(1000, getChipIdsForBetAmount(1000))).toBe(
+      "500 × 1   +   100 × 5",
+    );
+
+    const customAmounts = [1, 75, 250, 777, 1500, 10000, 1_000_000] as const;
+    for (const amount of customAmounts) {
+      const label = formatBetAmountBreakdown(amount, getChipIdsForBetAmount(amount));
+      expect(sumBreakdownLabel(label)).toBe(amount);
+    }
+    expect(formatBetAmountBreakdown(777, getChipIdsForBetAmount(777))).toBe(
+      "500 × 1   +   100 × 2   +   25 × 3   +   1 × 2",
+    );
+    expect(formatBetAmountBreakdown(1_000_000, getChipIdsForBetAmount(1_000_000))).toBe(
+      "1,000 × 1,000",
+    );
   });
 });
