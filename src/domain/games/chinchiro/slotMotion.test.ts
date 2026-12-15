@@ -5,11 +5,13 @@ import {
   evaluateLeverPullProgress,
   evaluateStopBounceOffset,
   projectDrumSlot,
+  resolveDrumReelGeometry,
   resolveDrumVisibleSlots,
   resolveRemainingReelIndex,
 } from "@/domain/games/chinchiro/slotMotion";
 import {
   LEVER_PULL_DURATION_MS,
+  SLOT_LAYOUT,
   STOP_BOUNCE_DURATION_MS,
 } from "@/domain/games/chinchiro/slotMotion.data";
 
@@ -120,5 +122,162 @@ describe("slotMotion stop bounce, lever pull, and cylindrical drum projection", 
     }
 
     expect(projectDrumSlot(3, 1, radiusPx)).toBeNull();
+  });
+
+  const measureSlotGaps = (
+    upper: { readonly yOffset: number; readonly scaleY: number },
+    lower: { readonly yOffset: number; readonly scaleY: number },
+    dieSizePx: number,
+    dropShadowOffsetY: number,
+  ) => {
+    const halfDie = dieSizePx * 0.5;
+    const lowerTop = lower.yOffset - halfDie * lower.scaleY;
+    return {
+      bodyGap: lowerTop - (upper.yOffset + halfDie * upper.scaleY),
+      shadowGap: lowerTop - (upper.yOffset + (halfDie + dropShadowOffsetY) * upper.scaleY),
+    };
+  };
+
+  const scanReelPhaseGaps = (reel: (typeof SLOT_LAYOUT.reels)[number]) => {
+    const geometry = resolveDrumReelGeometry(reel);
+    let minBodyGap = Number.POSITIVE_INFINITY;
+    let minShadowGap = Number.POSITIVE_INFINITY;
+    let maxBodyGap = Number.NEGATIVE_INFINITY;
+
+    for (let step = -500; step <= 500; step += 1) {
+      const slots = resolveDrumVisibleSlots(
+        1,
+        step / 1000,
+        geometry.radiusPx,
+        geometry.faceStepRad,
+      );
+      expect(slots.length).toBeGreaterThanOrEqual(3);
+
+      for (let i = 0; i < slots.length - 1; i += 1) {
+        const upper = slots[i];
+        const lower = slots[i + 1];
+        if (!upper || !lower) continue;
+        const { bodyGap, shadowGap } = measureSlotGaps(
+          upper,
+          lower,
+          geometry.dieSizePx,
+          geometry.dropShadowOffsetY,
+        );
+        minBodyGap = Math.min(minBodyGap, bodyGap);
+        minShadowGap = Math.min(minShadowGap, shadowGap);
+        maxBodyGap = Math.max(maxBodyGap, bodyGap);
+      }
+    }
+
+    return { geometry, minBodyGap, minShadowGap, maxBodyGap };
+  };
+
+  it("実レイアウト全リールの全位相で隣接サイコロがドロップシャドウ込みでも重ならず、過大な隙間にもならない", () => {
+    for (const reel of SLOT_LAYOUT.reels) {
+      const { geometry, minBodyGap, minShadowGap, maxBodyGap } = scanReelPhaseGaps(reel);
+      expect(minBodyGap).toBeGreaterThan(0);
+      expect(minShadowGap).toBeGreaterThan(0);
+      expect(maxBodyGap).toBeLessThan(geometry.dieSizePx * 0.25);
+    }
+  });
+
+  it("静止時と回転中間の中央付近でサイコロサイズの10〜18%の適度な隙間と3面収容を保つ", () => {
+    const reel = SLOT_LAYOUT.reels[0];
+    const geometry = resolveDrumReelGeometry(reel);
+    const halfDie = geometry.dieSizePx * 0.5;
+
+    const restSlots = resolveDrumVisibleSlots(1, 0, geometry.radiusPx, geometry.faceStepRad);
+    expect(restSlots).toHaveLength(3);
+    const [topSlot, centerSlot, bottomSlot] = restSlots;
+    expect(topSlot).toBeDefined();
+    expect(centerSlot).toBeDefined();
+    expect(bottomSlot).toBeDefined();
+    if (!topSlot || !centerSlot || !bottomSlot) return;
+
+    for (const [upper, lower] of [
+      [topSlot, centerSlot],
+      [centerSlot, bottomSlot],
+    ] as const) {
+      const gaps = measureSlotGaps(upper, lower, geometry.dieSizePx, geometry.dropShadowOffsetY);
+      expect(gaps.bodyGap).toBeGreaterThanOrEqual(geometry.dieSizePx * 0.1);
+      expect(gaps.bodyGap).toBeLessThanOrEqual(geometry.dieSizePx * 0.18);
+      expect(gaps.shadowGap).toBeGreaterThan(5);
+    }
+
+    const topOuterEdge = topSlot.yOffset - halfDie * topSlot.scaleY;
+    const bottomOuterEdge = bottomSlot.yOffset + halfDie * bottomSlot.scaleY;
+    expect(Math.abs(topOuterEdge)).toBeLessThanOrEqual(reel.h * 0.5);
+    expect(Math.abs(bottomOuterEdge)).toBeLessThanOrEqual(reel.h * 0.5);
+
+    const midSlots = resolveDrumVisibleSlots(1, 0.5, geometry.radiusPx, geometry.faceStepRad);
+    const midCenterPair = midSlots.filter((slot) => Math.abs(slot.theta) < geometry.faceStepRad);
+    expect(midCenterPair).toHaveLength(2);
+    const [midUpper, midLower] = midCenterPair;
+    if (!midUpper || !midLower) return;
+
+    const midGaps = measureSlotGaps(
+      midUpper,
+      midLower,
+      geometry.dieSizePx,
+      geometry.dropShadowOffsetY,
+    );
+    expect(midGaps.bodyGap).toBeGreaterThanOrEqual(geometry.dieSizePx * 0.1);
+    expect(midGaps.bodyGap).toBeLessThanOrEqual(geometry.dieSizePx * 0.18);
+    expect(midGaps.shadowGap).toBeGreaterThan(5);
+  });
+
+  it("停止バウンド中も中央サイコロはリール枠内に収まり隣接間隔は変化しない", () => {
+    const reel = SLOT_LAYOUT.reels[0];
+    const geometry = resolveDrumReelGeometry(reel);
+    const halfDie = geometry.dieSizePx * 0.5;
+    const restSlots = resolveDrumVisibleSlots(1, 0, geometry.radiusPx, geometry.faceStepRad);
+    const [topSlot, centerSlot, bottomSlot] = restSlots;
+    expect(topSlot).toBeDefined();
+    expect(centerSlot).toBeDefined();
+    expect(bottomSlot).toBeDefined();
+    if (!topSlot || !centerSlot || !bottomSlot) return;
+
+    const baseUpperGap = measureSlotGaps(
+      topSlot,
+      centerSlot,
+      geometry.dieSizePx,
+      geometry.dropShadowOffsetY,
+    );
+    const baseLowerGap = measureSlotGaps(
+      centerSlot,
+      bottomSlot,
+      geometry.dieSizePx,
+      geometry.dropShadowOffsetY,
+    );
+
+    for (let elapsedMs = 0; elapsedMs <= STOP_BOUNCE_DURATION_MS; elapsedMs += 5) {
+      const bounce = evaluateStopBounceOffset(elapsedMs);
+      const shiftedTop = { ...topSlot, yOffset: topSlot.yOffset + bounce };
+      const shiftedCenter = { ...centerSlot, yOffset: centerSlot.yOffset + bounce };
+      const shiftedBottom = { ...bottomSlot, yOffset: bottomSlot.yOffset + bounce };
+
+      const centerTop = shiftedCenter.yOffset - halfDie * shiftedCenter.scaleY;
+      const centerBottom =
+        shiftedCenter.yOffset + (halfDie + geometry.dropShadowOffsetY) * shiftedCenter.scaleY;
+      expect(centerTop).toBeGreaterThan(-reel.h * 0.5);
+      expect(centerBottom).toBeLessThan(reel.h * 0.5);
+
+      const upperGap = measureSlotGaps(
+        shiftedTop,
+        shiftedCenter,
+        geometry.dieSizePx,
+        geometry.dropShadowOffsetY,
+      );
+      const lowerGap = measureSlotGaps(
+        shiftedCenter,
+        shiftedBottom,
+        geometry.dieSizePx,
+        geometry.dropShadowOffsetY,
+      );
+      expect(upperGap.bodyGap).toBeCloseTo(baseUpperGap.bodyGap, 10);
+      expect(upperGap.shadowGap).toBeCloseTo(baseUpperGap.shadowGap, 10);
+      expect(lowerGap.bodyGap).toBeCloseTo(baseLowerGap.bodyGap, 10);
+      expect(lowerGap.shadowGap).toBeCloseTo(baseLowerGap.shadowGap, 10);
+    }
   });
 });
