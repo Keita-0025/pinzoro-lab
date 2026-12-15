@@ -64,7 +64,7 @@ jobs:
           || format('dispatch-{0}-{1}', github.ref, inputs.flow || '.maestro/smoke.yaml')
         }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - name: Initialize timing and validate inputs
@@ -165,6 +165,21 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Ensure Xcode 26 or later
+        run: |
+          set -euo pipefail
+
+          CURRENT_MAJOR=$(xcodebuild -version | awk 'NR==1 {split($2, v, "."); print v[1]}')
+          if [ "$CURRENT_MAJOR" -lt 26 ]; then
+            XCODE_APP=$(find /Applications -maxdepth 1 -type d -name 'Xcode_26*.app' ! -iname '*beta*' | sort -V | tail -n 1)
+            if [ -z "$XCODE_APP" ]; then
+              echo "::error::Xcode 26 or later is required (Expo SDK needs Swift tools 6.2)" >&2
+              exit 1
+            fi
+            sudo xcode-select -s "${XCODE_APP}/Contents/Developer"
+          fi
+          xcodebuild -version
+
       - name: Compute iOS fingerprint and Xcode cache key
         id: cache_key
         run: |
@@ -223,11 +238,13 @@ jobs:
             | if ($req | length) > 0 then
                 ($all | map(select(.name == $req)) | sort_by(.ver) | reverse | first)
               else
-                (
-                  ($iphones | map(select(.name == "iPhone 16")) | sort_by(.ver) | reverse | first)
-                  // ($iphones | map(select(.name == "iPhone 16 Pro")) | sort_by(.ver) | reverse | first)
-                  // ($iphones | map(select(.name == "iPhone 15")) | sort_by(.ver) | reverse | first)
-                  // ($iphones | sort_by(.ver) | reverse | first)
+                ($iphones | map(.ver) | max) as $latest
+                | ($iphones | map(select(.ver == $latest))) as $cands
+                | (
+                  ($cands | map(select(.name == "iPhone 17")) | first)
+                  // ($cands | map(select(.name == "iPhone 16")) | first)
+                  // ($cands | map(select(.name | test("^iPhone [0-9]+$"))) | sort_by(.name) | first)
+                  // ($cands | sort_by(.name) | first)
                 )
               end
             | if . == null then "" else "\(.udid)\t\(.name)\t\(.runtime)" end
