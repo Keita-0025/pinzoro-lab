@@ -18,6 +18,7 @@ import {
   CHANCE_SPEED_LINE_SEEDS,
   type ChanceCutinKind,
 } from "@/domain/games/chinchiro/cutinMotion.data";
+import type { CutinBandPlacement } from "@/domain/games/chinchiro/cutinStack";
 import {
   CHANCE_SLASH_PALETTES,
   type ChanceSlashPalette,
@@ -324,13 +325,14 @@ export function drawChanceSlashCutinFrame(
   elapsedMs: number,
   durationMs: number,
   reducedMotion: boolean,
+  placement?: CutinBandPlacement | null,
 ): void {
   "worklet";
-  const frame = evaluateChanceSlashFrame(kind, elapsedMs, durationMs, reducedMotion);
+  const frame = evaluateChanceSlashFrame(kind, elapsedMs, durationMs, reducedMotion, placement);
   const tier = CHANCE_SLASH_TIER_SPECS[kind];
   const palette = CHANCE_SLASH_PALETTES[kind];
   const cx = width * 0.5;
-  const cy = height * 0.5;
+  const cy = height * (0.5 + (placement?.offsetYNorm ?? 0));
   const diagW = Math.hypot(width, height) * 1.24;
   const halfW = diagW * 0.5;
   const bandH = resolveChanceBandHeight(kind, height);

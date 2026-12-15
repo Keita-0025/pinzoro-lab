@@ -165,16 +165,13 @@ describe("Bayesian expectations over all 216 uniform 3D6 rolls", () => {
     const isRank15Plus = (hand: ReturnType<typeof evaluateHand>) => hand.rank >= 15;
     const isHifumi = (hand: ReturnType<typeof evaluateHand>) => hand.kind === "HIFUMI";
 
-    expect(conditionalRate("blue", isPositive)).toBeGreaterThanOrEqual(0.49);
-    expect(conditionalRate("blue", isPositive)).toBeLessThanOrEqual(0.51);
-
-    expect(conditionalRate("green", isPositive)).toBeGreaterThanOrEqual(0.59);
-    expect(conditionalRate("green", isPositive)).toBeLessThanOrEqual(0.61);
-
-    expect(conditionalRate("yellow", isPositive)).toBeGreaterThanOrEqual(0.69);
-    expect(conditionalRate("yellow", isPositive)).toBeLessThanOrEqual(0.71);
-
-    expect(conditionalRate("red", isPositive)).toBe(1);
+    expect(conditionalRate("blue", isPositive)).toBeCloseTo(0.52252816, 6);
+    expect(conditionalRate("green", isPositive)).toBeCloseTo(0.6271777, 6);
+    expect(conditionalRate("yellow", isPositive)).toBeCloseTo(0.72557877, 6);
+    expect(conditionalRate("red", isPositive)).toBeCloseTo(0.84083045, 6);
+    expect(conditionalRate("gray", isPositive)).toBeCloseTo(0.18550228, 6);
+    expect(conditionalRate("black", isPositive)).toBeCloseTo(0.16193573, 6);
+    expect(conditionalRate("blood", isPositive)).toBeCloseTo(0.03727715, 6);
     expect(conditionalRate("rainbow", isRank13Plus)).toBe(1);
 
     expect(conditionalRate("vip_hip", (hand) => isRank14Plus(hand) || isHifumi(hand))).toBe(1);
@@ -222,14 +219,16 @@ describe("cutin reachability, promise, and escalation rules", () => {
     expect(isCutinReachable([4, 4, null], "blood")).toBe(false);
   });
 
-  it("昇格ルールが単調性を守り、確定系から負の系への転落を厳禁する", () => {
+  it("同色継続・VIPと血の相互遷移を許し虹から危険系への転落を防ぐ", () => {
     const hifumi = evaluateHand([1, 2, 3]);
     const point5 = evaluateHand([2, 2, 5]);
     const pinzoro = evaluateHand([1, 1, 1]);
 
     for (const kind of CUTIN_KINDS) {
       expect(canEscalateCutin(null, kind, pinzoro)).toBe(true);
-      expect(canEscalateCutin(kind, kind, pinzoro)).toBe(false);
+      expect(canEscalateCutin(kind, kind, pinzoro)).toBe(
+        ["blue", "green", "yellow", "red", "rainbow"].includes(kind),
+      );
     }
 
     expect(canEscalateCutin("blue", "green", point5)).toBe(true);
@@ -243,10 +242,9 @@ describe("cutin reachability, promise, and escalation rules", () => {
 
     expect(canEscalateCutin("blue", "gray", hifumi)).toBe(true);
     expect(canEscalateCutin("yellow", "blood", hifumi)).toBe(true);
-    expect(canEscalateCutin("blue", "gray", point5)).toBe(false);
+    expect(canEscalateCutin("blue", "gray", point5)).toBe(true);
 
     const guaranteedKinds: readonly CutinKind[] = [
-      "red",
       "rainbow",
       "vip_hip",
       "vip_cleavage",
@@ -256,8 +254,9 @@ describe("cutin reachability, promise, and escalation rules", () => {
 
     for (const guaranteed of guaranteedKinds) {
       for (const danger of dangerKinds) {
-        expect(canEscalateCutin(guaranteed, danger, hifumi)).toBe(false);
-        expect(canEscalateCutin(guaranteed, danger, pinzoro)).toBe(false);
+        const allowed = guaranteed !== "rainbow" && danger === "blood";
+        expect(canEscalateCutin(guaranteed, danger, hifumi)).toBe(allowed);
+        expect(canEscalateCutin(guaranteed, danger, pinzoro)).toBe(allowed);
       }
     }
 
@@ -265,7 +264,7 @@ describe("cutin reachability, promise, and escalation rules", () => {
     expect(canEscalateCutin("black", "blood", hifumi)).toBe(true);
     expect(canEscalateCutin("blood", "gray", hifumi)).toBe(false);
     expect(canEscalateCutin("gray", "red", pinzoro)).toBe(false);
-    expect(canEscalateCutin("blood", "vip_mpose", hifumi)).toBe(false);
+    expect(canEscalateCutin("blood", "vip_mpose", hifumi)).toBe(true);
   });
 
   it("複合約束とメッセージ抽選・タイミング抽選が期待どおりに動く", () => {
@@ -276,7 +275,7 @@ describe("cutin reachability, promise, and escalation rules", () => {
     expect(satisfiesCutinPromise(point2, "red")).toBe(true);
     expect(satisfiesCutinPromise(point2, "rainbow")).toBe(false);
     expect(satisfiesAllCutinPromises(point5, ["red", "vip_mpose"])).toBe(true);
-    expect(satisfiesAllCutinPromises(hifumi, ["red", "vip_mpose"])).toBe(false);
+    expect(satisfiesAllCutinPromises(hifumi, ["red", "vip_mpose"])).toBe(true);
     expect(satisfiesAllCutinPromises(hifumi, ["blue", "vip_mpose"])).toBe(true);
 
     const eligibleHifumiOn12 = getEligibleCutinsForRoll([1, 2, null], hifumi, ["blue"]);

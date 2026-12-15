@@ -312,6 +312,8 @@ export function SlotMachineRenderer({
             id: cutinSeqRef.current,
             kind: cue.kind,
             message: cue.message,
+            steps: cue.steps,
+            progressionMode: cue.progressionMode,
             durationMs: CUTIN_DEFINITIONS[cue.kind].durationMs,
           });
           return;

@@ -14,7 +14,8 @@ type FullscreenPresentationMode = "cutin" | "freeze";
 interface FullscreenPresentationOverlayProps {
   readonly visible: boolean;
   readonly mode: FullscreenPresentationMode;
-  readonly durationMs: number;
+  readonly durationMs: number | null;
+  readonly onAdvance?: () => void;
   readonly presentationKey: number;
   readonly inputGuardMs?: number;
   readonly allowSkip?: boolean;
@@ -28,6 +29,7 @@ export function FullscreenPresentationOverlay({
   visible,
   mode,
   durationMs,
+  onAdvance,
   presentationKey,
   inputGuardMs = CUTIN_INPUT_GUARD_MS,
   allowSkip,
@@ -77,18 +79,21 @@ export function FullscreenPresentationOverlay({
           }, inputGuardMs)
         : null;
 
-    const autoDismissTimer = setTimeout(
-      () => {
-        finishOnce();
-      },
-      Math.max(100, durationMs),
-    );
+    const autoDismissTimer =
+      durationMs === null
+        ? null
+        : setTimeout(
+            () => {
+              finishOnce();
+            },
+            Math.max(100, durationMs),
+          );
 
     return () => {
       if (guardTimer !== null) {
         clearTimeout(guardTimer);
       }
-      clearTimeout(autoDismissTimer);
+      if (autoDismissTimer !== null) clearTimeout(autoDismissTimer);
     };
   }, [
     durationMs,
@@ -103,8 +108,9 @@ export function FullscreenPresentationOverlay({
 
   const handleSkipRequest = useCallback(() => {
     if (!effectiveAllowSkip || !guardElapsedRef.current) return;
-    finishOnce();
-  }, [effectiveAllowSkip, finishOnce]);
+    if (onAdvance) onAdvance();
+    else finishOnce();
+  }, [effectiveAllowSkip, finishOnce, onAdvance]);
 
   const containerStyle = useAnimatedStyle(() => ({
     opacity: opacityShared.value,
@@ -124,7 +130,7 @@ export function FullscreenPresentationOverlay({
       <Animated.View style={[styles.root, containerStyle]}>
         {effectiveAllowSkip ? (
           <Pressable
-            accessibilityHint="タップすると演出をスキップします"
+            accessibilityHint={onAdvance ? undefined : "タップすると演出をスキップします"}
             accessibilityLabel={accessibilityLabel}
             accessibilityRole="button"
             onPress={handleSkipRequest}

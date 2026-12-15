@@ -1,0 +1,89 @@
+appId: com.ku74n1.pinzorolab
+---
+# 25分枠にはMetro起動と録画終了も含む。端末コマンドの実行中は期限を検査できない。
+- evalScript: ${output.deadline = Date.now() + 18 * 60 * 1000}
+- runFlow: smoke.yaml
+- evalScript: ${output.bet = true}
+- evalScript: ${output.tapped = []}
+- evalScript: ${output.spins = 0}
+- evalScript: ${output.same = 0}
+- repeat:
+    times: 360
+    while:
+      true: ${output.tapped.length < 2 && Date.now() < output.deadline}
+    commands:
+      - runFlow:
+          when:
+            true: ${output.bet}
+          commands:
+            - scrollUntilVisible:
+                element: "全員デフォルトBET.*で即開始"
+                direction: DOWN
+                timeout: 15000
+            - tapOn: "全員デフォルトBET.*で即開始"
+            - scrollUntilVisible:
+                element: ".*親：.*"
+                direction: UP
+                timeout: 10000
+            - assertVisible: "スタートレバーを引く"
+      - copyTextFrom:
+          text: "スタートレバーを引く|リール[1-3]を(ビタ押し)?停止|次の局へ（親交代）|カットイン演出: .+"
+          enabled: true
+          index: 0
+      - evalScript: ${output.observedAt = Date.now()}
+      - evalScript: "${output.same = output.action === maestro.copiedText ? output.same + 1 : 0}"
+      - evalScript: "${output.since = output.same ? output.since : output.observedAt}"
+      - evalScript: ${output.action = maestro.copiedText}
+      - evalScript: ${output.bet = output.action.startsWith("次の局へ")}
+      - evalScript: ${output.cutin = output.action.startsWith("カットイン演出")}
+      - runFlow:
+          when:
+            true: ${!output.cutin && Date.now() < output.deadline}
+          commands:
+            - evalScript: ${output.tapped = []}
+            - assertTrue: ${output.same < 3}
+            # 要素の相対中央を指定し、回転中のタップ前の画面安定待ちを省く。
+            - tapOn:
+                text: ${output.action}
+                enabled: true
+                point: "50%,50%"
+                retryTapIfNoChange: false
+                waitToSettleTimeoutMs: 100
+            - evalScript: ${output.spins += Number(output.action.startsWith("スタートレバー"))}
+            - evalScript: ${console.log("leverTaps=" + output.spins + " action=" + output.action)}
+      # 単発・最終段は最長1280ms、自動連打は最長540ms後に最終段。消える表示を追ってタップしない。
+      - runFlow:
+          when:
+            true: ${output.cutin && output.same > 0 && output.observedAt - output.since >= 2000 && Date.now() < output.deadline}
+          commands:
+            - assertTrue: ${!output.tapped.includes(output.action)}
+            - takeScreenshot: "cutin-${output.spins}-wait-${output.tapped.length + 1}"
+            - tapOn:
+                text: ${output.action}
+                point: "50%,50%"
+                retryTapIfNoChange: false
+                waitToSettleTimeoutMs: 100
+            - evalScript: ${output.since = Date.now()}
+            - evalScript: ${output.tapped = output.tapped.concat([output.action])}
+            - evalScript: ${console.log("leverTaps=" + output.spins + " cutinTaps=" + output.tapped.length)}
+- assertTrue:
+    condition: ${output.tapped.length === 2}
+    label: "同一演出で2回の異なるタップ待ちを観測"
+# 最終段は次の読み取りより早く閉じうる。3枚の実表示は recording.mp4 で判定する。
+- copyTextFrom:
+    text: "リール[1-3]を(ビタ押し)?停止|カットイン演出: .+"
+    enabled: true
+    index: 0
+- evalScript: ${output.third = maestro.copiedText.startsWith("カットイン演出") && !output.tapped.includes(maestro.copiedText)}
+- evalScript: ${console.log("recordingReviewRequired=true thirdLabelObserved=" + output.third)}
+- runFlow:
+    when:
+      true: ${output.third}
+    commands:
+      - takeScreenshot: 05-third-label-candidate
+- extendedWaitUntil:
+    visible:
+      text: "リール[1-3]を(ビタ押し)?停止"
+      enabled: true
+    timeout: 10000
+- takeScreenshot: 06-reels-resumed
