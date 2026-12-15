@@ -83,6 +83,8 @@ export function generateCutinStackPlacements(kinds: readonly CutinKind[], rng: R
 }
 export interface CutinStackPlaybackState {
   readonly mode: CutinProgressionMode;
+  readonly autoFrom: number;
+  readonly reducedMotion: boolean;
   readonly stepCount: number;
   readonly revealedCount: number;
   readonly revealedAtMs: readonly number[];
@@ -106,12 +108,15 @@ export function createCutinStackPlaybackState(
   stepCount: number,
   finalHoldMs: number,
   reducedMotion = false,
+  autoFrom = Infinity,
 ): CutinStackPlaybackState {
   const count = Math.max(1, Math.floor(stepCount));
   const effective = count === 1 ? "single" : mode;
   const revealedCount = effective === "auto_burst" && reducedMotion ? count : 1;
   return {
     mode: effective,
+    autoFrom,
+    reducedMotion,
     stepCount: count,
     revealedCount,
     revealedAtMs: Array.from({ length: count }, (_, i) => (i < revealedCount ? 0 : -1)),
@@ -148,10 +153,12 @@ function transition(
   if (state.completed) return idle;
   const now = Math.max(state.lastRevealAtMs, nowMs);
   if (state.revealedCount < state.stepCount) {
-    if (tap ? !canTapAdvanceCutinStack(state, now) : state.mode !== "auto_burst") return idle;
+    const auto = state.mode === "auto_burst";
+    if (tap ? !canTapAdvanceCutinStack(state, now) : !auto) return idle;
+    const elapsedSteps = Math.floor((now - state.lastRevealAtMs) / state.autoBurstIntervalMs);
     const revealedCount = tap
       ? state.revealedCount + 1
-      : Math.min(state.stepCount, 1 + Math.floor(now / state.autoBurstIntervalMs));
+      : Math.min(state.stepCount, state.revealedCount + elapsedSteps);
     if (revealedCount <= state.revealedCount) return idle;
     return reveal(state, now, revealedCount);
   }
@@ -168,16 +175,30 @@ export function handleCutinStackTick(state: CutinStackPlaybackState, nowMs: numb
 function reveal(
   state: CutinStackPlaybackState,
   now: number,
-  revealedCount: number,
+  targetCount: number,
 ): CutinStackTransitionResult {
   const revealedAtMs = [...state.revealedAtMs];
   const stepIndices: number[] = [];
-  for (let index = state.revealedCount; index < revealedCount; index++) {
-    revealedAtMs[index] = now;
-    stepIndices.push(index);
+  let revealedCount = state.revealedCount;
+  while (revealedCount < targetCount) {
+    revealedAtMs[revealedCount] = now;
+    stepIndices.push(revealedCount++);
+  }
+  const promote = state.mode === "tap_step" && revealedCount >= state.autoFrom;
+  if (promote && state.reducedMotion) {
+    while (revealedCount < state.stepCount) {
+      revealedAtMs[revealedCount] = now;
+      stepIndices.push(revealedCount++);
+    }
   }
   return {
-    state: { ...state, revealedAtMs, lastRevealAtMs: now, revealedCount },
+    state: {
+      ...state,
+      mode: promote ? ("auto_burst" as const) : state.mode,
+      revealedAtMs,
+      lastRevealAtMs: now,
+      revealedCount,
+    },
     action: { kind: "reveal", stepIndices },
   };
 }

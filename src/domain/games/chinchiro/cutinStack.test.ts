@@ -103,3 +103,19 @@ it.each([2, 3])("初回タイマーが2000msまで遅れても最終段を公開
   expect(tick(late.state, 3099).action.kind).toBe("none");
   expect(tick(late.state, 3100).action.kind).toBe("dismiss");
 });
+
+it("タップ2枚後の昇格は最後のタップから計時し、4枚と危険割込を再生する", () => {
+  const start = createCutinStackPlaybackState("tap_step", 5, 1100, false, 2);
+  const second = tap(start, 3000).state;
+  expect(second.mode).toBe("auto_burst");
+  expect(tick(second, 3269).state.revealedCount).toBe(2);
+  const third = tick(second, 3270).state;
+  const fourth = tick(third, 3540).state;
+  const fifth = tick(fourth, 3810).state;
+  expect(fifth.revealedAtMs).toEqual([0, 3000, 3270, 3540, 3810]);
+  const delayed = tick(second, 3810);
+  expect(delayed.action).toEqual({ kind: "reveal", stepIndices: [2, 3, 4] });
+  expect(delayed.state.revealedAtMs).toEqual([0, 3000, 3810, 3810, 3810]);
+  const reduced = createCutinStackPlaybackState("tap_step", 5, 1100, true, 2);
+  expect(tap(reduced, 3000).state.revealedAtMs).toEqual([0, 3000, 3000, 3000, 3000]);
+});

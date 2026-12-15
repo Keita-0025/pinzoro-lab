@@ -51,6 +51,7 @@ export interface FreezeAutoStopSchedule {
 }
 
 export interface RespinPlanInput {
+  readonly observations?: readonly CutinObservation[];
   readonly plannedSequence: DiceRoll;
   readonly stoppedReels: StoppedReels;
   readonly stopOrder: readonly ReelIndex[];
@@ -220,18 +221,17 @@ export function rollFreezeSafeRerollDice(
   rng: Rng = Math.random,
   observations?: readonly CutinObservation[],
 ): DiceRoll | null {
-  const compatible = enumeratePossibleRolls(stoppedReels).filter((roll) =>
-    satisfiesAllCutinPromises(evaluateHand(roll), activeCutins),
-  );
+  const rolls = enumeratePossibleRolls(stoppedReels);
+  const compatible = observations?.length
+    ? rolls
+    : rolls.filter((roll) => satisfiesAllCutinPromises(evaluateHand(roll), activeCutins));
   if (compatible.length === 0) return null;
   const nonFreeze = excludeFreezeTargets
     ? compatible.filter((roll) => !isFreezeTargetRoll(roll))
     : compatible;
   const pool = nonFreeze.length > 0 ? nonFreeze : compatible;
-  return alignRollToStopOrder(
-    pickBayesianCompatibleRoll(pool, activeCutins, rng, observations),
-    stopOrder,
-  );
+  const picked = pickBayesianCompatibleRoll(pool, rng, observations);
+  return picked ? alignRollToStopOrder(picked, stopOrder) : null;
 }
 
 function resolveFreezeOverrideDice(
@@ -286,7 +286,14 @@ export function resolveRespinPlan(input: RespinPlanInput): RespinPlanResult | nu
   const isFreezeOverride = reason === "freeze_override" && mode === "override_stopped";
   const nextPlanned = isFreezeOverride
     ? resolveFreezeOverrideDice(plannedSequence, nextStoppedReels, activeCutins, input.targetDice)
-    : rollFreezeSafeRerollDice(nextStoppedReels, nextStopOrder, activeCutins, false, input.rng);
+    : rollFreezeSafeRerollDice(
+        nextStoppedReels,
+        nextStopOrder,
+        activeCutins,
+        false,
+        input.rng,
+        input.observations,
+      );
   if (nextPlanned === null) return null;
 
   const fixed = nextStopOrder

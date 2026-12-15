@@ -218,6 +218,45 @@ describe("slotSession vita mode, online mode, and cutin speed linkage", () => {
     expect(hitRes.emittedCues.some((cue) => cue.type === "FREEZE")).toBe(false);
   });
 
+  it("虹でも狙える正役がない12はヒフミ回避とし、実測した3を上書きしない", () => {
+    const config = {
+      allowVita: true,
+      vitaTriggerRate: 0.4,
+      firstStopRerollRate: 0,
+      secondStopRerollRate: 0,
+    };
+    const before: SlotSpinState = {
+      ...createInitialSlotSpinState(),
+      phase: "spinning",
+      plannedSequence: [1, 2, 3],
+      stoppedReels: [1, null, null],
+      stopOrder: [0],
+      activeCutins: ["rainbow"],
+      latestCutin: singleCutin("rainbow", "spin_start"),
+    };
+    const values = [0.999, 0.2];
+    const second = transitionSlotSpin(
+      before,
+      { type: "REEL_STOP", reelIndex: 1 },
+      config,
+      () => values.shift() ?? 0.999,
+    );
+    expect(second.state.vita.target).toEqual({ mode: "avoid", faces: [3], reach: "HIFUMI" });
+    const third = transitionSlotSpin(
+      second.state,
+      { type: "REEL_STOP", reelIndex: 2, observedFace: 3 },
+      config,
+    );
+    expect(third.state.finalDice).toEqual([1, 2, 3]);
+    expect(third.state.vita.missed).toBe(true);
+    expect(third.emittedCues.some((c) => c.type === "VITA_MISS")).toBe(true);
+    expect(resolveVitaTarget([1, 3], 1, ["rainbow"])).toEqual({
+      mode: "hit",
+      faces: [1],
+      reach: "HIFUMI",
+    });
+  });
+
   it("ヒフミリーチのビタ押しはavoidモードで危険目を踏むとVITA_MISS、回避で成功となる", () => {
     const target = resolveVitaTarget([1, 2], 3, ["blood"]);
     expect(target).toEqual({ mode: "avoid", faces: [3], reach: "HIFUMI" });
@@ -262,7 +301,7 @@ describe("slotSession vita mode, online mode, and cutin speed linkage", () => {
         activeCutins: item.cutin === null ? [] : [item.cutin],
         latestCutin: item.cutin === null ? null : singleCutin(item.cutin, "spin_start"),
       };
-      const rngSeq = item.cutin === "blood" ? [0.39, 0.99] : [0.99, 0.39, 0.99];
+      const rngSeq = [0.99, 0.39, 0.99];
       let rngIdx = 0;
       const res = transitionSlotSpin(
         preSecond,
@@ -461,25 +500,25 @@ describe("slotSession REEL_RESPIN extension point", () => {
   });
 
   it("既発カットイン公約を満たす候補がないREEL_RESPINは状態とキューを変更せず拒否する", () => {
-    const completedWithRainbowMiss: SlotSpinState = {
+    const completedWithBloodMiss: SlotSpinState = {
       ...createInitialSlotSpinState(),
       phase: "completed",
       plannedSequence: [1, 1, 1],
-      stoppedReels: [1, 1, 2],
+      stoppedReels: [1, 1, 5],
       stopOrder: [0, 1, 2],
-      activeCutins: ["rainbow"],
+      activeCutins: ["vip_hip", "blood"],
       reach: "PINZORO",
-      finalDice: [1, 1, 2],
-      finalHand: evaluateHand([1, 1, 2]),
+      finalDice: [1, 1, 5],
+      finalHand: evaluateHand([1, 1, 5]),
     };
 
     const rejected = transitionSlotSpin(
-      completedWithRainbowMiss,
+      completedWithBloodMiss,
       { type: "REEL_RESPIN", reelIndices: [0], reason: "reversal", mode: "override_stopped" },
       { allowVita: false, vitaTriggerRate: 0 },
     );
 
-    expect(rejected.state).toBe(completedWithRainbowMiss);
+    expect(rejected.state).toBe(completedWithBloodMiss);
     expect(rejected.emittedCues).toEqual([]);
   });
 });
