@@ -165,12 +165,13 @@ function transitionProbability(
   kind: CutinKind,
   history: readonly CutinKind[],
   rules: CutinRuleSet,
+  used?: ReadonlySet<string>,
 ) {
   const last = history[history.length - 1] ?? null;
   if (
     !satisfiesCutinPromise(hand, kind) ||
     !canEscalateCutin(last, kind, hand) ||
-    remainingMessages(kind, history) <= 0
+    remainingMessages(kind, history, used) <= 0
   )
     return 0;
   const bucket = toHandBucket(hand);
@@ -181,6 +182,27 @@ function transitionProbability(
   if (last === "blood" && isVipCutinKind(kind))
     return history.some(isVipCutinKind) ? 0 : rules.bloodToVipProbabilities[bucket][kind];
   return getCutinBaseProbabilityForHand(hand, kind, rules);
+}
+function initialDistribution(
+  timing: CutinTiming,
+  stopped: StoppedReels,
+  hand: ChinchiroHand,
+  history: readonly CutinKind[],
+  rules: CutinRuleSet,
+  used?: ReadonlySet<string>,
+) {
+  const candidates: { kind: CutinKind; probability: number }[] = [];
+  let total = 0;
+  for (const kind of getReachableCutinKinds(stopped)) {
+    const weight =
+      transitionProbability(hand, kind, history, rules, used) * rules.timingScale[timing];
+    if (weight <= 0) continue;
+    const probability = Math.min(1 - total, weight);
+    candidates.push({ kind, probability });
+    total += probability;
+    if (total >= 1) break;
+  }
+  return { candidates, miss: 1 - total };
 }
 export function getEligibleCutinsForRoll(
   stoppedReels: StoppedReels,
@@ -199,22 +221,31 @@ export function pickCutinMessage(
 ) {
   const pool = CUTIN_DEFINITIONS[kind].repertoire.filter((msg) => !used?.has(msg));
   const message = pool[Math.min(pool.length - 1, Math.max(0, Math.floor(rng() * pool.length)))];
-  if (message === undefined) throw new RangeError("Cutin repertoire exhausted");
-  return message;
+  return message ?? null;
 }
 function stackContext(
   hand: ChinchiroHand,
-  first: CutinKind,
   history: readonly CutinKind[],
   stopped: StoppedReels,
   rules: CutinRuleSet,
+  used?: ReadonlySet<string>,
 ) {
   return {
     bucket: toHandBucket(hand),
     rules,
-    remaining: remainingMessages(first, history),
+    remaining: (kind: CutinKind) => remainingMessages(kind, history, used),
     reachable: getReachableCutinKinds(stopped).filter((k) => satisfiesCutinPromise(hand, k)),
   };
+}
+function pickFirst({ candidates, miss }: ReturnType<typeof initialDistribution>, rng: Rng) {
+  if (!candidates.length) return null;
+  let target = rng();
+  for (const { kind, probability } of candidates) {
+    target -= probability;
+    if (target < 0) return kind;
+  }
+  if (miss === 0) return candidates[candidates.length - 1]?.kind ?? null;
+  return null;
 }
 export function rollCutinForTiming(
   timing: CutinTiming,
@@ -225,34 +256,33 @@ export function rollCutinForTiming(
   usedMessages?: ReadonlySet<string>,
   rules: CutinRuleSet = DEFAULT_CUTIN_RULE_SET,
 ): CutinTrigger | null {
-  const eligible = getEligibleCutinsForRoll(stoppedReels, hand, history, rules);
-  if (!eligible.length) return null;
-  let target = rng();
-  for (const first of eligible) {
-    target -= transitionProbability(hand, first, history, rules) * rules.timingScale[timing];
-    if (target >= 0) continue;
-    const signature: CutinSequenceSignature = isChanceCutinKind(first)
-      ? rollStack(first, stackContext(hand, first, history, stoppedReels, rules), rng)
-      : { steps: [first], progressionMode: "single" };
-    const placements = generateCutinStackPlacements(signature.steps, rng);
-    const used = new Set(usedMessages);
-    const steps = signature.steps.map((kind, i) => {
-      const message = pickCutinMessage(kind, rng, used);
-      used.add(message);
-      return { kind, message, placement: placements[i] ?? null };
-    });
-    const last = steps[steps.length - 1];
-    return last
-      ? {
-          kind: last.kind,
-          timing,
-          message: last.message,
-          steps,
-          progressionMode: signature.progressionMode,
-        }
-      : null;
+  const first = pickFirst(
+    initialDistribution(timing, stoppedReels, hand, history, rules, usedMessages),
+    rng,
+  );
+  if (!first) return null;
+  const signature: CutinSequenceSignature = isChanceCutinKind(first)
+    ? rollStack(first, stackContext(hand, history, stoppedReels, rules, usedMessages), rng)
+    : { steps: [first], progressionMode: "single" };
+  const placements = generateCutinStackPlacements(signature.steps, rng);
+  const used = new Set(usedMessages);
+  const steps: CutinStep[] = [];
+  for (const [i, kind] of signature.steps.entries()) {
+    const message = pickCutinMessage(kind, rng, used);
+    if (message === null) return null;
+    used.add(message);
+    steps.push({ kind, message, placement: placements[i] ?? null });
   }
-  return null;
+  const last = steps[steps.length - 1];
+  return last
+    ? {
+        kind: last.kind,
+        timing,
+        message: last.message,
+        steps,
+        progressionMode: signature.progressionMode,
+      }
+    : null;
 }
 export function resolveVitaSpinMsPerFace(kind: CutinKind | null, rng: Rng = Math.random): number {
   if (kind === null) {
@@ -296,19 +326,21 @@ export function computeSequenceOutcomeProbability(
   history: readonly CutinKind[],
   signature: CutinSequenceSignature | null,
   rules: CutinRuleSet = DEFAULT_CUTIN_RULE_SET,
+  usedMessages?: ReadonlySet<string>,
 ) {
-  const reachable = getReachableCutinKinds(stopped);
-  const scale = rules.timingScale[timing];
-  if (!signature) {
-    let total = 0;
-    for (const kind of reachable)
-      total += transitionProbability(hand, kind, history, rules) * scale;
-    return Math.max(0, 1 - total);
-  }
+  const { candidates, miss } = initialDistribution(
+    timing,
+    stopped,
+    hand,
+    history,
+    rules,
+    usedMessages,
+  );
+  if (!signature) return miss;
   const { steps, progressionMode } = signature;
   const first = steps[0];
-  if (!first || !reachable.includes(first)) return 0;
-  const p = transitionProbability(hand, first, history, rules) * scale;
+  if (!first) return 0;
+  const p = candidates.find((candidate) => candidate.kind === first)?.probability;
   if (!p) return 0;
   if (!isChanceCutinKind(first)) return steps.length === 1 && progressionMode === "single" ? p : 0;
   return (
@@ -317,7 +349,7 @@ export function computeSequenceOutcomeProbability(
       first,
       steps,
       progressionMode,
-      stackContext(hand, first, history, stopped, rules),
+      stackContext(hand, history, stopped, rules, usedMessages),
     )
   );
 }

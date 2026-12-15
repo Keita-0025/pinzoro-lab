@@ -16,33 +16,60 @@ interface StackContext {
   readonly bucket: CutinHandBucket;
   readonly reachable: readonly CutinKind[];
   readonly rules: CutinRuleSet;
-  readonly remaining: number;
+  readonly remaining: (kind: CutinKind) => number;
 }
-export function remainingMessages(kind: CutinKind, history: readonly CutinKind[]) {
-  return CUTIN_DEFINITIONS[kind].repertoire.length - history.filter((k) => k === kind).length;
+export function remainingMessages(
+  kind: CutinKind,
+  history: readonly CutinKind[],
+  used?: ReadonlySet<string>,
+) {
+  const pool = CUTIN_DEFINITIONS[kind].repertoire;
+  const byHistory = pool.length - history.filter((k) => k === kind).length;
+  return used?.size
+    ? Math.min(byHistory, pool.filter((message) => !used.has(message)).length)
+    : byHistory;
 }
 
-function lengths({ bucket, remaining, rules }: StackContext) {
+function lengths(first: ChanceCutinKind, { bucket, remaining, rules }: StackContext) {
   const w = rules.stackCountWeights[bucket];
-  if (remaining === 1) return { 1: 1, 2: 0, 3: 0 };
-  return { 1: w[1], 2: remaining === 2 ? w[2] + w[3] : w[2], 3: remaining >= 3 ? w[3] : 0 };
+  const available = remaining(first);
+  const total = w[1] + w[2] + w[3];
+  if (available <= 1 || total <= 0) return { 1: 1, 2: 0, 3: 0 };
+  const divisor = Math.abs(total - 1) <= Number.EPSILON ? 1 : total;
+  return {
+    1: w[1] / divisor,
+    2: (available === 2 ? w[2] + w[3] : w[2]) / divisor,
+    3: available >= 3 ? w[3] / divisor : 0,
+  };
+}
+
+function modeWeights({ rules, bucket }: StackContext) {
+  const w = rules.progressionModeWeights[bucket];
+  const total = w.tap_step + w.auto_burst;
+  if (total === 1) return w;
+  if (total <= 0) return { tap_step: 0, auto_burst: 1 };
+  return { tap_step: w.tap_step / total, auto_burst: w.auto_burst / total };
 }
 
 function continuations(
   prev: ChanceCutinKind,
   final: boolean,
-  { bucket, reachable, rules }: StackContext,
+  { bucket, reachable, rules, remaining }: StackContext,
 ) {
   const danger = rules.dangerInterruptRates[bucket];
   const allowDanger = final && prev !== "rainbow" && reachable.includes("black");
-  const gray = allowDanger && (prev === "blue" || prev === "green") ? danger.gray : 0;
-  const black = allowDanger ? danger.black : 0;
+  const gray =
+    allowDanger && remaining("gray") > 0 && (prev === "blue" || prev === "green")
+      ? Math.min(1, danger.gray)
+      : 0;
+  const black = allowDanger && remaining("black") > 0 ? Math.min(1 - gray, danger.black) : 0;
   const weights = rules.chanceContinuationWeights[bucket];
   const eligible = CHANCE_CUTIN_KINDS.filter(
     (k) =>
       CUTIN_DEFINITIONS[k].trackRank >= CUTIN_DEFINITIONS[prev].trackRank &&
       reachable.includes(k) &&
-      weights[k] > 0,
+      weights[k] > 0 &&
+      remaining(k) >= (final ? 1 : 2),
   );
   const total = eligible.reduce((sum, k) => sum + weights[k], 0);
   const chance = (kind: ChanceCutinKind) => {
@@ -63,16 +90,17 @@ function pickChance(fallback: ChanceCutinKind, chance: (k: ChanceCutinKind) => n
   }
   return prev;
 }
-export function rollStack(first: ChanceCutinKind, context: StackContext, rng: Rng) {
-  const w = lengths(context);
+function pickLength(first: ChanceCutinKind, context: StackContext, rng: Rng) {
+  const w = lengths(first, context);
   const roll = rng();
-  const count = 1 + Number(roll >= w[1]) + Number(roll >= w[1] + w[2]);
+  if (roll < w[1] || w[1] === 1) return 1;
+  return w[3] > 0 && roll >= w[1] + w[2] ? 3 : 2;
+}
+export function rollStack(first: ChanceCutinKind, context: StackContext, rng: Rng) {
+  const count = pickLength(first, context, rng);
   let progressionMode: CutinProgressionMode = "single";
   if (count > 1)
-    progressionMode =
-      rng() < context.rules.progressionModeWeights[context.bucket].tap_step
-        ? "tap_step"
-        : "auto_burst";
+    progressionMode = rng() < modeWeights(context).tap_step ? "tap_step" : "auto_burst";
   const steps: CutinKind[] = [first];
   let prev = first;
   for (let i = 1; i < count; i++) {
@@ -97,10 +125,10 @@ export function stackProbability(
   context: StackContext,
 ) {
   if (steps.length > 3) return 0;
-  let p = lengths(context)[steps.length as CutinStackLength];
+  let p = lengths(first, context)[steps.length as CutinStackLength];
   if (steps.length === 1) return mode === "single" ? p : 0;
   if (mode === "single") return 0;
-  p *= context.rules.progressionModeWeights[context.bucket][mode];
+  p *= modeWeights(context)[mode];
   let prev = first;
   for (let i = 1; i < steps.length; i++) {
     const next = steps[i];

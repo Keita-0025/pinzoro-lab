@@ -65,14 +65,15 @@ it("自動連打は遅延分をまとめて反映し最後の段から終了ま�
   expect(tick(first, CUTIN_STACK_TIMING.autoBurstIntervalMs - 1).state).toBe(first);
   expect(tick(first, 270).action).toEqual({ kind: "reveal", stepIndices: [1] });
   expect(tap(first, 400).state).toBe(first);
+  const second = tick(first, 270).state;
+  expect(tick(second, 540).state.revealedAtMs).toEqual([0, 270, 540]);
   const all = tick(first, 600);
   expect(all.action).toEqual({ kind: "reveal", stepIndices: [1, 2] });
-  expect(all.state.revealedAtMs).toEqual([0, 270, 540]);
-  expect(tick(all.state, 1639).state.completed).toBe(false);
-  const done = tick(all.state, 1640);
+  expect(all.state.revealedAtMs).toEqual([0, 600, 600]);
+  expect(tick(all.state, 1699).state.completed).toBe(false);
+  const done = tick(all.state, 1700);
   expect(done.action.kind).toBe("dismiss");
   expect(tap(done.state, 1700).action.kind).toBe("none");
-  expect(tick(first, 2000).state.completed).toBe(true);
 });
 it("角度・進入方向・押し潰しを反映し動きの軽減時は静止する", () => {
   const frame = evaluateStackedChanceSlashFrame("blue", 40, 0, 23, 23, -1, false);
@@ -90,4 +91,15 @@ it("角度・進入方向・押し潰しを反映し動きの軽減時は静止�
   expect(reduced.bandSlideNorm).toBe(0);
   expect(reduced.textAngleDeg).toBe(23);
   expect(reduced.shakeX).toBe(0);
+});
+it.each([2, 3])("初回タイマーが2000msまで遅れても最終段を公開してから保持する（%i段）", (count) => {
+  const initial = createCutinStackPlaybackState("auto_burst", count, 1100);
+  const late = tick(initial, 2000);
+  expect(late.action.kind).toBe("reveal");
+  expect(late.state.revealedCount).toBe(count);
+  expect(late.state.revealedAtMs[count - 1]).toBe(2000);
+  expect(resolveCutinStackExitStartMs(late.state, 200)).toBe(2900);
+  expect(tap(late.state, 2349).action.kind).toBe("none");
+  expect(tick(late.state, 3099).action.kind).toBe("none");
+  expect(tick(late.state, 3100).action.kind).toBe("dismiss");
 });
