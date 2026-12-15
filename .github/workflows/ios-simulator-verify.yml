@@ -501,11 +501,15 @@ jobs:
           (
             cd "${ARTIFACTS_DIR}/screenshots" || exit 1
             maestro --device "$UDID" test \
+              --test-output-dir "${ARTIFACTS_DIR}/maestro-output" \
               --debug-output "${ARTIFACTS_DIR}/logs/maestro-debug" \
               "${GITHUB_WORKSPACE}/${FLOW_PATH}"
           ) 2>&1 | tee "$MAESTRO_LOG"
           MAESTRO_EXIT=${PIPESTATUS[0]}
           set -e
+
+          find "${ARTIFACTS_DIR}/maestro-output" "${ARTIFACTS_DIR}/logs/maestro-debug" "${GITHUB_WORKSPACE}/.maestro" \
+            -type f -name '[0-9][0-9]-*.png' -exec cp -n {} "${ARTIFACTS_DIR}/screenshots/" \; 2>/dev/null || true
 
           xcrun simctl io "$UDID" screenshot "${ARTIFACTS_DIR}/screenshots/99-final-state.png" 2>/dev/null || true
 
@@ -523,6 +527,7 @@ jobs:
           path: ${{ steps.meta.outputs.artifacts_dir }}
           retention-days: 14
           if-no-files-found: warn
+          include-hidden-files: true
 
       - name: Write job summary and post PR comment
         if: ${{ !cancelled() && steps.meta.outputs.artifacts_dir != '' }}

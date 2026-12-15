@@ -7,7 +7,7 @@ appId: com.ku74n1.pinzorolab
     timeout: 90000
 - takeScreenshot: 01-start-screen
 - tapOn:
-    text: ".*(サロンへ入る|ENTER THE SALON).*"
+    text: "Pinzoro Lab スタート画面"
     waitToSettleTimeoutMs: 3000
 - extendedWaitUntil:
     visible: "VIP TABLE GAMES"
@@ -19,6 +19,7 @@ appId: com.ku74n1.pinzorolab
       text: ".*1台回しテーブルを開く.*"
     direction: DOWN
     timeout: 15000
+    centerElement: true
 - tapOn:
     text: ".*1台回しテーブルを開く.*"
     waitToSettleTimeoutMs: 3000
@@ -31,6 +32,7 @@ appId: com.ku74n1.pinzorolab
       text: ".*テーブルを開く（チンチロ）.*"
     direction: DOWN
     timeout: 15000
+    centerElement: true
 - tapOn:
     text: ".*テーブルを開く（チンチロ）.*"
     waitToSettleTimeoutMs: 3000

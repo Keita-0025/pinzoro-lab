@@ -81,7 +81,7 @@ Artifact の構成：
 
 1. `.maestro/<name>.yaml` を追加します（`appId: com.ku74n1.pinzorolab`）。
 2. `takeScreenshot` にはディレクトリを含めないベース名（例：`01-home`）を指定すると、ワークフロー側が自動的に Artifact の `screenshots/` 配下へ保存します。
-3. 起動直後は `StartScreenOverlay` が表示されるため、`.*(サロンへ入る|ENTER THE SALON).*` をタップしてホーム画面へ遷移させてください。
+3. 起動直後は `StartScreenOverlay` が表示されます。`ENTER THE SALON` ボタンは Debug ビルドの LogBox 警告トーストに隠れることがあるため、`Pinzoro Lab スタート画面`（画面中央のヒップ）をタップしてホーム画面へ遷移させてください。画面下部のボタンは `scrollUntilVisible` に `centerElement: true` を付けて中央へ寄せてからタップします。
 4. `gh workflow run ios-simulator-verify.yml --ref <branch> -f flow=.maestro/<name>.yaml` で単独実行できます。
 
 ---
