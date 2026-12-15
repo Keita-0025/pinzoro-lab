@@ -65,7 +65,7 @@ jobs:
         }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - name: Initialize timing and validate inputs
         id: meta
@@ -262,6 +262,11 @@ jobs:
 
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl spawn "$UDID" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+          xcrun simctl shutdown "$UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          echo "ReduceMotionEnabled=$(xcrun simctl spawn "$UDID" defaults read com.apple.Accessibility ReduceMotionEnabled 2>/dev/null || echo unknown)"
 
           {
             echo "udid=${UDID}"
@@ -316,6 +321,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="-" \
             DEVELOPMENT_TEAM="" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
             build 2>&1 | tee "$BUILD_LOG"
 
           BUILT_APP=$(find "${DERIVED_DATA}/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' | head -n 1)
@@ -392,6 +398,7 @@ jobs:
 
       - name: Run Metro, record screen, and execute Maestro flow
         id: run_verify
+        timeout-minutes: 25
         env:
           UDID: ${{ steps.simulator.outputs.udid }}
           APP_PATH: ${{ steps.unpack_app.outputs.app_path }}
