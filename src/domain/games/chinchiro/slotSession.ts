@@ -1,6 +1,8 @@
 import {
   type CutinObservation,
+  type CutinSequenceSignature,
   type CutinTrigger,
+  isVipCutinKind,
   resolveVitaSpinMsPerFace,
   rollCutinForTiming,
   type StoppedReels,
@@ -74,6 +76,7 @@ export interface SlotSpinState {
   readonly stoppedReels: StoppedReels;
   readonly stopOrder: readonly ReelIndex[];
   readonly activeCutins: readonly CutinKind[];
+  readonly usedCutinMessages: readonly string[];
   readonly latestCutin: CutinTrigger | null;
   readonly reach: ReachType;
   readonly vita: SlotVitaState;
@@ -101,6 +104,7 @@ export interface SlotSpinTransitionResult {
 
 interface CutinSnapshot {
   readonly activeCutins: readonly CutinKind[];
+  readonly usedCutinMessages: readonly string[];
   readonly latestCutin: CutinTrigger | null;
 }
 
@@ -127,6 +131,7 @@ const INITIAL_SLOT_SPIN_STATE: SlotSpinState = {
   stoppedReels: [null, null, null],
   stopOrder: [],
   activeCutins: [],
+  usedCutinMessages: [],
   latestCutin: null,
   reach: "NONE",
   vita: INACTIVE_VITA_STATE,
@@ -179,10 +184,20 @@ function applyCutinCheck(
     evaluateHand(planned),
     prev.activeCutins,
     rng,
+    new Set(prev.usedCutinMessages),
   );
-  if (cutin === null) return { activeCutins: prev.activeCutins, latestCutin: prev.latestCutin };
+  if (cutin === null)
+    return {
+      activeCutins: prev.activeCutins,
+      usedCutinMessages: prev.usedCutinMessages,
+      latestCutin: prev.latestCutin,
+    };
   emittedCues.push({ type: "CUT_IN", ...cutin });
-  return { activeCutins: [...prev.activeCutins, cutin.kind], latestCutin: cutin };
+  return {
+    activeCutins: [...prev.activeCutins, ...cutin.steps.map((step) => step.kind)],
+    usedCutinMessages: [...prev.usedCutinMessages, ...cutin.steps.map((step) => step.message)],
+    latestCutin: cutin,
+  };
 }
 
 function applyFreezeTrigger(
@@ -233,7 +248,9 @@ export function resolveVitaTarget(
 ): VitaTargetSpec | null {
   const [d0, d1] = firstTwo;
   const reach = detectReach(d0, d1);
-  const hasGuaranteedPositive = activeCutins.some((kind) => kind === "red" || kind === "rainbow");
+  const hasGuaranteedPositive = activeCutins.some(
+    (kind) => CUTIN_DEFINITIONS[kind].category === "positive_fixed",
+  );
   if (reach === "HIFUMI" && !hasGuaranteedPositive)
     return { mode: "avoid", faces: [(6 - d0 - d1) as DieValue], reach };
   if (reach === "PINZORO") return { mode: "hit", faces: [1], reach };
@@ -264,7 +281,7 @@ function handleSpinStart(rng: Rng): SlotSpinTransitionResult {
   if (freeze !== null) return applyFreezeTrigger(INITIAL_SLOT_SPIN_STATE, freeze);
   const stoppedReels: StoppedReels = [null, null, null];
   const emittedCues: PresentationCue[] = [];
-  const emptyCutins: CutinSnapshot = { activeCutins: [], latestCutin: null };
+  const emptyCutins: CutinSnapshot = { activeCutins: [], usedCutinMessages: [], latestCutin: null };
   const cutin = applyCutinCheck(
     "spin_start",
     stoppedReels,
@@ -297,9 +314,21 @@ function maybeActivateVita(
 ): SlotVitaState {
   if (!config.allowVita || !shouldTriggerRate(clampVitaTriggerRate(config.vitaTriggerRate), rng))
     return INACTIVE_VITA_STATE;
-  const target = resolveVitaTarget(firstTwo, plannedThird, cutin.activeCutins);
   const cutinKind = cutin.latestCutin?.kind ?? null;
   const msPerFace = resolveVitaSpinMsPerFace(cutinKind, rng);
+  const { activeCutins } = cutin;
+  const guaranteed =
+    activeCutins.includes("rainbow") ||
+    (activeCutins.includes("blood") && activeCutins.some(isVipCutinKind));
+  if (
+    guaranteed &&
+    ALL_DIE_VALUES.some(
+      (face) => !satisfiesAllCutinPromises(evaluateHand([...firstTwo, face]), activeCutins),
+    )
+  )
+    return INACTIVE_VITA_STATE;
+
+  const target = resolveVitaTarget(firstTwo, plannedThird, activeCutins);
   emittedCues.push({
     type: "VITA_CHANCE",
     reach: target?.reach ?? reach,
@@ -311,13 +340,14 @@ function maybeActivateVita(
   return { active: true, msPerFace, target, missed: false };
 }
 
-function findCutinKindAtTiming(
+function findCutinSignatureAtTiming(
   cues: readonly PresentationCue[],
   timing: CutinTiming,
-): CutinKind | null {
+): CutinSequenceSignature | null {
   for (let i = cues.length - 1; i >= 0; i -= 1) {
     const cue = cues[i];
-    if (cue && cue.type === "CUT_IN" && cue.timing === timing) return cue.kind;
+    if (cue && cue.type === "CUT_IN" && cue.timing === timing)
+      return { steps: cue.steps.map((step) => step.kind), progressionMode: cue.progressionMode };
   }
   return null;
 }
@@ -326,12 +356,12 @@ function buildCutinObservationsForReroll(
   state: SlotSpinState,
   stopOrderIndex: 0 | 1,
 ): readonly CutinObservation[] {
-  const spinStartCutin = findCutinKindAtTiming(state.cues, "spin_start");
+  const spinStartCutin = findCutinSignatureAtTiming(state.cues, "spin_start");
   const observations: CutinObservation[] = [
     { timing: "spin_start", stoppedReels: [null, null, null], triggered: spinStartCutin },
   ];
   if (stopOrderIndex === 1) {
-    const afterFirstCutin = findCutinKindAtTiming(state.cues, "after_first_stop");
+    const afterFirstCutin = findCutinSignatureAtTiming(state.cues, "after_first_stop");
     observations.push({
       timing: "after_first_stop",
       stoppedReels: state.stoppedReels,

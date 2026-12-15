@@ -7,6 +7,7 @@ import {
   type ChanceSlashTierSpec,
   isChanceCutinKind,
 } from "@/domain/games/chinchiro/cutinMotion.data";
+import type { CutinBandPlacement } from "@/domain/games/chinchiro/cutinStack";
 
 type ChanceSlashPhase = "entry" | "sustain" | "exit";
 
@@ -86,15 +87,16 @@ function resolveChancePhase(tMs: number, exitStartMs: number): ChanceSlashPhase 
 
 function createReducedChanceFrame(
   phase: ChanceSlashPhase,
-  tMs: number,
-  safeDuration: number,
+  endFade: number,
+  angleDeg: number,
+  textAngleDeg: number,
 ): ChanceSlashFrameState {
   "worklet";
-  const endFade = tMs >= safeDuration - 120 ? clamp01((safeDuration - tMs) / 120) : 1;
+
   return {
     phase,
-    angleDeg: CHANCE_SLASH_TIMING.angleDeg,
-    textAngleDeg: CHANCE_SLASH_TIMING.textAngleDeg,
+    angleDeg,
+    textAngleDeg,
     vignetteAlpha: endFade,
     bandSlideNorm: 0,
     bandScaleY: 1,
@@ -120,7 +122,7 @@ function createReducedChanceFrame(
   };
 }
 
-function evaluateChanceBandEnvelope(tMs: number, exitT: number) {
+function evaluateChanceBandEnvelope(tMs: number, exitT: number, directionSign: number) {
   "worklet";
   const entrySpan = Math.max(
     1,
@@ -131,7 +133,7 @@ function evaluateChanceBandEnvelope(tMs: number, exitT: number) {
   if (tMs < CHANCE_SLASH_TIMING.entryDurationMs) {
     const slideEase = easeOutExpo(slideT);
     return {
-      bandSlideNorm: -1.12 * (1 - slideEase),
+      bandSlideNorm: -1.12 * (1 - slideEase) * directionSign,
       bandScaleY: 0.06 + 0.94 * easeOutCubic(slideT) + Math.sin(slideT * Math.PI) * 0.08,
       bandAlpha: clamp01(slideT * 2.4),
       exitConvergenceAlpha: 0,
@@ -140,7 +142,7 @@ function evaluateChanceBandEnvelope(tMs: number, exitT: number) {
   if (exitT > 0) {
     const exitEase = easeInCubic(exitT);
     return {
-      bandSlideNorm: 1.18 * exitEase,
+      bandSlideNorm: 1.18 * exitEase * directionSign,
       bandScaleY: Math.max(0.03, 1 - 0.96 * easeOutCubic(Math.min(1, exitT * 1.12))),
       bandAlpha: clamp01(1 - easeInCubic(Math.max(0, (exitT - 0.52) / 0.48))),
       exitConvergenceAlpha: Math.sin(clamp01((exitT - 0.12) / 0.88) * Math.PI) * 0.96,
@@ -203,7 +205,14 @@ function evaluateChanceImpactEffects(impactElapsed: number, tier: ChanceSlashTie
   return { shakeX, shakeY, shockwaveProgress, shockwaveAlpha, flashBurstAlpha };
 }
 
-function evaluateChanceTextMotion(tMs: number, exitT: number, impactElapsed: number, rank: number) {
+function evaluateChanceTextMotion(
+  tMs: number,
+  exitT: number,
+  impactElapsed: number,
+  rank: number,
+  directionSign: number,
+  angleDeg: number,
+) {
   "worklet";
   let textTranslateXNorm = 0;
   let textTranslateYNorm = 0;
@@ -213,14 +222,14 @@ function evaluateChanceTextMotion(tMs: number, exitT: number, impactElapsed: num
   if (tMs < CHANCE_SLASH_TIMING.entryDurationMs) {
     const textT = clamp01((tMs - 24) / Math.max(1, CHANCE_SLASH_TIMING.entryDurationMs - 24));
     const overshoot = Math.sin(textT * Math.PI) * -0.042;
-    textTranslateXNorm = 0.54 * (1 - easeOutExpo(textT)) + overshoot;
-    textTranslateYNorm = -textTranslateXNorm * 0.16;
+    textTranslateXNorm = (0.54 * (1 - easeOutExpo(textT)) + overshoot) * directionSign;
+    textTranslateYNorm = textTranslateXNorm * Math.tan((angleDeg * Math.PI) / 180);
     textScale = 1.14 - 0.14 * easeOutCubic(textT) + Math.sin(textT * Math.PI) * 0.04;
     textAlpha = clamp01(textT * 2.6);
   } else if (exitT > 0) {
     const exitEase = easeInCubic(exitT);
-    textTranslateXNorm = 0.62 * exitEase;
-    textTranslateYNorm = -0.11 * exitEase;
+    textTranslateXNorm = 0.62 * exitEase * directionSign;
+    textTranslateYNorm = textTranslateXNorm * Math.tan((angleDeg * Math.PI) / 180);
     textScale = 1 - 0.1 * exitEase;
     textAlpha = clamp01(1 - exitT * 1.25);
   }
@@ -230,7 +239,7 @@ function evaluateChanceTextMotion(tMs: number, exitT: number, impactElapsed: num
   if (impactElapsed >= 0 && impactElapsed <= CHANCE_SLASH_TIMING.textGhostDurationMs) {
     const gt = impactElapsed / CHANCE_SLASH_TIMING.textGhostDurationMs;
     textGhostAlpha = (1 - easeOutCubic(gt)) * (0.42 + rank * 0.06);
-    textGhostOffsetX = -6 - easeOutCubic(gt) * (10 + rank * 2);
+    textGhostOffsetX = (-6 - easeOutCubic(gt) * (10 + rank * 2)) * directionSign;
   }
 
   return {
@@ -276,11 +285,13 @@ export function evaluateChanceSlashFrame(
   elapsedMs: number,
   durationMs: number,
   reducedMotion: boolean,
+  placement?: CutinBandPlacement | null,
 ): ChanceSlashFrameState {
   "worklet";
   const safeDuration = resolveSafeDuration(durationMs);
   const tMs = resolveClampedElapsed(elapsedMs, safeDuration);
-  const tier = CHANCE_SLASH_TIER_SPECS[kind];
+  const angleDeg = placement?.angleDeg ?? CHANCE_SLASH_TIMING.angleDeg;
+  const textAngleDeg = placement?.angleDeg ?? CHANCE_SLASH_TIMING.textAngleDeg;
   const exitStartMs = Math.max(
     CHANCE_SLASH_TIMING.entryDurationMs,
     safeDuration - CHANCE_SLASH_TIMING.exitDurationMs,
@@ -288,12 +299,42 @@ export function evaluateChanceSlashFrame(
   const phase = resolveChancePhase(tMs, exitStartMs);
 
   if (reducedMotion) {
-    return createReducedChanceFrame(phase, tMs, safeDuration);
+    return createReducedChanceFrame(
+      phase,
+      clamp01((safeDuration - tMs) / 120),
+      angleDeg,
+      textAngleDeg,
+    );
   }
 
   const exitWindowMs = Math.max(1, safeDuration - exitStartMs);
   const exitT = tMs >= exitStartMs ? clamp01((tMs - exitStartMs) / exitWindowMs) : 0;
-  const band = evaluateChanceBandEnvelope(tMs, exitT);
+  return evaluateStackedChanceSlashFrame(
+    kind,
+    tMs,
+    exitT,
+    angleDeg,
+    textAngleDeg,
+    placement?.enterFrom === "right" ? -1 : 1,
+    false,
+  );
+}
+export function evaluateStackedChanceSlashFrame(
+  kind: ChanceCutinKind,
+  localElapsedMs: number,
+  exitProgress: number,
+  angleDeg: number,
+  textAngleDeg: number,
+  enterFromSign: 1 | -1,
+  reducedMotion: boolean,
+): ChanceSlashFrameState {
+  "worklet";
+  const tMs = Number.isFinite(localElapsedMs) ? Math.max(0, localElapsedMs) : 0;
+  const exitT = Number.isFinite(exitProgress) ? clamp01(exitProgress) : 0;
+  const tier = CHANCE_SLASH_TIER_SPECS[kind];
+  const phase = exitT > 0 ? "exit" : resolveChancePhase(tMs, Number.POSITIVE_INFINITY);
+  if (reducedMotion) return createReducedChanceFrame(phase, 1 - exitT, angleDeg, textAngleDeg);
+  const band = evaluateChanceBandEnvelope(tMs, exitT, enterFromSign);
   const bladeFlashProgress = clamp01(tMs / CHANCE_SLASH_TIMING.bladeFlashEndMs);
   const bladeFlashAlpha = evaluateBladeFlashAlpha(tMs);
   const edgeBladeAlpha = clamp01(
@@ -303,15 +344,22 @@ export function evaluateChanceSlashFrame(
   const vignetteOut = exitT > 0 ? 1 - easeInCubic(exitT) : 1;
   const impactElapsed = tMs - CHANCE_SLASH_TIMING.impactAtMs;
   const impact = evaluateChanceImpactEffects(impactElapsed, tier);
-  const text = evaluateChanceTextMotion(tMs, exitT, impactElapsed, tier.rank);
-  const sustainSpan = Math.max(1, exitStartMs - CHANCE_SLASH_TIMING.entryDurationMs);
+  const text = evaluateChanceTextMotion(
+    tMs,
+    exitT,
+    impactElapsed,
+    tier.rank,
+    enterFromSign,
+    angleDeg,
+  );
+  const sustainSpan = 860;
   const shimmerProgress = clamp01((tMs - CHANCE_SLASH_TIMING.entryDurationMs * 0.6) / sustainSpan);
-  const streamPhase = tMs / safeDuration;
+  const streamPhase = tMs / 1180;
 
   return {
     phase,
-    angleDeg: CHANCE_SLASH_TIMING.angleDeg,
-    textAngleDeg: CHANCE_SLASH_TIMING.textAngleDeg,
+    angleDeg,
+    textAngleDeg,
     vignetteAlpha: clamp01(vignetteIn * vignetteOut),
     bandSlideNorm: band.bandSlideNorm,
     bandScaleY: band.bandScaleY,
@@ -335,4 +383,11 @@ export function evaluateChanceSlashFrame(
     textGhostAlpha: text.textGhostAlpha,
     textGhostOffsetX: text.textGhostOffsetX,
   };
+}
+
+export function evaluateShutterOffset(elapsedMs: number, reducedMotion: boolean) {
+  "worklet";
+  if (reducedMotion) return 0;
+  const t = clamp01(elapsedMs / 220);
+  return -1 + easeInCubic(t);
 }

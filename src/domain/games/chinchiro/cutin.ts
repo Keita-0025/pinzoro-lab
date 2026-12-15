@@ -1,13 +1,27 @@
 import {
-  CUTIN_BASE_PROBABILITIES,
   CUTIN_DEFINITIONS,
   CUTIN_KINDS,
-  CUTIN_TIMING_SCALE,
   type CutinHandBucket,
   type CutinKind,
+  type CutinProgressionMode,
   type CutinTiming,
   DEFAULT_VITA_MS_PER_FACE,
+  type VipCutinKind,
 } from "@/domain/games/chinchiro/cutin.data";
+import { isChanceCutinKind } from "@/domain/games/chinchiro/cutinMotion.data";
+import {
+  type CutinRuleSet,
+  DEFAULT_CUTIN_RULE_SET,
+} from "@/domain/games/chinchiro/cutinRules.data";
+import {
+  remainingMessages,
+  rollStack,
+  stackProbability,
+} from "@/domain/games/chinchiro/cutinSequence";
+import {
+  type CutinBandPlacement,
+  generateCutinStackPlacements,
+} from "@/domain/games/chinchiro/cutinStack";
 import type { Rng } from "@/domain/games/chinchiro/probability";
 import {
   type ChinchiroHand,
@@ -18,7 +32,21 @@ import {
 
 export type StoppedReels = readonly [DieValue | null, DieValue | null, DieValue | null];
 
+interface CutinStep {
+  readonly kind: CutinKind;
+  readonly message: string;
+  readonly placement: CutinBandPlacement | null;
+}
+export interface CutinSequenceSignature {
+  readonly steps: readonly CutinKind[];
+  readonly progressionMode: CutinProgressionMode;
+}
+export function isVipCutinKind(kind: CutinKind): kind is VipCutinKind {
+  return kind === "vip_hip" || kind === "vip_cleavage" || kind === "vip_mpose";
+}
 export interface CutinTrigger {
+  readonly progressionMode: CutinProgressionMode;
+  readonly steps: readonly CutinStep[];
   readonly kind: CutinKind;
   readonly timing: CutinTiming;
   readonly message: string;
@@ -38,13 +66,12 @@ export function satisfiesCutinPromise(hand: ChinchiroHand, kind: CutinKind): boo
     case "blue":
     case "green":
     case "yellow":
-      return true;
+    case "red":
     case "gray":
     case "black":
+      return true;
     case "blood":
-      return hand.rank <= 0;
-    case "red":
-      return hand.rank >= 11;
+      return hand.rank <= 0 || hand.rank >= 70;
     case "rainbow":
       return hand.rank >= 13;
     case "vip_hip":
@@ -112,82 +139,121 @@ export function canEscalateCutin(
   if (current === null) {
     return true;
   }
-  if (current === next) {
-    return false;
-  }
-
-  const currentDef = CUTIN_DEFINITIONS[current];
-  const nextDef = CUTIN_DEFINITIONS[next];
-
-  if (currentDef.track === nextDef.track) {
-    return nextDef.trackRank > currentDef.trackRank;
-  }
-
-  if (currentDef.category === "gase" && nextDef.track === "danger") {
-    return plannedHand.kind === "HIFUMI";
-  }
-
+  const from = CUTIN_DEFINITIONS[current];
+  const to = CUTIN_DEFINITIONS[next];
+  if (isChanceCutinKind(current) && isChanceCutinKind(next)) return to.trackRank >= from.trackRank;
+  if (from.track === to.track) return to.trackRank > from.trackRank;
+  if (
+    (from.category === "gase" && to.track === "danger") ||
+    (isVipCutinKind(current) && next === "blood") ||
+    (current === "blood" && isVipCutinKind(next))
+  )
+    return satisfiesCutinPromise(plannedHand, next);
   return false;
 }
 
-export function getCutinBaseProbabilityForHand(hand: ChinchiroHand, kind: CutinKind): number {
-  const bucket = toHandBucket(hand);
-  return CUTIN_BASE_PROBABILITIES[bucket][kind];
+export function getCutinBaseProbabilityForHand(
+  hand: ChinchiroHand,
+  kind: CutinKind,
+  rules: CutinRuleSet = DEFAULT_CUTIN_RULE_SET,
+) {
+  return rules.baseProbabilities[toHandBucket(hand)][kind];
 }
 
+function transitionProbability(
+  hand: ChinchiroHand,
+  kind: CutinKind,
+  history: readonly CutinKind[],
+  rules: CutinRuleSet,
+) {
+  const last = history[history.length - 1] ?? null;
+  if (
+    !satisfiesCutinPromise(hand, kind) ||
+    !canEscalateCutin(last, kind, hand) ||
+    remainingMessages(kind, history) <= 0
+  )
+    return 0;
+  const bucket = toHandBucket(hand);
+  if (kind === "blood") {
+    if (history.includes("blood")) return 0;
+    if (last && isVipCutinKind(last)) return rules.vipToBloodProbabilities[bucket];
+  }
+  if (last === "blood" && isVipCutinKind(kind))
+    return history.some(isVipCutinKind) ? 0 : rules.bloodToVipProbabilities[bucket][kind];
+  return getCutinBaseProbabilityForHand(hand, kind, rules);
+}
 export function getEligibleCutinsForRoll(
   stoppedReels: StoppedReels,
-  plannedHand: ChinchiroHand,
-  activeCutins: readonly CutinKind[],
-): readonly CutinKind[] {
-  const latestActive = activeCutins[activeCutins.length - 1] ?? null;
-
-  return CUTIN_KINDS.filter(
-    (kind) =>
-      satisfiesCutinPromise(plannedHand, kind) &&
-      isCutinReachable(stoppedReels, kind) &&
-      canEscalateCutin(latestActive, kind, plannedHand) &&
-      getCutinBaseProbabilityForHand(plannedHand, kind) > 0,
+  hand: ChinchiroHand,
+  history: readonly CutinKind[],
+  rules: CutinRuleSet = DEFAULT_CUTIN_RULE_SET,
+) {
+  return getReachableCutinKinds(stoppedReels).filter(
+    (k) => transitionProbability(hand, k, history, rules) > 0,
   );
 }
-
-export function pickCutinMessage(kind: CutinKind, rng: Rng = Math.random): string {
-  const repertoire = CUTIN_DEFINITIONS[kind].repertoire;
-  const rawIndex = Math.floor(rng() * repertoire.length);
-  const clampedIndex = Math.min(repertoire.length - 1, Math.max(0, rawIndex));
-  return repertoire[clampedIndex] ?? repertoire[0];
+export function pickCutinMessage(
+  kind: CutinKind,
+  rng: Rng = Math.random,
+  used?: ReadonlySet<string>,
+) {
+  const pool = CUTIN_DEFINITIONS[kind].repertoire.filter((msg) => !used?.has(msg));
+  const message = pool[Math.min(pool.length - 1, Math.max(0, Math.floor(rng() * pool.length)))];
+  if (message === undefined) throw new RangeError("Cutin repertoire exhausted");
+  return message;
 }
-
+function stackContext(
+  hand: ChinchiroHand,
+  first: CutinKind,
+  history: readonly CutinKind[],
+  stopped: StoppedReels,
+  rules: CutinRuleSet,
+) {
+  return {
+    bucket: toHandBucket(hand),
+    rules,
+    remaining: remainingMessages(first, history),
+    reachable: getReachableCutinKinds(stopped).filter((k) => satisfiesCutinPromise(hand, k)),
+  };
+}
 export function rollCutinForTiming(
   timing: CutinTiming,
   stoppedReels: StoppedReels,
-  plannedHand: ChinchiroHand,
-  activeCutins: readonly CutinKind[],
+  hand: ChinchiroHand,
+  history: readonly CutinKind[],
   rng: Rng = Math.random,
+  usedMessages?: ReadonlySet<string>,
+  rules: CutinRuleSet = DEFAULT_CUTIN_RULE_SET,
 ): CutinTrigger | null {
-  const eligible = getEligibleCutinsForRoll(stoppedReels, plannedHand, activeCutins);
-  if (eligible.length === 0) {
-    return null;
+  const eligible = getEligibleCutinsForRoll(stoppedReels, hand, history, rules);
+  if (!eligible.length) return null;
+  let target = rng();
+  for (const first of eligible) {
+    target -= transitionProbability(hand, first, history, rules) * rules.timingScale[timing];
+    if (target >= 0) continue;
+    const signature: CutinSequenceSignature = isChanceCutinKind(first)
+      ? rollStack(first, stackContext(hand, first, history, stoppedReels, rules), rng)
+      : { steps: [first], progressionMode: "single" };
+    const placements = generateCutinStackPlacements(signature.steps, rng);
+    const used = new Set(usedMessages);
+    const steps = signature.steps.map((kind, i) => {
+      const message = pickCutinMessage(kind, rng, used);
+      used.add(message);
+      return { kind, message, placement: placements[i] ?? null };
+    });
+    const last = steps[steps.length - 1];
+    return last
+      ? {
+          kind: last.kind,
+          timing,
+          message: last.message,
+          steps,
+          progressionMode: signature.progressionMode,
+        }
+      : null;
   }
-
-  const scale = CUTIN_TIMING_SCALE[timing];
-  const roll = rng();
-  let cumulative = 0;
-
-  for (const kind of eligible) {
-    cumulative += getCutinBaseProbabilityForHand(plannedHand, kind) * scale;
-    if (roll < cumulative) {
-      return {
-        kind,
-        timing,
-        message: pickCutinMessage(kind, rng),
-      };
-    }
-  }
-
   return null;
 }
-
 export function resolveVitaSpinMsPerFace(kind: CutinKind | null, rng: Rng = Math.random): number {
   if (kind === null) {
     return DEFAULT_VITA_MS_PER_FACE;
@@ -206,13 +272,7 @@ export function resolveVitaSpinMsPerFace(kind: CutinKind | null, rng: Rng = Math
 export interface CutinObservation {
   readonly timing: CutinTiming;
   readonly stoppedReels: StoppedReels;
-  readonly triggered: CutinKind | null;
-}
-
-interface PrecomputedCutinObservation {
-  readonly scale: number;
-  readonly reachableKinds: readonly CutinKind[];
-  readonly triggered: CutinKind | null;
+  readonly triggered: CutinSequenceSignature | null;
 }
 
 const reachableKindsCache = new Map<string, readonly CutinKind[]>();
@@ -229,64 +289,69 @@ function getReachableCutinKinds(stoppedReels: StoppedReels): readonly CutinKind[
   return computed;
 }
 
-function precomputeCutinObservations(
-  observations: readonly CutinObservation[],
-): readonly PrecomputedCutinObservation[] {
-  return observations.map((observation) => ({
-    scale: CUTIN_TIMING_SCALE[observation.timing],
-    reachableKinds: getReachableCutinKinds(observation.stoppedReels),
-    triggered: observation.triggered,
-  }));
-}
-
-function computeTimingObservationLikelihood(
+export function computeSequenceOutcomeProbability(
+  timing: CutinTiming,
+  stopped: StoppedReels,
   hand: ChinchiroHand,
-  observation: PrecomputedCutinObservation,
-  latestActive: CutinKind | null,
-): number {
-  if (observation.triggered !== null) {
-    if (
-      !observation.reachableKinds.includes(observation.triggered) ||
-      !satisfiesCutinPromise(hand, observation.triggered) ||
-      !canEscalateCutin(latestActive, observation.triggered, hand)
-    ) {
-      return 0;
-    }
-    return getCutinBaseProbabilityForHand(hand, observation.triggered) * observation.scale;
+  history: readonly CutinKind[],
+  signature: CutinSequenceSignature | null,
+  rules: CutinRuleSet = DEFAULT_CUTIN_RULE_SET,
+) {
+  const reachable = getReachableCutinKinds(stopped);
+  const scale = rules.timingScale[timing];
+  if (!signature) {
+    let total = 0;
+    for (const kind of reachable)
+      total += transitionProbability(hand, kind, history, rules) * scale;
+    return Math.max(0, 1 - total);
   }
-  let triggeredTotal = 0;
-  for (const kind of observation.reachableKinds) {
-    if (!satisfiesCutinPromise(hand, kind) || !canEscalateCutin(latestActive, kind, hand)) {
-      continue;
-    }
-    const baseProb = getCutinBaseProbabilityForHand(hand, kind);
-    if (baseProb > 0) triggeredTotal += baseProb * observation.scale;
-  }
-  return Math.max(0, 1 - triggeredTotal);
+  const { steps, progressionMode } = signature;
+  const first = steps[0];
+  if (!first || !reachable.includes(first)) return 0;
+  const p = transitionProbability(hand, first, history, rules) * scale;
+  if (!p) return 0;
+  if (!isChanceCutinKind(first)) return steps.length === 1 && progressionMode === "single" ? p : 0;
+  return (
+    p *
+    stackProbability(
+      first,
+      steps,
+      progressionMode,
+      stackContext(hand, first, history, stopped, rules),
+    )
+  );
 }
 
-function computeRollObservationLikelihood(
-  roll: DiceRoll,
-  observations: readonly PrecomputedCutinObservation[],
-): number {
-  const hand = evaluateHand(roll);
+function computeHandObservationLikelihood(
+  hand: ChinchiroHand,
+  observations: readonly CutinObservation[],
+  rules: CutinRuleSet,
+) {
+  const history: CutinKind[] = [];
   let weight = 1;
-  let latestActive: CutinKind | null = null;
-  for (const observation of observations) {
-    weight *= computeTimingObservationLikelihood(hand, observation, latestActive);
+  for (const { timing, stoppedReels, triggered } of observations) {
+    weight *= computeSequenceOutcomeProbability(
+      timing,
+      stoppedReels,
+      hand,
+      history,
+      triggered,
+      rules,
+    );
     if (weight <= 0) return 0;
-    if (observation.triggered !== null) {
-      latestActive = observation.triggered;
-    }
+    if (triggered) history.push(...triggered.steps);
   }
   return weight;
 }
-
-function computeRollCutinLikelihood(roll: DiceRoll, activeCutins: readonly CutinKind[]): number {
+function computeRollCutinLikelihood(
+  roll: DiceRoll,
+  activeCutins: readonly CutinKind[],
+  rules: CutinRuleSet,
+): number {
   const hand = evaluateHand(roll);
   let weight = 1;
   for (const kind of activeCutins) {
-    weight *= getCutinBaseProbabilityForHand(hand, kind);
+    weight *= getCutinBaseProbabilityForHand(hand, kind, rules);
   }
   return weight;
 }
@@ -314,14 +379,23 @@ export function pickBayesianCompatibleRoll(
   activeCutins: readonly CutinKind[],
   rng: Rng = Math.random,
   observations?: readonly CutinObservation[],
+  rules: CutinRuleSet = DEFAULT_CUTIN_RULE_SET,
 ): DiceRoll {
   if (observations && observations.length > 0) {
-    const precomputed = precomputeCutinObservations(observations);
-    const weights = pool.map((roll) => computeRollObservationLikelihood(roll, precomputed));
+    const likelihoods = new Map<CutinHandBucket, number>();
+    const weights = pool.map((roll) => {
+      const hand = evaluateHand(roll);
+      const bucket = toHandBucket(hand);
+      const cached = likelihoods.get(bucket);
+      if (cached !== undefined) return cached;
+      const likelihood = computeHandObservationLikelihood(hand, observations, rules);
+      likelihoods.set(bucket, likelihood);
+      return likelihood;
+    });
     const picked = pickWeightedRoll(pool, weights, rng);
     if (picked !== null) return picked;
   } else if (activeCutins.length > 0) {
-    const weights = pool.map((roll) => computeRollCutinLikelihood(roll, activeCutins));
+    const weights = pool.map((roll) => computeRollCutinLikelihood(roll, activeCutins, rules));
     const picked = pickWeightedRoll(pool, weights, rng);
     if (picked !== null) return picked;
   }

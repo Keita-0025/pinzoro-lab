@@ -6,6 +6,7 @@ import {
   type ChanceCutinKind,
   isChanceCutinKind,
 } from "@/domain/games/chinchiro/cutinMotion.data";
+import type { CutinBandPlacement } from "@/domain/games/chinchiro/cutinStack";
 import { evaluateDangerNoiseFrame } from "@/domain/games/chinchiro/dangerCutinMotion";
 import {
   CHANCE_SLASH_PALETTES,
@@ -14,6 +15,8 @@ import {
 import type { CutinVisualSpec } from "@/features/games/chinchiro/renderers/slot/cutinVisuals.data";
 
 interface CutinBannerTypographyProps {
+  readonly placement?: CutinBandPlacement | null;
+  readonly height: number;
   readonly kind: BannerCutinKind;
   readonly message: string;
   readonly spec: CutinVisualSpec;
@@ -122,6 +125,8 @@ function OutlinedMessageStack({
 }
 
 function ChanceSlashTypography({
+  placement,
+  height,
   kind,
   message,
   spec,
@@ -138,21 +143,36 @@ function ChanceSlashTypography({
 
   const mainContainerStyle = useAnimatedStyle(() => {
     const elapsedMs = readSyncedElapsedMs(elapsedMsShared, anchorKeyShared, presentationKey);
-    const frame = evaluateChanceSlashFrame(kind, elapsedMs, durationMs, reducedMotion);
+    const frame = evaluateChanceSlashFrame(kind, elapsedMs, durationMs, reducedMotion, placement);
     return {
       opacity: frame.textAlpha,
       transform: [
         { translateX: frame.textTranslateXNorm * safeW + frame.shakeX },
-        { translateY: frame.textTranslateYNorm * safeW + frame.shakeY },
+        {
+          translateY:
+            frame.textTranslateYNorm * safeW +
+            frame.shakeY +
+            height * (placement?.offsetYNorm ?? 0),
+        },
         { rotate: `${frame.textAngleDeg}deg` },
         { scale: frame.textScale },
       ],
     };
-  }, [anchorKeyShared, durationMs, elapsedMsShared, kind, presentationKey, reducedMotion, safeW]);
+  }, [
+    anchorKeyShared,
+    placement,
+    height,
+    durationMs,
+    elapsedMsShared,
+    kind,
+    presentationKey,
+    reducedMotion,
+    safeW,
+  ]);
 
   const ghostStyle = useAnimatedStyle(() => {
     const elapsedMs = readSyncedElapsedMs(elapsedMsShared, anchorKeyShared, presentationKey);
-    const frame = evaluateChanceSlashFrame(kind, elapsedMs, durationMs, reducedMotion);
+    const frame = evaluateChanceSlashFrame(kind, elapsedMs, durationMs, reducedMotion, placement);
     return {
       opacity: frame.textGhostAlpha,
       transform: [
@@ -160,7 +180,15 @@ function ChanceSlashTypography({
         { scale: 1 + frame.textGhostAlpha * 0.1 },
       ],
     };
-  }, [anchorKeyShared, durationMs, elapsedMsShared, kind, presentationKey, reducedMotion]);
+  }, [
+    anchorKeyShared,
+    placement,
+    durationMs,
+    elapsedMsShared,
+    kind,
+    presentationKey,
+    reducedMotion,
+  ]);
 
   return (
     <Animated.View style={[styles.textFrame, mainContainerStyle]}>
