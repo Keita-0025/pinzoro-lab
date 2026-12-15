@@ -2,7 +2,9 @@
 
 `pinzoro-lab` の Preview 配信は、JS のみの変更とネイティブ構成変更を自動で分離して運用する：
 
-1. **JS のみの変更（日常の開発）**：`.github/workflows/eas-update-preview.yml` が `eas update --channel preview` で 1〜2 分で OTA 配信する。
+1. **JS のみの変更（日常の開発）**：`.github/workflows/eas-update-preview.yml` が `main` への push 時（および手動 `workflow_dispatch` 時）に、`--channel preview --environment preview` へ 2 つの独立したジョブで 1〜2 分で OTA 自動配信する。
+   - `publish-preview`：専用アプリ向け（`app.json` 既定の `fingerprint` ポリシー）。
+   - `publish-preview-expo-go`：Expo Go（SDK 58）向け（`app.config.js` 経由で `EXPO_UPDATE_RUNTIME_POLICY=sdkVersion` → `exposdk:58.0.0`）。
 2. **ネイティブ構成の変更（`@expo/fingerprint` 変化時）**：`.github/workflows/eas-build-preview.yml` が GitHub Actions 無料ランナー上で `eas build --local` を実行し、ビルド済み APK を GitHub Releases（`preview-android-<fingerprint>`）へ自動公開する。EAS の月間ビルド枠は消費しない。
 
 ---
@@ -51,3 +53,35 @@ GitHub Actions の `EAS Build Preview` から手動実行できる：
 1. `workflow_dispatch.inputs.platform.options` に `ios`・`all` を追加し、必要に応じて `default` を `all` にする。
 2. `detect-fingerprint` に `platforms: ["ios"]` の fingerprint 計算と `preview-ios-<fingerprint>` リリース確認を追加し、`ios_fingerprint`・`ios_release_tag`・`needs_ios_build` を出力する。
 3. `build-android` と横並びに `build-ios` ジョブ（`runs-on: macos-latest`、`needs: detect-fingerprint`、`if: needs.detect-fingerprint.outputs.needs_ios_build == 'true'`）を追加する。あわせて `eas.json` の `build.preview.ios` で配布方式（Ad Hoc 実機配布か `simulator: true` か）を決める。
+
+---
+
+## 4. Expo Go（SDK 58）向け自動配信と共有 URL
+
+`.github/workflows/eas-update-preview.yml` は `main` push / `workflow_dispatch` 時に、`--channel preview --environment preview` へ独立 2 ジョブ（`needs` なし）で配信する：
+
+| ジョブ                    | 対象              | `EXPO_UPDATE_RUNTIME_POLICY` | 実効 `runtimeVersion`                  |
+| ------------------------- | ----------------- | ---------------------------- | -------------------------------------- |
+| `publish-preview`         | 専用アプリ        | 未指定（`app.json` 既定）    | プラットフォーム別 `@expo/fingerprint` |
+| `publish-preview-expo-go` | Expo Go（SDK 58） | `sdkVersion`                 | `exposdk:58.0.0`（Android / iOS 共通） |
+
+- 片方のジョブが失敗しても他方の配信を妨げず、`runtimeVersion` が異なるため専用アプリと Expo Go は同一 `preview` チャンネル上で干渉しない。
+- `app.config.js` は未指定時に `app.json` をそのまま返すため通常ビルドや fingerprint に影響しない。不正値はエラー終了する。
+
+### 共有 URL（`projectId`: `da331907-4066-4c10-815c-41cb9b596211` / `channel`: `preview`）
+
+- QR コード：`https://qr.expo.dev/eas-update?projectId=da331907-4066-4c10-815c-41cb9b596211&runtimeVersion=exposdk:58.0.0&channel=preview`
+- URL テキスト取得：`https://qr.expo.dev/eas-update?projectId=da331907-4066-4c10-815c-41cb9b596211&runtimeVersion=exposdk:58.0.0&channel=preview&format=url`
+- Expo Go 直接起動：`exp://u.expo.dev/da331907-4066-4c10-815c-41cb9b596211?channel-name=preview&runtime-version=exposdk:58.0.0`
+
+### 利用条件・制約
+
+- **SDK 一致**：端末の Expo Go が SDK 58 であること。
+- **友達の iPhone から Mac なしで Viewer 利用**：Expo の Personal アカウントは招待不可（ログイン情報共有は禁止）。Organization アカウント（または Personal → Organization 変換後）へ友達を **Viewer** ロール（Expo Go 閲覧専用）で招待し、友達が iPhone の Expo Go に招待済みアカウントでサインインして共有 URL / QR または Projects タブの `preview` を開く。
+- **Expo Go の制約**：カスタム URL scheme（`pinzoro-lab://`）、一部 `expo-updates` JS API、カスタムネイティブ設定は制限される（OAuth は `exp://**/**` を使用）。Expo Go 非対応ネイティブ追加時は専用アプリ Preview ビルドを使う。
+
+### 配信後の確認手順
+
+1. GitHub Actions `EAS Update Preview` で `Publish Preview Update` と `Publish Preview Update (Expo Go)` の両方が成功したことを確認する。
+2. EAS Dashboard または `npx eas-cli update:list --branch preview` で、同一 `preview` ブランチに `exposdk:58.0.0` と fingerprint の両 Update が登録されていることを確認する。
+3. 実機 iPhone の Expo Go（SDK 58）で共有 URL / QR を開き最新 JS で起動することを確認する。
