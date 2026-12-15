@@ -24,6 +24,4 @@ export const CASINO_THEME = {
   deckBg: "#140B0F",
   rackSlotBg: "#26171C",
   rackSlotSelectedBg: "#3D2B1D",
-  takeSlotBg: "#24161A",
-  takeSlotSelectedBg: "#33261A",
 } as const;

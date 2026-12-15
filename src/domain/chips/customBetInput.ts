@@ -1,0 +1,98 @@
+import { BET_AMOUNTS, type BetAmountOption } from "./betMotion.data";
+
+export const MIN_CUSTOM_BET_AMOUNT = 1;
+export const MAX_CUSTOM_BET_AMOUNT = 1_000_000;
+
+export type CustomBetInputErrorCode = "empty" | "invalid_format" | "out_of_min" | "out_of_max";
+
+export type CustomBetParseResult =
+  | { readonly ok: true; readonly amount: number }
+  | { readonly ok: false; readonly reason: CustomBetInputErrorCode };
+
+export interface CustomBetControlState {
+  readonly parsed: CustomBetParseResult;
+  readonly confirmAmount: number | null;
+  readonly effectiveAmount: number;
+  readonly selectedPresetAmount: BetAmountOption | null;
+  readonly canApplyToStage: boolean;
+  readonly errorMessage: string | null;
+}
+
+const MAX_CUSTOM_BET_DIGITS = String(MAX_CUSTOM_BET_AMOUNT).length;
+const MIN_CUSTOM_BET_LABEL = MIN_CUSTOM_BET_AMOUNT.toLocaleString("en-US");
+const MAX_CUSTOM_BET_LABEL = MAX_CUSTOM_BET_AMOUNT.toLocaleString("en-US");
+
+export const CUSTOM_BET_RANGE_LABEL = `${MIN_CUSTOM_BET_LABEL}〜${MAX_CUSTOM_BET_LABEL}`;
+
+const CUSTOM_BET_ERROR_MESSAGES: Readonly<Record<CustomBetInputErrorCode, string>> = {
+  empty: `BET額を入力してください（${CUSTOM_BET_RANGE_LABEL}）`,
+  invalid_format: "半角または全角の整数で入力してください",
+  out_of_min: `${MIN_CUSTOM_BET_LABEL}以上の整数を入力してください`,
+  out_of_max: `${MAX_CUSTOM_BET_LABEL}以下で入力してください`,
+};
+
+export function getCustomBetInputErrorMessage(reason: CustomBetInputErrorCode): string {
+  return CUSTOM_BET_ERROR_MESSAGES[reason];
+}
+
+export function parseCustomBetInput(raw: string): CustomBetParseResult {
+  const trimmed = raw.replace(/^[\s\u3000]+|[\s\u3000]+$/g, "");
+  if (trimmed.length === 0) {
+    return { ok: false, reason: "empty" };
+  }
+
+  const normalized = trimmed
+    .replace(/[\uFF10-\uFF19]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 0xfee0))
+    .replace(/\uFF0C/g, ",");
+
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(normalized)) {
+    return { ok: false, reason: "invalid_format" };
+  }
+
+  const digitsOnly = normalized.replace(/,/g, "");
+  const trimmedDigits = digitsOnly.replace(/^0+/, "");
+  if (trimmedDigits.length === 0) {
+    return { ok: false, reason: "out_of_min" };
+  }
+  if (trimmedDigits.length > MAX_CUSTOM_BET_DIGITS) {
+    return { ok: false, reason: "out_of_max" };
+  }
+
+  const amount = Number(trimmedDigits);
+  if (!Number.isSafeInteger(amount) || amount > MAX_CUSTOM_BET_AMOUNT) {
+    return { ok: false, reason: "out_of_max" };
+  }
+  if (amount < MIN_CUSTOM_BET_AMOUNT) {
+    return { ok: false, reason: "out_of_min" };
+  }
+
+  return { ok: true, amount };
+}
+
+export function evaluateCustomBetControlState(
+  rawText: string,
+  stageAmount: number,
+): CustomBetControlState {
+  const parsed = parseCustomBetInput(rawText);
+  if (!parsed.ok) {
+    return {
+      parsed,
+      confirmAmount: null,
+      effectiveAmount: stageAmount,
+      selectedPresetAmount: null,
+      canApplyToStage: false,
+      errorMessage: getCustomBetInputErrorMessage(parsed.reason),
+    };
+  }
+
+  const selectedPresetAmount = BET_AMOUNTS.find((option) => option === parsed.amount) ?? null;
+
+  return {
+    parsed,
+    confirmAmount: parsed.amount,
+    effectiveAmount: parsed.amount,
+    selectedPresetAmount,
+    canApplyToStage: parsed.amount !== stageAmount,
+    errorMessage: null,
+  };
+}

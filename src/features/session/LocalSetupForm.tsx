@@ -165,7 +165,9 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
           ))}
         </View>
         {gameType === "chinchiro" && (
-          <Text style={styles.helperText}>各局ごとに 50〜5,000 の範囲で個別BETも調整できます</Text>
+          <Text style={styles.helperText}>
+            各局ごとにプリセットや自由入力で個別BETを調整できます
+          </Text>
         )}
       </View>
 
