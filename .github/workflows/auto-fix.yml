@@ -44,6 +44,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          [[ $GITHUB_REF == refs/heads/main ]] || exit 1
+          if [[ $GITHUB_EVENT_NAME == issues ]]; then
+            jq -e '.action == "labeled" and .label.name == "auto-fix"' "$GITHUB_EVENT_PATH" > /dev/null
+          fi
           if [[ ! $PROVIDER =~ ^[^[:space:]]+$ || ! $ACCOUNT =~ ^[^[:space:]]+$ ]]; then
             echo "::error::OPENAI_IDENTITY_PROVIDER_ID / OPENAI_SERVICE_ACCOUNT_ID が未設定または不正です。Codex は実行しません。"
             exit 1
@@ -125,7 +129,7 @@ jobs:
       - id: diff
         run: |
           set -euo pipefail
-          git diff --check
+          git diff --check > /dev/null || { echo "::error::Invalid whitespace"; exit 1; }
           git diff --no-ext-diff --no-color > "$RUNNER_TEMP/fix.patch"
           if [[ ! -s "$RUNNER_TEMP/fix.patch" ]]; then
             echo "::notice::No changes proposed"
@@ -145,7 +149,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@f53f5227a9e83886ab598c617f3c170fab62f0d3
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 26
@@ -191,4 +195,4 @@ jobs:
             --title "fix: Issue #$NUMBER を自動修正" \
             --body "Closes #$NUMBER
 
-          GPT-6 Luna による修正案です。pnpm verify:all 通過済み。マージ前に差分を確認してください。"
+          GPT-6 Luna による修正案です。pnpm verify:all 通過済み。書込権限のある CI の実行を承認する前に差分を確認してください。"
