@@ -4,9 +4,12 @@ import { resolveSubmittedRollAttempt } from "@/domain/games/chinchiro/onlineRoll
 import { applyVerifiedRollToRound } from "@/domain/games/chinchiro/roundState";
 import {
   applyOnlineBlackjackActionEvent,
+  applyOnlineRoundStartEvent,
   canActorSubmitBlackjackAction,
   isValidOnlineLineupForParticipants,
   type OnlineActiveRoundLineup,
+  reconcilePendingStartOnSnapshot,
+  reconcileTrackedRoundWithSnapshot,
   resolveOnlineBlackjackRoundFromEvent,
   resolveOnlineChinchiroRoundFromEvent,
   resolveOnlineChinchiroRoundFromSnapshot,
@@ -337,5 +340,334 @@ describe("onlineRoundSync", () => {
         actionIndex: 0,
       }),
     ).toEqual({ accepted: false, reason: "ACTION_MISMATCH" });
+  });
+
+  it("ホストが一時停止(persistedLineup=null)へ遷移したとき、精算済みゲストのSETTLEDを解除し、通常精算時は維持する", () => {
+    const insufficientMembers: readonly RoomMemberChipSnapshot[] = [
+      { id: "p1", seatOrder: 0, currentChips: 2000 },
+      { id: "p2", seatOrder: 1, currentChips: 0 },
+    ];
+    const chinchiroRound1 = resolveOnlineChinchiroRoundFromSnapshot({
+      sessionStatus: "playing",
+      gameType: "chinchiro",
+      roundCount: 0,
+      baseBet: 100,
+      maxRolls: 3,
+      participants: [
+        { id: "p1", seatOrder: 0, currentChips: 1000 },
+        { id: "p2", seatOrder: 1, currentChips: 1000 },
+      ],
+      lastRound: null,
+      persistedLineup: {
+        roundNo: 1,
+        cycleNo: 1,
+        gameType: "chinchiro",
+        parentId: "p1",
+        childIds: ["p2"],
+        baseBet: 100,
+      },
+    });
+    expect(chinchiroRound1?.round.gameType).toBe("chinchiro");
+    if (chinchiroRound1?.round.gameType !== "chinchiro") return;
+
+    const settledChinchiroRoll = applyVerifiedRollToRound(
+      chinchiroRound1.round.state,
+      [1, 1, 1],
+      { actorParticipantId: "p1", roundNo: 1, rollIndex: 0 },
+      1,
+    );
+    expect(settledChinchiroRoll.accepted).toBe(true);
+    if (!settledChinchiroRoll.accepted) return;
+
+    const settledChinchiro = {
+      roundNo: 1,
+      cycleNo: 1,
+      round: { gameType: "chinchiro" as const, state: settledChinchiroRoll.state },
+    };
+
+    expect(
+      reconcileTrackedRoundWithSnapshot(settledChinchiro, {
+        sessionStatus: "playing",
+        gameType: "chinchiro",
+        roundCount: 1,
+        baseBet: 100,
+        maxRolls: 3,
+        participants: insufficientMembers,
+        lastRound: { parentParticipantId: "p1", cycleNo: 1 },
+        persistedLineup: {
+          roundNo: 1,
+          cycleNo: 1,
+          gameType: "chinchiro",
+          parentId: "p1",
+          childIds: ["p2"],
+          baseBet: 100,
+        },
+      }),
+    ).toBe(settledChinchiro);
+
+    expect(
+      reconcileTrackedRoundWithSnapshot(settledChinchiro, {
+        sessionStatus: "playing",
+        gameType: "chinchiro",
+        roundCount: 1,
+        baseBet: 100,
+        maxRolls: 3,
+        participants: insufficientMembers,
+        lastRound: { parentParticipantId: "p1", cycleNo: 1 },
+        persistedLineup: null,
+      }),
+    ).toBeNull();
+
+    expect(
+      reconcileTrackedRoundWithSnapshot(settledChinchiro, {
+        sessionStatus: "playing",
+        gameType: "chinchiro",
+        roundCount: 0,
+        baseBet: 100,
+        maxRolls: 3,
+        participants: insufficientMembers,
+        lastRound: null,
+        persistedLineup: null,
+      }),
+    ).toBe(settledChinchiro);
+
+    const bjRound1 = resolveOnlineBlackjackRoundFromEvent({
+      sessionStatus: "playing",
+      gameType: "blackjack",
+      roundCount: 0,
+      baseBet: 100,
+      participants: [
+        { id: "p1", seatOrder: 0, currentChips: 1000 },
+        { id: "p2", seatOrder: 1, currentChips: 1000 },
+      ],
+      lastRound: null,
+      persistedLineup: null,
+      event: {
+        roundNo: 1,
+        cycleNo: 1,
+        deck: SAMPLE_DECK,
+        parentId: "p1",
+        childIds: ["p2"],
+        baseBet: 100,
+      },
+    });
+    expect(bjRound1).not.toBeNull();
+    if (!bjRound1) return;
+
+    const settledBjAction = applyOnlineBlackjackActionEvent(bjRound1, "STAND", {
+      actorParticipantId: "p2",
+      roundNo: 1,
+      actionIndex: 0,
+    });
+    expect(settledBjAction.accepted).toBe(true);
+    if (!settledBjAction.accepted) return;
+    expect(settledBjAction.trackedRound.round.state.phase).toBe("SETTLED");
+
+    const shortageMembers: readonly RoomMemberChipSnapshot[] = [
+      { id: "p1", seatOrder: 0, currentChips: 1000 },
+      { id: "p2", seatOrder: 1, currentChips: 50 },
+    ];
+    expect(
+      reconcileTrackedRoundWithSnapshot(settledBjAction.trackedRound, {
+        sessionStatus: "playing",
+        gameType: "blackjack",
+        roundCount: 1,
+        baseBet: 100,
+        maxRolls: 3,
+        participants: shortageMembers,
+        lastRound: { parentParticipantId: "p1", cycleNo: 1 },
+        persistedLineup: {
+          roundNo: 1,
+          cycleNo: 1,
+          gameType: "blackjack",
+          parentId: "p1",
+          childIds: ["p2"],
+          baseBet: 100,
+        },
+      }),
+    ).toBe(settledBjAction.trackedRound);
+
+    expect(
+      reconcileTrackedRoundWithSnapshot(settledBjAction.trackedRound, {
+        sessionStatus: "playing",
+        gameType: "blackjack",
+        roundCount: 1,
+        baseBet: 100,
+        maxRolls: 3,
+        participants: shortageMembers,
+        lastRound: { parentParticipantId: "p1", cycleNo: 1 },
+        persistedLineup: null,
+      }),
+    ).toBeNull();
+  });
+
+  it("遅延・順不同・重複した開始イベントで進行中のチンチロおよびBJラウンドを破壊・リセットしない", () => {
+    const members: readonly RoomMemberChipSnapshot[] = [
+      { id: "p1", seatOrder: 0, currentChips: 1000 },
+      { id: "p2", seatOrder: 1, currentChips: 1000 },
+      { id: "p3", seatOrder: 2, currentChips: 1000 },
+    ];
+    const round2ChinchiroLineup: OnlineActiveRoundLineup = {
+      roundNo: 2,
+      cycleNo: 1,
+      gameType: "chinchiro",
+      parentId: "p2",
+      childIds: ["p3", "p1"],
+      baseBet: 100,
+    };
+    const round2ChinchiroSnapshot = {
+      sessionStatus: "playing" as const,
+      gameType: "chinchiro" as const,
+      roundCount: 1,
+      baseBet: 100,
+      maxRolls: 3,
+      participants: members,
+      lastRound: { parentParticipantId: "p1", cycleNo: 1 },
+      persistedLineup: round2ChinchiroLineup,
+    };
+
+    const round2Initial = resolveOnlineChinchiroRoundFromSnapshot(round2ChinchiroSnapshot);
+    expect(round2Initial?.round.gameType).toBe("chinchiro");
+    if (round2Initial?.round.gameType !== "chinchiro") return;
+
+    const afterParentRoll = applyVerifiedRollToRound(
+      round2Initial.round.state,
+      [2, 2, 5],
+      { actorParticipantId: "p2", roundNo: 2, rollIndex: 0 },
+      2,
+    );
+    expect(afterParentRoll.accepted).toBe(true);
+    if (!afterParentRoll.accepted) return;
+    expect(afterParentRoll.state.phase).toBe("CHILD_TURNS");
+
+    const round2InProgress = {
+      roundNo: 2,
+      cycleNo: 1,
+      round: { gameType: "chinchiro" as const, state: afterParentRoll.state },
+    };
+
+    expect(
+      applyOnlineRoundStartEvent({
+        currentTracked: round2InProgress,
+        snapshot: round2ChinchiroSnapshot,
+        event: {
+          type: "NEXT_ROUND_STARTED",
+          roundNo: 1,
+          cycleNo: 1,
+          parentId: "p1",
+          childIds: ["p2", "p3"],
+          baseBet: 100,
+        },
+      }),
+    ).toEqual({ action: "ignore" });
+
+    expect(
+      applyOnlineRoundStartEvent({
+        currentTracked: round2InProgress,
+        snapshot: round2ChinchiroSnapshot,
+        event: {
+          type: "NEXT_ROUND_STARTED",
+          roundNo: 2,
+          cycleNo: 1,
+          parentId: "p2",
+          childIds: ["p3", "p1"],
+          baseBet: 100,
+        },
+      }),
+    ).toEqual({ action: "ignore" });
+
+    expect(
+      applyOnlineRoundStartEvent({
+        currentTracked: round2InProgress,
+        snapshot: round2ChinchiroSnapshot,
+        event: {
+          type: "NEXT_ROUND_STARTED",
+          roundNo: 2,
+          cycleNo: 1,
+        },
+      }),
+    ).toEqual({ action: "ignore" });
+
+    expect(
+      reconcilePendingStartOnSnapshot(round2InProgress, round2ChinchiroSnapshot, {
+        type: "NEXT_ROUND_STARTED",
+        roundNo: 2,
+        cycleNo: 1,
+        parentId: "p2",
+        childIds: ["p3", "p1"],
+        baseBet: 100,
+      }),
+    ).toEqual({ trackedRound: round2InProgress, nextPending: null });
+
+    const deferredWhileUnsettled = applyOnlineRoundStartEvent({
+      currentTracked: round2InProgress,
+      snapshot: round2ChinchiroSnapshot,
+      event: {
+        type: "NEXT_ROUND_STARTED",
+        roundNo: 3,
+        cycleNo: 1,
+        parentId: "p3",
+        childIds: ["p1", "p2"],
+        baseBet: 100,
+      },
+    });
+    expect(deferredWhileUnsettled.action).toBe("defer");
+    if (deferredWhileUnsettled.action === "defer") {
+      expect(deferredWhileUnsettled.clearTracked).toBe(false);
+    }
+
+    const round2BjSnapshot = {
+      sessionStatus: "playing" as const,
+      gameType: "blackjack" as const,
+      roundCount: 1,
+      baseBet: 100,
+      maxRolls: 3,
+      participants: members,
+      lastRound: { parentParticipantId: "p1", cycleNo: 1 },
+      persistedLineup: {
+        roundNo: 2,
+        cycleNo: 1,
+        gameType: "blackjack" as const,
+        parentId: "p2",
+        childIds: ["p3", "p1"],
+        baseBet: 100,
+      },
+    };
+    const bjStartEvent = {
+      type: "BLACKJACK_ROUND_STARTED" as const,
+      roundNo: 2,
+      cycleNo: 1,
+      deck: SAMPLE_DECK,
+      parentId: "p2",
+      childIds: ["p3", "p1"],
+      baseBet: 100,
+    };
+    const startedBj = applyOnlineRoundStartEvent({
+      currentTracked: null,
+      snapshot: round2BjSnapshot,
+      event: bjStartEvent,
+    });
+    expect(startedBj.action).toBe("apply");
+    if (startedBj.action !== "apply") return;
+
+    const afterBjHit = applyOnlineBlackjackActionEvent(startedBj.trackedRound, "HIT", {
+      actorParticipantId: "p3",
+      roundNo: 2,
+      actionIndex: 0,
+    });
+    expect(afterBjHit.accepted).toBe(true);
+    if (!afterBjHit.accepted) return;
+
+    expect(
+      applyOnlineRoundStartEvent({
+        currentTracked: afterBjHit.trackedRound,
+        snapshot: round2BjSnapshot,
+        event: bjStartEvent,
+      }),
+    ).toEqual({ action: "ignore" });
+
+    expect(
+      reconcilePendingStartOnSnapshot(afterBjHit.trackedRound, round2BjSnapshot, bjStartEvent),
+    ).toEqual({ trackedRound: afterBjHit.trackedRound, nextPending: null });
   });
 });

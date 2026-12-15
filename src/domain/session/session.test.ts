@@ -176,4 +176,30 @@ describe("session", () => {
     expect(session.currentParentIndex).toBe(0);
     expect(session.cycleNo).toBe(2);
   });
+
+  it("preserveCurrentTurn指定時は進行中局の親番と周数を維持しつつチップ残高のみ更新する", () => {
+    let session = createSession({
+      id: "s-7",
+      mode: "local",
+      initialChips: 1000,
+      players: basePlayers,
+    });
+
+    session = recordRoundAndAdvanceParent(session, {
+      gameType: "chinchiro",
+      chipDeltas: { p1: 1000, p2: -1000, p3: 0 },
+    });
+    expect(session.currentParentIndex).toBe(2);
+    expect(session.cycleNo).toBe(1);
+
+    const midRound = addChipsToParticipant(session, "p2", 500, { preserveCurrentTurn: true });
+    expect(midRound.participants[1]?.currentChips).toBe(500);
+    expect(midRound.participants[1]?.addedChips).toBe(500);
+    expect(midRound.currentParentIndex).toBe(2);
+    expect(midRound.cycleNo).toBe(1);
+
+    const betweenRounds = addChipsToParticipant(session, "p2", 500);
+    expect(betweenRounds.currentParentIndex).toBe(1);
+    expect(betweenRounds.cycleNo).toBe(1);
+  });
 });

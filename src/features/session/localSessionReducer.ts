@@ -420,7 +420,12 @@ function reduceAddChips(
   if (state.session?.status !== "playing") {
     return state;
   }
-  const updatedSession = addChipsToParticipant(state.session, participantId, amount);
+  const isInProgressRound =
+    state.betPhase !== null ||
+    (state.activeRound !== null && !isActiveRoundSettled(state.activeRound));
+  const updatedSession = addChipsToParticipant(state.session, participantId, amount, {
+    preserveCurrentTurn: isInProgressRound,
+  });
   if (state.betPhase !== null || state.activeRound !== null) {
     return {
       ...state,

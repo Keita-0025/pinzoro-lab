@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import {
   type ActiveRound,
   getActiveRoundParentId,
-  getActiveRoundTurnPlayerId,
   isActiveRoundSettled,
 } from "@/domain/games/activeRound";
 import { createStandardDeck, shuffleDeck } from "@/domain/games/blackjack/cards";
@@ -15,27 +14,28 @@ import {
 import {
   applyVerifiedRollToRound,
   type ChinchiroRollAttempt,
-  formatChinchiroRollAttemptKey,
 } from "@/domain/games/chinchiro/roundState";
 import type { DiceRoll } from "@/domain/games/chinchiro/rules";
 import {
   applyOnlineBlackjackActionEvent,
+  applyOnlineRoundStartEvent,
   createTrackedRoundFromOnlineLineup,
   type PendingOnlineRoundStart,
+  reconcilePendingStartOnSnapshot,
   reconcileTrackedRoundWithSnapshot,
   resolveOnlinePlanCycleNo,
-  resolvePendingOnlineRoundStart,
   resolveSubmittedBlackjackAttempt,
 } from "@/domain/session/onlineRoundSync";
-import {
-  type ParticipantTableStatus,
-  planNextRound,
-  type RoundLineup,
-  type RoundPlanResult,
-  resolveParticipantTableStatus,
-} from "@/domain/session/participation";
+import type { ParticipantTableStatus, RoundLineup } from "@/domain/session/participation";
 import type { GameType } from "@/domain/session/session";
 import { useAuth } from "@/features/auth/AuthContext";
+import {
+  deriveRoomViewState,
+  formatBlockMessage,
+  type OnlineRoundBlock,
+  planSnapshotNextRound,
+  toSnapshotSyncFields,
+} from "@/features/online/onlineRoomViewState";
 import type { ParticipantRecord, RoomEvent } from "@/infrastructure/db/mappers";
 import {
   type RoomSnapshot,
@@ -43,8 +43,6 @@ import {
 } from "@/infrastructure/db/sessionRepository";
 import type { ActiveRoundLineup } from "@/infrastructure/db/sessionSettings.schema";
 import { type RoomChannel, subscribeOnlineRoom } from "@/infrastructure/realtime/roomChannel";
-
-export type OnlineRoundBlock = Extract<RoundPlanResult, { readonly status: "blocked" }>;
 
 interface OnlineRoomSessionState {
   readonly snapshot: RoomSnapshot | null;
@@ -55,6 +53,7 @@ interface OnlineRoomSessionState {
   readonly isHost: boolean;
   readonly isSettled: boolean;
   readonly isSettling: boolean;
+  readonly isMutating: boolean;
   readonly isMyTurn: boolean;
   readonly activePlayerId: string | null;
   readonly activePlayer: ParticipantRecord | undefined;
@@ -73,109 +72,12 @@ interface OnlineRoomSessionState {
   finishGame(): Promise<void>;
 }
 
-function formatBlockMessage(plan: OnlineRoundBlock, context: "start" | "idle"): string {
-  if (plan.reason === "insufficient_players") {
-    return context === "start"
-      ? "チップを持つ参加者が2名以上揃うと開始できます"
-      : "参加可能メンバーが2名未満のため待機中（チップ補充で再開できます）";
-  }
-  return context === "start"
-    ? `基本ベット（${plan.requiredBet}）以上のチップを持つ子が揃うと開始できます`
-    : `基本ベット（${plan.requiredBet}）未満のメンバーがいるため待機中`;
-}
-
-function planSnapshotNextRound(snap: RoomSnapshot): RoundPlanResult {
-  return planNextRound({
-    participants: snap.participants,
-    lastRound: snap.lastRound,
-    betMode: "fixed",
-    baseBet: snap.session.settings.baseBet,
-  });
-}
-
-function toSnapshotSyncFields(snap: RoomSnapshot) {
-  return {
-    sessionStatus: snap.session.status,
-    gameType: snap.session.settings.gameType,
-    roundCount: snap.roundCount,
-    baseBet: snap.session.settings.baseBet,
-    maxRolls: snap.session.settings.maxRolls,
-    participants: snap.participants,
-    lastRound: snap.lastRound,
-    persistedLineup: snap.session.settings.activeRoundLineup,
-  };
-}
-
-function resolveRollAttemptKey(
-  trackedRound: TrackedActiveRound | null,
-  activePlayerId: string | null,
-): string | undefined {
-  if (
-    trackedRound?.round.gameType !== "chinchiro" ||
-    trackedRound.round.state.phase === "SETTLED" ||
-    activePlayerId === null
-  ) {
-    return undefined;
-  }
-  return formatChinchiroRollAttemptKey({
-    roundNo: trackedRound.roundNo,
-    actorParticipantId: activePlayerId,
-    rollIndex: trackedRound.round.state.rollsUsed,
-  });
-}
-
-function deriveRoomViewState(
-  snapshot: RoomSnapshot | null,
-  trackedRound: TrackedActiveRound | null,
-  userId: string | undefined,
-) {
-  const activeRound = trackedRound?.round ?? null;
-  const isSettled = activeRound ? isActiveRoundSettled(activeRound) : false;
-  const activePlayerId = activeRound ? getActiveRoundTurnPlayerId(activeRound) : null;
-  const selfParticipant = userId
-    ? snapshot?.participants.find((p) => p.userId === userId)
-    : undefined;
-  const nextRoundPlan = snapshot ? planSnapshotNextRound(snapshot) : null;
-  const roundBlock = nextRoundPlan?.status === "blocked" ? nextRoundPlan : null;
-  const shortageParticipantIds: readonly string[] =
-    roundBlock?.reason === "fixed_bet_shortage" ? roundBlock.shortageParticipantIds : [];
-  const activeLineup: Pick<RoundLineup, "parentId" | "childIds"> | null =
-    activeRound && !isSettled
-      ? { parentId: activeRound.state.parentId, childIds: activeRound.state.childIds }
-      : null;
-
-  return {
-    activeRound,
-    currentGameType: (activeRound?.gameType ??
-      snapshot?.session.settings.gameType ??
-      "chinchiro") as GameType,
-    selfParticipant,
-    isSettled,
-    activePlayerId,
-    isMyTurn: Boolean(selfParticipant && activePlayerId === selfParticipant.id && !isSettled),
-    activePlayer: snapshot?.participants.find((p) => p.id === activePlayerId),
-    rollAttemptKey: resolveRollAttemptKey(trackedRound, activePlayerId),
-    roundBlock,
-    shortageParticipantIds,
-    activeLineup,
-    selfTableStatus: selfParticipant
-      ? resolveParticipantTableStatus({
-          participant: selfParticipant,
-          activeLineup,
-          fixedBetShortageIds: shortageParticipantIds,
-        })
-      : null,
-    cycleNo:
-      trackedRound?.cycleNo ??
-      resolveOnlinePlanCycleNo(nextRoundPlan, snapshot?.lastRound?.cycleNo ?? 1),
-  };
-}
-
 export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState {
   const { user } = useAuth();
   const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
   const [trackedRound, setTrackedRound] = useState<TrackedActiveRound | null>(null);
   const [isSettling, setIsSettling] = useState(false);
+  const [isMutating, setIsMutating] = useState(false);
   const [lastEventText, setLastEventText] = useState<string>("ルーム待機中");
   const [error, setError] = useState<string | null>(null);
 
@@ -189,6 +91,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
   } | null>(null);
   const pendingStartRef = useRef<PendingOnlineRoundStart | null>(null);
   const hostMutationQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const activeHostMutationsRef = useRef(0);
   const settlingRoundNoRef = useRef<number | null>(null);
   const isHostRef = useRef(false);
 
@@ -209,13 +112,22 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
 
   const runHostMutation = useCallback(
     async (task: () => Promise<void>, fallbackMessage: string) => {
-      await enqueueHostMutation(async () => {
-        try {
-          await task();
-        } catch (err: unknown) {
-          setError(err instanceof Error ? err.message : fallbackMessage);
+      activeHostMutationsRef.current += 1;
+      setIsMutating(true);
+      try {
+        await enqueueHostMutation(async () => {
+          try {
+            await task();
+          } catch (err: unknown) {
+            setError(err instanceof Error ? err.message : fallbackMessage);
+          }
+        });
+      } finally {
+        activeHostMutationsRef.current -= 1;
+        if (activeHostMutationsRef.current === 0) {
+          setIsMutating(false);
         }
-      });
+      }
     },
     [enqueueHostMutation],
   );
@@ -235,13 +147,12 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
       updateSnapshot(next);
       const syncFields = toSnapshotSyncFields(next);
       const reconciled = reconcileTrackedRoundWithSnapshot(trackedRoundRef.current, syncFields);
-      const pending = pendingStartRef.current;
-      let nextTracked = reconciled;
-      if (pending) {
-        const { resolved, consumed } = resolvePendingOnlineRoundStart({ ...syncFields, pending });
-        if (consumed) pendingStartRef.current = null;
-        if (resolved) nextTracked = resolved;
-      }
+      const { trackedRound: nextTracked, nextPending } = reconcilePendingStartOnSnapshot(
+        reconciled,
+        syncFields,
+        pendingStartRef.current,
+      );
+      pendingStartRef.current = nextPending;
       updateTrackedRound(nextTracked);
       setError(null);
       return next;
@@ -386,25 +297,26 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
 
   const handleRoundStartEvent = useCallback(
     (event: PendingOnlineRoundStart) => {
+      const currentSnap = snapshotRef.current;
+      const result = applyOnlineRoundStartEvent({
+        currentTracked: trackedRoundRef.current,
+        snapshot: currentSnap ? toSnapshotSyncFields(currentSnap) : null,
+        event,
+      });
+      if (result.action === "ignore") return;
+
       setLastEventText(
         event.type === "BLACKJACK_ROUND_STARTED"
           ? `${event.cycleNo}周目・${event.roundNo}局目 ブラックジャック配札完了！`
           : `${event.cycleNo}周目・${event.roundNo}局目 スタート！`,
       );
-      pendingStartRef.current = event;
-      const currentSnap = snapshotRef.current;
-      if (currentSnap) {
-        const { resolved, consumed } = resolvePendingOnlineRoundStart({
-          ...toSnapshotSyncFields(currentSnap),
-          pending: event,
-        });
-        if (consumed) pendingStartRef.current = null;
-        if (resolved) {
-          updateTrackedRound(resolved);
-          return;
-        }
+      if (result.action === "apply") {
+        pendingStartRef.current = null;
+        updateTrackedRound(result.trackedRound);
+        return;
       }
-      if (event.type === "NEXT_ROUND_STARTED") updateTrackedRound(null);
+      pendingStartRef.current = result.pending;
+      if (result.clearTracked) updateTrackedRound(null);
       void refresh();
     },
     [refresh, updateTrackedRound],
@@ -542,8 +454,11 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
   const startGame = useCallback(
     () =>
       runHostMutation(async () => {
+        if (!isHostRef.current) return;
         const freshBeforeStart = (await refresh()) ?? snapshotRef.current;
-        if (!freshBeforeStart) return;
+        if (freshBeforeStart?.session.status !== "waiting" || trackedRoundRef.current !== null) {
+          return;
+        }
         const plan = planSnapshotNextRound(freshBeforeStart);
         if (plan.status === "blocked") {
           setError(formatBlockMessage(plan, "start"));
@@ -556,18 +471,43 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
     [refresh, runDealNewRoundAsHost, runHostMutation, sessionId],
   );
 
-  const nextRound = useCallback(
-    () =>
-      runHostMutation(async () => {
-        if (!isHostRef.current) return;
-        const currentTracked = trackedRoundRef.current;
-        if (currentTracked && !isActiveRoundSettled(currentTracked.round)) return;
-        const currentSnap = (await refresh()) ?? snapshotRef.current;
-        if (!currentSnap) return;
-        await runDealNewRoundAsHost(currentSnap, currentSnap.session.settings.gameType);
-      }, "次局の開始に失敗しました"),
-    [refresh, runDealNewRoundAsHost, runHostMutation],
+  const ensureSettledPersistedAsHost = useCallback(
+    async (
+      currentTracked: TrackedActiveRound | null,
+      currentSnap: RoomSnapshot,
+    ): Promise<RoomSnapshot | null> => {
+      if (!currentTracked || currentSnap.roundCount >= currentTracked.roundNo) {
+        return currentSnap;
+      }
+      settlingRoundNoRef.current = currentTracked.roundNo;
+      setIsSettling(true);
+      await runSettleAsHost(currentTracked, currentSnap);
+      const afterSettle = snapshotRef.current;
+      return afterSettle && afterSettle.roundCount >= currentTracked.roundNo ? afterSettle : null;
+    },
+    [runSettleAsHost],
   );
+
+  const executeNextRound = useCallback(
+    async (clickedRoundNo: number | null) => {
+      if (!isHostRef.current) return;
+      const currentTracked = trackedRoundRef.current;
+      if (currentTracked && !isActiveRoundSettled(currentTracked.round)) return;
+      if ((currentTracked?.roundNo ?? null) !== clickedRoundNo) return;
+
+      const currentSnap = (await refresh()) ?? snapshotRef.current;
+      if (!currentSnap) return;
+      const persistedSnap = await ensureSettledPersistedAsHost(currentTracked, currentSnap);
+      if (!persistedSnap) return;
+      await runDealNewRoundAsHost(persistedSnap, persistedSnap.session.settings.gameType);
+    },
+    [ensureSettledPersistedAsHost, refresh, runDealNewRoundAsHost],
+  );
+
+  const nextRound = useCallback(() => {
+    const clickedRoundNo = trackedRoundRef.current?.roundNo ?? null;
+    return runHostMutation(() => executeNextRound(clickedRoundNo), "次局の開始に失敗しました");
+  }, [executeNextRound, runHostMutation]);
 
   const switchGame = useCallback(
     (gameType: GameType) =>
@@ -668,6 +608,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
     error,
     isHost,
     isSettling,
+    isMutating,
     startGame,
     nextRound,
     switchGame,

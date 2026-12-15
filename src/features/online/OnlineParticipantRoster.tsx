@@ -59,7 +59,7 @@ export function OnlineParticipantRoster({
               <Text style={styles.memberName}>{participant.displayName}</Text>
               <View style={styles.badges}>
                 <StatusBadge status={status} />
-                {isParent && <Text style={styles.parentBadge}>親</Text>}
+                {isParent && status !== "spectating" && <Text style={styles.parentBadge}>親</Text>}
                 {isTurn && <Text style={styles.turnBadge}>手番</Text>}
               </View>
             </View>

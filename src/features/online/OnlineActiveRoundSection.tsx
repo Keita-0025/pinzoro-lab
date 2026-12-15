@@ -15,6 +15,7 @@ interface OnlineActiveRoundSectionProps {
   readonly isHost: boolean;
   readonly isSettled: boolean;
   readonly isSettling: boolean;
+  readonly isMutating: boolean;
   readonly isMyTurn: boolean;
   readonly onNextRound: () => void;
   readonly onRollComplete: ChinchiroRollCompleteHandler;
@@ -76,6 +77,7 @@ function TurnCardContent({
   isHost,
   isSettled,
   isSettling,
+  isMutating,
   isMyTurn,
   onNextRound,
 }: Pick<
@@ -86,18 +88,20 @@ function TurnCardContent({
   | "isHost"
   | "isSettled"
   | "isSettling"
+  | "isMutating"
   | "isMyTurn"
   | "onNextRound"
 >) {
   if (isSettled) {
+    const nextDisabled = isSettling || isMutating;
     return (
       <>
         <Text style={styles.turnHeading}>精算完了！</Text>
         <SettlementSummaryList activeRound={activeRound} participants={participants} />
         {isHost ? (
           <Pressable
-            disabled={isSettling}
-            style={[styles.primaryButton, isSettling && styles.disabledButton]}
+            disabled={nextDisabled}
+            style={[styles.primaryButton, nextDisabled && styles.disabledButton]}
             onPress={onNextRound}
           >
             <Text style={styles.primaryText}>
@@ -162,6 +166,7 @@ export function OnlineActiveRoundSection({
   isHost,
   isSettled,
   isSettling,
+  isMutating,
   isMyTurn,
   onNextRound,
   onRollComplete,
@@ -185,6 +190,7 @@ export function OnlineActiveRoundSection({
           isHost={isHost}
           isSettled={isSettled}
           isSettling={isSettling}
+          isMutating={isMutating}
           isMyTurn={isMyTurn}
           onNextRound={onNextRound}
         />

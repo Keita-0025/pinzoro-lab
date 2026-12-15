@@ -372,12 +372,14 @@ export function MemberRosterSection({
                 {isBetShortage && (
                   <Text style={[styles.badgeBase, styles.shortageBadge]}>BET不足</Text>
                 )}
-                {participantBet !== undefined && (
+                {!isSpectating && participantBet !== undefined && (
                   <Text style={[styles.badgeBase, styles.betBadge]}>
                     BET {participantBet.toLocaleString("en-US")}
                   </Text>
                 )}
-                {isParent && <Text style={[styles.badgeBase, styles.parentBadge]}>親</Text>}
+                {!isSpectating && isParent && (
+                  <Text style={[styles.badgeBase, styles.parentBadge]}>親</Text>
+                )}
                 {isTurn && (
                   <Text style={[styles.badgeBase, styles.turnMiniBadge]}>
                     {isBetPhase ? "BET中" : "手番"}

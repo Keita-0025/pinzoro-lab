@@ -162,6 +162,8 @@ describe("localSessionReducer BET phase and game switching", () => {
     expect(reboughtState.betPhase).toBeNull();
     expect(reboughtState.activeRound).toBeNull();
     expect(reboughtState.session?.participants[1]?.currentChips).toBe(500);
+    expect(reboughtState.session?.currentParentIndex).toBe(1);
+    expect(reboughtState.session?.cycleNo).toBe(1);
 
     const resumedState = localSessionReducer(reboughtState, { type: "NEXT_ROUND" });
     expect(resumedState.activeRound).toBeNull();
@@ -571,5 +573,49 @@ describe("localSessionReducer spectator participation and rebuy", () => {
     expect(bjSettled.session?.participants[1]?.currentChips).toBe(-1500);
     expect(bjSettled.session?.rounds[1]?.parentParticipantId).toBe("local-3");
     expect(bjSettled.session?.rounds[1]?.cycleNo).toBe(1);
+  });
+
+  it("局中ADD_CHIPSは進行中局のsession親番・周数を維持し、局間(精算後・一時停止)のADD_CHIPSは次局へ再同期する", () => {
+    let state = startChinchiro(["アリス", "ボブ", "チャーリー", "デイブ"]);
+    state = confirmBetsInOrder(state, 0, [
+      ["local-2", 500],
+      ["local-3", 500],
+      ["local-4", 50],
+    ]);
+    state = localSessionReducer(state, { type: "APPLY_ROLL", dice: [1, 1, 1] });
+    expect(state.activeRound?.state.phase).toBe("SETTLED");
+    expect(state.session?.currentParentIndex).toBe(3);
+    expect(state.session?.cycleNo).toBe(1);
+
+    const reboughtOnSettled = localSessionReducer(state, {
+      type: "ADD_CHIPS",
+      participantId: "local-3",
+      amount: 2000,
+    });
+    expect(reboughtOnSettled.session?.currentParentIndex).toBe(2);
+    expect(reboughtOnSettled.session?.cycleNo).toBe(1);
+
+    state = localSessionReducer(state, { type: "NEXT_ROUND" });
+    expect(state.betPhase?.parentId).toBe("local-4");
+    expect(state.session?.currentParentIndex).toBe(3);
+
+    state = localSessionReducer(state, {
+      type: "ADD_CHIPS",
+      participantId: "local-3",
+      amount: 2000,
+    });
+    expect(state.session?.currentParentIndex).toBe(3);
+    expect(state.session?.cycleNo).toBe(1);
+
+    state = confirmBetsInOrder(state, 1, [["local-1", 100]]);
+    expect(state.activeRound?.state.parentId).toBe("local-4");
+
+    state = localSessionReducer(state, {
+      type: "ADD_CHIPS",
+      participantId: "local-2",
+      amount: 2000,
+    });
+    expect(state.session?.currentParentIndex).toBe(3);
+    expect(state.session?.cycleNo).toBe(1);
   });
 });

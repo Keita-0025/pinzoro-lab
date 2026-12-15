@@ -184,4 +184,54 @@ describe("onlineRollSync", () => {
     expect(advancedFromDbLineup?.roundNo).toBe(2);
     expect(advancedFromDbLineup?.round.state.parentId).toBe("p2");
   });
+
+  it("明示停止(isExplicitlyPaused)でDB精算済みのSETTLEDを解除し、DB未反映や通常精算時はSETTLEDを維持する", () => {
+    const settledChinchiro: TrackedActiveRound = {
+      roundNo: 1,
+      cycleNo: 1,
+      round: {
+        gameType: "chinchiro",
+        state: applyRollToRound(makeActiveChinchiro("p1").state, [1, 1, 1]),
+      },
+    };
+
+    expect(
+      resolveTrackedRoundForSnapshot(
+        settledChinchiro,
+        {
+          sessionStatus: "playing",
+          gameType: "chinchiro",
+          roundCount: 1,
+          isExplicitlyPaused: true,
+        },
+        () => null,
+      ),
+    ).toBeNull();
+
+    expect(
+      resolveTrackedRoundForSnapshot(
+        settledChinchiro,
+        {
+          sessionStatus: "playing",
+          gameType: "chinchiro",
+          roundCount: 0,
+          isExplicitlyPaused: true,
+        },
+        () => null,
+      ),
+    ).toBe(settledChinchiro);
+
+    expect(
+      resolveTrackedRoundForSnapshot(
+        settledChinchiro,
+        {
+          sessionStatus: "playing",
+          gameType: "chinchiro",
+          roundCount: 1,
+          isExplicitlyPaused: false,
+        },
+        () => null,
+      ),
+    ).toBe(settledChinchiro);
+  });
 });

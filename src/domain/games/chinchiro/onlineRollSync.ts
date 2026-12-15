@@ -20,6 +20,7 @@ export interface SnapshotRoundSyncInput {
     readonly parentId: string;
     readonly childIds: readonly string[];
   } | null;
+  readonly isExplicitlyPaused?: boolean;
   readonly nextCycleNo?: number;
 }
 
@@ -67,6 +68,10 @@ function resolveExistingTrackedRound(
     prev.round.state.phase === "SETTLED" &&
     (prev.roundNo === next.roundCount || prev.roundNo === next.roundCount + 1);
   if (!isAwaitingNextRound) return undefined;
+
+  if (next.isExplicitlyPaused && prev.roundNo === next.roundCount) {
+    return null;
+  }
 
   if (next.gameType === "chinchiro" && prev.roundNo === next.roundCount && next.expectedLineup) {
     return buildTrackedChinchiroRound(next, buildChinchiroRound);

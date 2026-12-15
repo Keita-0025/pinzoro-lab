@@ -85,6 +85,7 @@ export function addChipsToParticipant(
   session: SessionState,
   participantId: string,
   amount: number,
+  options?: { readonly preserveCurrentTurn?: boolean },
 ): SessionState {
   if (session.status === "finished") {
     throw new Error("終了済みセッションにはチップを追加できません");
@@ -106,6 +107,10 @@ export function addChipsToParticipant(
 
   if (!found) {
     throw new Error(`参加者が見つかりません: ${participantId}`);
+  }
+
+  if (options?.preserveCurrentTurn) {
+    return { ...session, participants };
   }
 
   const lastRound = session.rounds[session.rounds.length - 1] ?? null;

@@ -6,10 +6,8 @@ import { getGameCatalogEntry } from "@/domain/games/catalog.data";
 import type { ParticipantTableStatus } from "@/domain/session/participation";
 import { OnlineActiveRoundSection } from "@/features/online/OnlineActiveRoundSection";
 import { OnlineParticipantRoster } from "@/features/online/OnlineParticipantRoster";
-import {
-  type OnlineRoundBlock,
-  useOnlineRoomSession,
-} from "@/features/online/useOnlineRoomSession";
+import type { OnlineRoundBlock } from "@/features/online/onlineRoomViewState";
+import { useOnlineRoomSession } from "@/features/online/useOnlineRoomSession";
 import { AddChipsModal } from "@/features/session/AddChipsModal";
 import { GameSwitcherModal } from "@/features/session/GameSwitcherModal";
 import type { ParticipantRecord } from "@/infrastructure/db/mappers";
@@ -38,16 +36,20 @@ function resolveStartButtonLabel(
 function SelfStatusBanner({
   status,
   baseBet,
+  isHost,
 }: {
   readonly status: ParticipantTableStatus | null;
   readonly baseBet: number;
+  readonly isHost: boolean;
 }) {
   if (status === "spectating") {
     return (
       <View style={[styles.statusBanner, styles.spectatorBanner]}>
         <Text style={styles.spectatorBannerTitle}>観戦中（この局には参加できません）</Text>
         <Text style={styles.spectatorBannerBody}>
-          所持チップが0以下のため観戦モードになっています。ホストにチップを補充してもらうと、次の局から自動で復帰します。
+          {isHost
+            ? "所持チップが0以下のため観戦モードになっています。上部の『＋チップ』から補充すると、次の局から自動で復帰します。"
+            : "所持チップが0以下のため観戦モードになっています。ホストにチップを補充してもらうと、次の局から自動で復帰します。"}
         </Text>
       </View>
     );
@@ -130,6 +132,7 @@ function IdlePlayingPanel({
   participants,
   currentGameType,
   isHost,
+  isMutating,
   onNextRound,
   onOpenAddChips,
   onFinishGame,
@@ -138,6 +141,7 @@ function IdlePlayingPanel({
   readonly participants: readonly ParticipantRecord[];
   readonly currentGameType: "chinchiro" | "blackjack";
   readonly isHost: boolean;
+  readonly isMutating: boolean;
   readonly onNextRound: () => void;
   readonly onOpenAddChips: () => void;
   readonly onFinishGame: () => void;
@@ -157,11 +161,24 @@ function IdlePlayingPanel({
   return (
     <View style={styles.eventBanner}>
       {isHost ? (
-        <Pressable style={styles.primaryButton} onPress={onNextRound}>
-          <Text style={styles.primaryText}>
-            {currentGameType === "blackjack" ? "カードを配って開始する" : "次の局を開始する"}
-          </Text>
-        </Pressable>
+        <View style={styles.blockActions}>
+          <Pressable
+            disabled={isMutating}
+            style={[styles.primaryButton, isMutating && styles.disabled]}
+            onPress={onNextRound}
+          >
+            <Text style={styles.primaryText}>
+              {currentGameType === "blackjack" ? "カードを配って開始する" : "次の局を開始する"}
+            </Text>
+          </Pressable>
+          <Pressable
+            disabled={isMutating}
+            style={[styles.finishButton, isMutating && styles.disabled]}
+            onPress={onFinishGame}
+          >
+            <Text style={styles.finishText}>セッション終了（履歴へ確定）</Text>
+          </Pressable>
+        </View>
       ) : (
         <Text style={styles.statusText}>
           {currentGameType === "blackjack"
@@ -197,6 +214,7 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
     snapshot.participants.length,
     currentGame.shortLabel,
   );
+  const startDisabled = room.roundBlock !== null || room.isMutating;
 
   return (
     <ScrollView contentContainerStyle={styles.content}>
@@ -235,6 +253,7 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
         <SelfStatusBanner
           status={room.selfTableStatus}
           baseBet={snapshot.session.settings.baseBet}
+          isHost={room.isHost}
         />
       )}
 
@@ -244,9 +263,9 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
 
       {status === "waiting" && room.isHost && (
         <Pressable
-          disabled={room.roundBlock !== null}
+          disabled={startDisabled}
           onPress={() => void room.startGame()}
-          style={[styles.primaryButton, room.roundBlock !== null && styles.disabled]}
+          style={[styles.primaryButton, startDisabled && styles.disabled]}
         >
           <Text style={styles.primaryText}>{startLabel}</Text>
         </Pressable>
@@ -261,6 +280,7 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
           isHost={room.isHost}
           isSettled={room.isSettled}
           isSettling={room.isSettling}
+          isMutating={room.isMutating}
           isMyTurn={room.isMyTurn}
           onNextRound={() => void room.nextRound()}
           onRollComplete={room.submitMyRoll}
@@ -275,6 +295,7 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
           participants={snapshot.participants}
           currentGameType={room.currentGameType}
           isHost={room.isHost}
+          isMutating={room.isMutating}
           onNextRound={() => void room.nextRound()}
           onOpenAddChips={() => setAddModalOpen(true)}
           onFinishGame={() => void room.finishGame()}
