@@ -24,7 +24,7 @@ gh workflow run ios-simulator-verify.yml \
 | 入力パラメータ      | 既定値                | 説明                                                                                 |
 | ------------------- | --------------------- | ------------------------------------------------------------------------------------ |
 | `flow`              | `.maestro/smoke.yaml` | 実行する Maestro フローファイル（リポジトリ相対パス）                                |
-| `pr_number`         | `""`                  | 結果コメントを投稿・更新する PR 番号（任意・数字のみ）                               |
+| `pr_number`         | `""`                  | 結果コメントを投稿・更新する PR 番号（任意・先頭ゼロなしの正整数）                   |
 | `force_rebuild_app` | `false`               | `true` にするとキャッシュを無視して Debug `.app` を強制再ビルド                      |
 | `ios_simulator`     | `""`                  | 使用する iOS シミュレーター機種名（空なら最新ランタイムの `iPhone 17` 等を自動選択） |
 
@@ -53,9 +53,9 @@ gh workflow run ios-simulator-verify.yml \
 
 実行完了後、以下から結果を確認できます：
 
-1. **PR コメント**：`pull_request` 実行または `pr_number` 指定時は、対象 PR に結果テーブル（合否・キャッシュ状況・所要時間・Artifact 名）が投稿されます。再実行時は既存コメントを上書き更新します。
-2. **GitHub Actions Summary**：実行ページの Summary にも同じサマリーが出力されます。
-3. **Artifact ダウンロード**：
+1. **PR コメント**：`pull_request` 実行または `pr_number` 指定時は、対象 PR に結果テーブル（合否・キャッシュ状況・所要時間・Artifact 名）が投稿されます。コメント投稿だけを PR 番号単位で直列化し、[最大100件を待機](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)させます。PR イベントの head（手動実行では checkout した SHA）が投稿時の PR head と一致する場合に限り更新します。すでに新しい実行番号・試行番号の結果があれば更新しません。
+2. **GitHub Actions Summary**：投稿を見送った場合も結果が残ります。Checked-out commit が実際の検証対象で、PR イベントでは通常テスト用マージコミットです。PR head (event) は別に表示します。Metro の初回バンドルを90秒待っても完了ログがない場合は、ログ末尾を出力し、録画・Maestro の前に失敗します。
+3. **Artifact ダウンロード**：アップロードが成功し、Artifact ID を取得できたときだけダウンロード手順が表示されます。検証の合否と成果物の有無は別々に確認してください。
 
 ```bash
 gh run list -R Keita-0025/pinzoro-lab -w ios-simulator-verify.yml --limit 5
@@ -90,7 +90,7 @@ Artifact の構成：
 
 - **キャッシュキー**：`runner.os`・アーキテクチャ・Xcode バージョン/ビルド番号・iOS Simulator SDK バージョン・iOS `@expo/fingerprint` をベースに、ビルドごとに一意なキーで保存し、同一構成の最新キャッシュを優先復元します。
 - **JS のみの変更**：キャッシュヒットして `expo prebuild` / `xcodebuild` をスキップし、Metro から対象ブランチの最新 JS バンドルを読み込みます。
-- **ネイティブ変更時**：iOS `@expo/fingerprint` が変わるため自動的に再ビルド・新キーで保存されます。`force_rebuild_app: true` で強制再ビルドした場合も新しいキャッシュが保存されます。
+- **ネイティブ変更時**：iOS `@expo/fingerprint` が変わるため自動で再ビルドします。強制再ビルド時も含め、新しいキーで保存を試みます。ビルド成功だけでは保存の成否は分かりません。
 - **ランナー**：`macos-26`（Xcode 26 系）を使います。Expo SDK 58 の `ExpoModulesJSI` が Swift tools 6.2 を要求し、`macos-15` 既定の Xcode 16.4（Swift 6.1）ではビルドできないためです。
 - **所要時間**：キャッシュミス時の初回ビルドは約 35 分かかります（ジョブ上限 90 分、Maestro 工程は 25 分で打ち切り）。キャッシュヒット時はビルドを飛ばします。
 - **視差効果を減らす**：スタート画面の常時アニメーションで Maestro の画面安定待ちが長引くため、シミュレーターの「視差効果を減らす（Reduce Motion）」を有効にして起動します。スモークはこの設定での導線を確認します。
@@ -98,3 +98,7 @@ Artifact の構成：
   - Simulator 向け Debug ビルドのため、実機専用機能（カメラ撮影、実機 Haptics、Push 通知、App Store 課金・署名検証）は検証対象外です。
   - セキュリティ保護のため、Fork からの `pull_request` では実行されません。
   - `recording.mp4` やスクショは Artifact の保持期間（14 日間）で自動削除されます。
+
+## 6. レポートの回帰テスト
+
+Python 3.9 以上、PyYAML、Node.js、Bash、jq のある環境で `python3 scripts/test_ios_report.py -v` を実行します。GitHub API は模擬応答を使い、実際の PR には投稿しません。
