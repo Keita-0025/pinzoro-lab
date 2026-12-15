@@ -245,33 +245,43 @@ function LocalBannerCutinCanvas({
 }) {
   const localElapsedMsShared = useSharedValue(0);
   const localAnchorKeyShared = useSharedValue(-1);
+  const localAnchorTimestampShared = useSharedValue(-1);
   const safeDuration = Math.max(1, durationMs);
 
   useEffect(() => {
     scheduleOnUI(() => {
       if (localAnchorKeyShared.value !== presentationKey) {
+        localAnchorTimestampShared.value = -1;
         localElapsedMsShared.value = 0;
         localAnchorKeyShared.value = presentationKey;
       }
     });
-  }, [localAnchorKeyShared, localElapsedMsShared, presentationKey]);
+  }, [localAnchorKeyShared, localAnchorTimestampShared, localElapsedMsShared, presentationKey]);
 
   const handleFrame = useCallback(
     (frameInfo: FrameInfo) => {
       "worklet";
-      if (localAnchorKeyShared.value !== presentationKey) {
+      if (localAnchorKeyShared.value !== presentationKey || localAnchorTimestampShared.value < 0) {
+        localAnchorTimestampShared.value = frameInfo.timestamp;
         localElapsedMsShared.value = 0;
         localAnchorKeyShared.value = presentationKey;
         return;
       }
-      if (reducedMotion) return;
-      const rawDelta = frameInfo.timeSincePreviousFrame ?? 16.67;
-      localElapsedMsShared.value = Math.min(
+      const nextElapsed = Math.min(
         safeDuration,
-        localElapsedMsShared.value + Math.min(MAX_FRAME_DELTA_MS, Math.max(0, rawDelta)),
+        Math.max(0, frameInfo.timestamp - localAnchorTimestampShared.value),
       );
+      if (reducedMotion && nextElapsed < safeDuration - 160) return;
+      localElapsedMsShared.value = nextElapsed;
     },
-    [localAnchorKeyShared, localElapsedMsShared, presentationKey, reducedMotion, safeDuration],
+    [
+      localAnchorKeyShared,
+      localAnchorTimestampShared,
+      localElapsedMsShared,
+      presentationKey,
+      reducedMotion,
+      safeDuration,
+    ],
   );
 
   useFrameCallback(handleFrame);

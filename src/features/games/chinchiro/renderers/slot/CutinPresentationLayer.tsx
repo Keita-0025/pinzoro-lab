@@ -1,5 +1,5 @@
 import { useImage } from "@shopify/react-native-skia";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type LayoutChangeEvent,
   Platform,
@@ -36,8 +36,6 @@ import {
 } from "@/features/games/chinchiro/renderers/slot/cutinVisuals.data";
 import { FullscreenPresentationOverlay } from "@/features/games/chinchiro/renderers/slot/FullscreenPresentationOverlay";
 import { playCutinHaptic } from "@/infrastructure/device/haptics";
-
-const MAX_BANNER_FRAME_DELTA_MS = 50;
 
 export interface ActiveCutinPresentation {
   readonly id: number;
@@ -200,41 +198,68 @@ function BannerCutinStage({
   reducedMotion,
 }: BannerCutinStageProps) {
   const safeDuration = Math.max(1, durationMs);
-  const clockMsShared = useSharedValue(0);
+  const startAnchorRef = useRef<{ readonly key: number; readonly startedAtMs: number }>({
+    key: presentationKey,
+    startedAtMs: Date.now(),
+  });
+  if (startAnchorRef.current.key !== presentationKey) {
+    startAnchorRef.current = { key: presentationKey, startedAtMs: Date.now() };
+  }
+  const startedAtMs = startAnchorRef.current.startedAtMs;
+
+  const anchorTimestampShared = useSharedValue(-1);
+  const anchorElapsedShared = useSharedValue(0);
   const elapsedMsShared = useSharedValue(0);
   const anchorKeyShared = useSharedValue(-1);
 
   useEffect(() => {
     scheduleOnUI(() => {
       if (anchorKeyShared.value !== presentationKey) {
-        clockMsShared.value = 0;
+        anchorTimestampShared.value = -1;
+        anchorElapsedShared.value = 0;
         elapsedMsShared.value = 0;
         anchorKeyShared.value = presentationKey;
       }
     });
-  }, [anchorKeyShared, clockMsShared, elapsedMsShared, presentationKey]);
+  }, [
+    anchorElapsedShared,
+    anchorKeyShared,
+    anchorTimestampShared,
+    elapsedMsShared,
+    presentationKey,
+  ]);
 
   const handleFrame = useCallback(
     (frameInfo: FrameInfo) => {
       "worklet";
-      if (anchorKeyShared.value !== presentationKey) {
-        clockMsShared.value = 0;
-        elapsedMsShared.value = 0;
+      if (anchorKeyShared.value !== presentationKey || anchorTimestampShared.value < 0) {
+        const initialElapsed = Math.min(safeDuration, Math.max(0, Date.now() - startedAtMs));
+        anchorTimestampShared.value = frameInfo.timestamp;
+        anchorElapsedShared.value = initialElapsed;
+        elapsedMsShared.value =
+          reducedMotion && initialElapsed < safeDuration - 160 ? 0 : initialElapsed;
         anchorKeyShared.value = presentationKey;
         return;
       }
-      const rawDelta = frameInfo.timeSincePreviousFrame ?? 16.67;
-      const nextClock = Math.min(
+      const nextElapsed = Math.min(
         safeDuration,
-        clockMsShared.value + Math.min(MAX_BANNER_FRAME_DELTA_MS, Math.max(0, rawDelta)),
+        anchorElapsedShared.value + Math.max(0, frameInfo.timestamp - anchorTimestampShared.value),
       );
-      clockMsShared.value = nextClock;
-      if (reducedMotion && nextClock < safeDuration - 160) {
+      if (reducedMotion && nextElapsed < safeDuration - 160) {
         return;
       }
-      elapsedMsShared.value = nextClock;
+      elapsedMsShared.value = nextElapsed;
     },
-    [anchorKeyShared, clockMsShared, elapsedMsShared, presentationKey, reducedMotion, safeDuration],
+    [
+      anchorElapsedShared,
+      anchorKeyShared,
+      anchorTimestampShared,
+      elapsedMsShared,
+      presentationKey,
+      reducedMotion,
+      safeDuration,
+      startedAtMs,
+    ],
   );
 
   useFrameCallback(handleFrame);
