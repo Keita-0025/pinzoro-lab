@@ -2,6 +2,7 @@ import {
   type CutinObservation,
   type CutinSequenceSignature,
   type CutinTrigger,
+  isVipCutinKind,
   resolveVitaSpinMsPerFace,
   rollCutinForTiming,
   type StoppedReels,
@@ -313,9 +314,21 @@ function maybeActivateVita(
 ): SlotVitaState {
   if (!config.allowVita || !shouldTriggerRate(clampVitaTriggerRate(config.vitaTriggerRate), rng))
     return INACTIVE_VITA_STATE;
-  const target = resolveVitaTarget(firstTwo, plannedThird, cutin.activeCutins);
   const cutinKind = cutin.latestCutin?.kind ?? null;
   const msPerFace = resolveVitaSpinMsPerFace(cutinKind, rng);
+  const { activeCutins } = cutin;
+  const guaranteed =
+    activeCutins.includes("rainbow") ||
+    (activeCutins.includes("blood") && activeCutins.some(isVipCutinKind));
+  if (
+    guaranteed &&
+    ALL_DIE_VALUES.some(
+      (face) => !satisfiesAllCutinPromises(evaluateHand([...firstTwo, face]), activeCutins),
+    )
+  )
+    return INACTIVE_VITA_STATE;
+
+  const target = resolveVitaTarget(firstTwo, plannedThird, activeCutins);
   emittedCues.push({
     type: "VITA_CHANCE",
     reach: target?.reach ?? reach,

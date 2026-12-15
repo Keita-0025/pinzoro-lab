@@ -41,7 +41,7 @@ export interface CutinSequenceSignature {
   readonly steps: readonly CutinKind[];
   readonly progressionMode: CutinProgressionMode;
 }
-function isVipCutinKind(kind: CutinKind): kind is VipCutinKind {
+export function isVipCutinKind(kind: CutinKind): kind is VipCutinKind {
   return kind === "vip_hip" || kind === "vip_cleavage" || kind === "vip_mpose";
 }
 export interface CutinTrigger {

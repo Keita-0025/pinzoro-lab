@@ -95,3 +95,77 @@ describe("slotSession real-spin expectations", () => {
     expect(computeStatRate(stats, "blood", "hifumi")).toBeGreaterThanOrEqual(0.8);
   }, 15000);
 });
+
+const vitaConfig: SlotSpinConfig = { allowVita: true, vitaTriggerRate: 0.2 };
+
+function stopTwice(seed: number) {
+  const rng = createSeededRng(seed);
+  const start = transitionSlotSpin(
+    createInitialSlotSpinState(),
+    { type: "SPIN_START" },
+    vitaConfig,
+    rng,
+  );
+  const first = transitionSlotSpin(
+    start.state,
+    { type: "REEL_STOP", reelIndex: 2 },
+    vitaConfig,
+    rng,
+  );
+  return transitionSlotSpin(first.state, { type: "REEL_STOP", reelIndex: 0 }, vitaConfig, rng);
+}
+
+describe("カットインの保証とビタ押しの発動", () => {
+  it.each([
+    { seed: 285, kinds: ["rainbow", "rainbow", "rainbow"], dice: [3, 5, 3] },
+    { seed: 605, kinds: ["green", "rainbow"], dice: [3, 1, 1] },
+    { seed: 209, kinds: ["yellow", "red", "rainbow"], dice: [2, 2, 6] },
+    { seed: 1122, kinds: ["rainbow", "vip_mpose"], dice: [5, 6, 5] },
+    { seed: 25, kinds: ["vip_mpose", "blood"], dice: [2, 3, 1] },
+    { seed: 887903, kinds: ["blood", "vip_cleavage"], dice: [3, 3, 3] },
+  ])(
+    "保証を破る面がある場合は発動せず停止済みの出目と予定役を保つ（$seed）",
+    ({ seed, kinds, dice }) => {
+      const { state, emittedCues } = stopTwice(seed);
+      expect(state.activeCutins).toEqual(kinds);
+      expect(state.plannedSequence).toEqual(dice);
+      expect(state.stoppedReels).toEqual([dice[1], null, dice[0]]);
+      expect(state.vita.active).toBe(false);
+      expect(emittedCues.some((cue) => cue.type === "VITA_CHANCE")).toBe(false);
+      for (const observedFace of [1, 2, 3, 4, 5, 6] as const) {
+        const result = transitionSlotSpin(
+          state,
+          { type: "REEL_STOP", reelIndex: 1, observedFace },
+          vitaConfig,
+        );
+        expect(result.state.finalDice).toEqual([dice[1], dice[2], dice[0]]);
+        expect(result.emittedCues.some((cue) => cue.type === "VITA_MISS")).toBe(false);
+      }
+    },
+  );
+
+  it.each([
+    { seed: 3, kinds: [] },
+    { seed: 38, kinds: ["red"] },
+    { seed: 530, kinds: ["gray"] },
+    { seed: 133, kinds: ["black"] },
+    { seed: 8120, kinds: ["blood"] },
+    { seed: 43, kinds: ["vip_hip"] },
+    { seed: 232, kinds: ["vip_cleavage"] },
+    { seed: 21, kinds: ["vip_mpose"] },
+  ])("通常のビタ押しでは発動して観測面を採用する（$seed）", ({ seed, kinds }) => {
+    const { state, emittedCues } = stopTwice(seed);
+    expect(state.activeCutins).toEqual(kinds);
+    expect(state.vita.active).toBe(true);
+    expect(emittedCues.some((cue) => cue.type === "VITA_CHANCE")).toBe(true);
+    const [first, second] = state.plannedSequence;
+    for (const observedFace of [1, 2, 3, 4, 5, 6] as const) {
+      const result = transitionSlotSpin(
+        state,
+        { type: "REEL_STOP", reelIndex: 1, observedFace },
+        vitaConfig,
+      );
+      expect(result.state.finalDice).toEqual([second, observedFace, first]);
+    }
+  });
+});
