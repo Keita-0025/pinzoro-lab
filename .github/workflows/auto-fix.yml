@@ -19,10 +19,12 @@ concurrency:
 jobs:
   generate:
     if: >-
-      github.repository == 'Keita-0025/pinzoro-lab' &&
+      github.repository_id == '1493055571' &&
+      (github.repository == 'Keita-0025/pinzoro-lab' ||
+       github.repository == 'Keta-Factory/pinzoro-lab') &&
       github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
-      github.actor == github.repository_owner &&
-      github.triggering_actor == github.repository_owner &&
+      github.actor == 'Keita-0025' && github.actor_id == '151115867' &&
+      github.triggering_actor == 'Keita-0025' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'issues' && github.event.label.name == 'auto-fix'))
     runs-on: ubuntu-latest
@@ -54,12 +56,13 @@ jobs:
           fi
           [[ $NUMBER =~ ^[1-9][0-9]{0,9}$ ]] || { echo "::error::Invalid issue number"; exit 1; }
           gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER" |
-            jq -ce --arg owner "$GITHUB_REPOSITORY_OWNER" --arg number "$NUMBER" --arg event "$GITHUB_EVENT_NAME" '
+            jq -ce --arg number "$NUMBER" --arg event "$GITHUB_EVENT_NAME" '
               select((.number | tostring) == $number and .state == "open" and
                 (has("pull_request") | not) and
                 ($event == "workflow_dispatch" or
                   ($event == "issues" and any(.labels[]?; .name == "auto-fix"))) and
-                (.user.login == $owner or .user.login == "github-actions[bot]")) |
+                ((.user.login == "Keita-0025" and .user.id == 151115867) or
+                 .user.login == "github-actions[bot]")) |
               {number,title,body}' > "$RUNNER_TEMP/issue.json" ||
             { echo "::error::Issue is not eligible or auto-fix label was removed"; exit 1; }
           echo "number=$NUMBER" >> "$GITHUB_OUTPUT"
