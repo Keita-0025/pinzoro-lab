@@ -91,9 +91,10 @@ PostgreSQL 標準機能のみで構成し、DB固有トリガーや複雑なRPC�
 
 - **監視（バグ許容＋最速修正）**：
   - `src/infrastructure/logger/` の `Logger` 経由で記録。アプリ側は Sentry、将来バックエンド追加時は AWS CloudWatch を併用できるマルチSink構造。
-- **PR時の常時CI（爆速・並列実行）**：
+- **PR時の常時CI & Merge Queue（爆速・並列実行）**：
   - Biome（Format/Lint） / `tsc --noEmit` / `dependency-cruiser` / `vitest run --changed origin/main` を並列実行。
-  - CodeRabbit レビュー（Public無料）＋ CI全パスで自動マージ。
+  - 非 Draft PR に自動で Squash 自動マージを設定し、CI と CodeRabbit レビュー（Public無料）を通過後に GitHub Merge Queue へ自動登録する。
+  - Merge Queue 上で最新 `main` と結合した一時コミットに対して必須チェックを再検証し、通過後に `main` へ Squash マージする。
 - **週次定期Actions（劣化検知 → 自動Issue起票）**：
   - 全テスト（`vitest run`）、デッドコード検出（`knip`）、ファイル行数チェック（500行注意 / 700行限界、`*.data.ts` 等データ定義ファイルのみ対象外・例外リストなし）。
   - 検出された項目は自動で GitHub Issue を起票する。
