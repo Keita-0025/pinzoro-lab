@@ -1,4 +1,5 @@
 import { calculateNetProfit } from "@/domain/chips/calculator";
+import { planNextRound } from "@/domain/session/participation";
 
 type SessionMode = "local" | "online";
 type SessionStatus = "waiting" | "playing" | "finished";
@@ -107,6 +108,30 @@ export function addChipsToParticipant(
     throw new Error(`参加者が見つかりません: ${participantId}`);
   }
 
+  const lastRound = session.rounds[session.rounds.length - 1] ?? null;
+  const nextPlan = planNextRound({
+    participants,
+    lastRound: lastRound
+      ? { parentParticipantId: lastRound.parentParticipantId, cycleNo: lastRound.cycleNo }
+      : null,
+    betMode: "custom",
+    baseBet: 1,
+  });
+
+  if (nextPlan.status === "ready") {
+    const nextParentIndex = participants.findIndex(
+      (participant) => participant.id === nextPlan.lineup.parentId,
+    );
+    if (nextParentIndex >= 0) {
+      return {
+        ...session,
+        participants,
+        currentParentIndex: nextParentIndex,
+        cycleNo: nextPlan.lineup.cycleNo,
+      };
+    }
+  }
+
   return { ...session, participants };
 }
 
@@ -115,16 +140,26 @@ export function recordRoundAndAdvanceParent(
   input: {
     readonly gameType: GameType;
     readonly chipDeltas: Readonly<Record<string, number>>;
+    readonly parentParticipantId?: string;
+    readonly cycleNo?: number;
   },
 ): SessionState {
   if (session.status !== "playing") {
     throw new Error("プレイ中でないセッションにはラウンドを記録できません");
   }
 
-  const parent = session.participants[session.currentParentIndex];
+  const parentIndex =
+    input.parentParticipantId !== undefined
+      ? session.participants.findIndex(
+          (participant) => participant.id === input.parentParticipantId,
+        )
+      : session.currentParentIndex;
+  const parent = parentIndex >= 0 ? session.participants[parentIndex] : undefined;
   if (!parent) {
     throw new Error("親プレイヤーが見つかりません");
   }
+
+  const recordedCycleNo = input.cycleNo ?? session.cycleNo;
 
   const participants = session.participants.map((participant) => {
     const delta = input.chipDeltas[participant.id] ?? 0;
@@ -136,14 +171,25 @@ export function recordRoundAndAdvanceParent(
 
   const record: SessionRoundRecord = {
     roundNo: session.rounds.length + 1,
-    cycleNo: session.cycleNo,
+    cycleNo: recordedCycleNo,
     gameType: input.gameType,
     parentParticipantId: parent.id,
     chipDeltas: { ...input.chipDeltas },
   };
 
-  const nextParentIndex = (session.currentParentIndex + 1) % session.participants.length;
-  const nextCycleNo = nextParentIndex === 0 ? session.cycleNo + 1 : session.cycleNo;
+  const nextPlan = planNextRound({
+    participants,
+    lastRound: { parentParticipantId: parent.id, cycleNo: recordedCycleNo },
+    betMode: "custom",
+    baseBet: 1,
+  });
+
+  const plannedParentIndex =
+    nextPlan.status === "ready"
+      ? participants.findIndex((participant) => participant.id === nextPlan.lineup.parentId)
+      : -1;
+  const nextParentIndex = plannedParentIndex >= 0 ? plannedParentIndex : parentIndex;
+  const nextCycleNo = nextPlan.status === "ready" ? nextPlan.lineup.cycleNo : recordedCycleNo;
 
   return {
     ...session,

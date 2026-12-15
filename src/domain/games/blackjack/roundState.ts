@@ -11,6 +11,7 @@ export interface BlackjackRoundState {
   readonly baseBet: number;
   readonly phase: BlackjackRoundPhase;
   readonly activeChildIndex: number;
+  readonly actionCount: number;
   readonly deck: readonly PlayingCard[];
   readonly dealerCards: readonly PlayingCard[];
   readonly childCards: Readonly<Record<string, readonly PlayingCard[]>>;
@@ -24,6 +25,22 @@ export interface CreateBlackjackRoundInput {
   readonly baseBet: number;
   readonly deck?: readonly PlayingCard[];
 }
+
+export interface BlackjackActionAttempt {
+  readonly roundNo?: number;
+  readonly actorParticipantId: string;
+  readonly actionIndex?: number;
+}
+
+type BlackjackActionRejectReason =
+  | "ROUND_SETTLED"
+  | "ROUND_MISMATCH"
+  | "TURN_MISMATCH"
+  | "ACTION_MISMATCH";
+
+export type ApplyVerifiedBlackjackActionResult =
+  | { readonly accepted: true; readonly state: BlackjackRoundState }
+  | { readonly accepted: false; readonly reason: BlackjackActionRejectReason };
 
 function drawCard(deck: readonly PlayingCard[]): {
   readonly card: PlayingCard;
@@ -130,6 +147,7 @@ export function createBlackjackRound(input: CreateBlackjackRoundInput): Blackjac
     baseBet: input.baseBet,
     phase: "CHILD_TURNS",
     activeChildIndex: firstActiveIndex === -1 ? input.childIds.length : firstActiveIndex,
+    actionCount: 0,
     deck,
     dealerCards,
     childCards,
@@ -157,6 +175,7 @@ export function applyBlackjackAction(
     throw new Error("不正なラウンド状態です");
   }
 
+  const nextActionCount = state.actionCount + 1;
   let nextDeck = state.deck;
   const nextChildCards: Record<string, readonly PlayingCard[]> = { ...state.childCards };
   const nextChildStatuses: Record<string, BlackjackChildStatus> = { ...state.childStatuses };
@@ -175,6 +194,7 @@ export function applyBlackjackAction(
     } else {
       return {
         ...state,
+        actionCount: nextActionCount,
         deck: nextDeck,
         childCards: nextChildCards,
         childStatuses: nextChildStatuses,
@@ -192,6 +212,7 @@ export function applyBlackjackAction(
 
   const progressed: BlackjackRoundState = {
     ...state,
+    actionCount: nextActionCount,
     deck: nextDeck,
     childCards: nextChildCards,
     childStatuses: nextChildStatuses,
@@ -203,4 +224,34 @@ export function applyBlackjackAction(
   }
 
   return progressed;
+}
+
+export function getBlackjackTurnPlayerId(state: BlackjackRoundState): string | null {
+  if (state.phase === "SETTLED") return null;
+  return state.childIds[state.activeChildIndex] ?? null;
+}
+
+export function applyVerifiedBlackjackAction(
+  state: BlackjackRoundState,
+  action: BlackjackAction,
+  attempt: BlackjackActionAttempt,
+  currentRoundNo: number,
+): ApplyVerifiedBlackjackActionResult {
+  if (state.phase === "SETTLED") {
+    return { accepted: false, reason: "ROUND_SETTLED" };
+  }
+  if (attempt.roundNo !== undefined && attempt.roundNo !== currentRoundNo) {
+    return { accepted: false, reason: "ROUND_MISMATCH" };
+  }
+  const activeChildId = getBlackjackTurnPlayerId(state);
+  if (activeChildId === null || attempt.actorParticipantId !== activeChildId) {
+    return { accepted: false, reason: "TURN_MISMATCH" };
+  }
+  if (attempt.actionIndex !== undefined && attempt.actionIndex !== state.actionCount) {
+    return { accepted: false, reason: "ACTION_MISMATCH" };
+  }
+  return {
+    accepted: true,
+    state: applyBlackjackAction(state, action),
+  };
 }

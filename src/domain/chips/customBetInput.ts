@@ -3,7 +3,12 @@ import { BET_AMOUNTS, type BetAmountOption } from "./betMotion.data";
 export const MIN_CUSTOM_BET_AMOUNT = 1;
 export const MAX_CUSTOM_BET_AMOUNT = 1_000_000;
 
-export type CustomBetInputErrorCode = "empty" | "invalid_format" | "out_of_min" | "out_of_max";
+export type CustomBetInputErrorCode =
+  | "empty"
+  | "invalid_format"
+  | "out_of_min"
+  | "out_of_max"
+  | "exceeds_balance";
 
 export type CustomBetParseResult =
   | { readonly ok: true; readonly amount: number }
@@ -29,6 +34,7 @@ const CUSTOM_BET_ERROR_MESSAGES: Readonly<Record<CustomBetInputErrorCode, string
   invalid_format: "半角または全角の整数で入力してください",
   out_of_min: `${MIN_CUSTOM_BET_LABEL}以上の整数を入力してください`,
   out_of_max: `${MAX_CUSTOM_BET_LABEL}以下で入力してください`,
+  exceeds_balance: "所持チップを超えたBETはできません",
 };
 
 export function getCustomBetInputErrorMessage(reason: CustomBetInputErrorCode): string {
@@ -72,6 +78,7 @@ export function parseCustomBetInput(raw: string): CustomBetParseResult {
 export function evaluateCustomBetControlState(
   rawText: string,
   stageAmount: number,
+  maxBalance?: number,
 ): CustomBetControlState {
   const parsed = parseCustomBetInput(rawText);
   if (!parsed.ok) {
@@ -86,6 +93,20 @@ export function evaluateCustomBetControlState(
   }
 
   const selectedPresetAmount = BET_AMOUNTS.find((option) => option === parsed.amount) ?? null;
+
+  if (maxBalance !== undefined && (maxBalance <= 0 || parsed.amount > maxBalance)) {
+    return {
+      parsed: { ok: false, reason: "exceeds_balance" },
+      confirmAmount: null,
+      effectiveAmount: parsed.amount,
+      selectedPresetAmount,
+      canApplyToStage: false,
+      errorMessage:
+        maxBalance > 0
+          ? `所持チップ（${maxBalance.toLocaleString("en-US")}）以下で入力してください`
+          : "所持チップがないためBETできません",
+    };
+  }
 
   return {
     parsed,
