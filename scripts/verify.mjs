@@ -21,12 +21,17 @@ const tasks = [
     name: useChangedTests ? "test:changed" : "test",
     args: ["run", useChangedTests ? "test:changed" : "test"],
   },
+  {
+    name: "eas-update:check",
+    command: "node",
+    args: ["scripts/check-eas-update-delivery.mjs"],
+  },
 ];
 
 function runTask(task) {
   const start = performance.now();
   return new Promise((resolve) => {
-    const child = spawn("pnpm", task.args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(task.command ?? "pnpm", task.args, { stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     child.stdout.on("data", (chunk) => {
       output += chunk.toString();
