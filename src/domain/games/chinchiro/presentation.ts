@@ -1,9 +1,10 @@
+import type { CutinTrigger } from "@/domain/games/chinchiro/cutin";
 import {
   CUTIN_DEFINITIONS,
   type CutinKind,
-  type CutinTiming,
   DEFAULT_VITA_MS_PER_FACE,
 } from "@/domain/games/chinchiro/cutin.data";
+import { DEFAULT_SINGLE_BAND_PLACEMENT } from "@/domain/games/chinchiro/cutinStack";
 import {
   FREEZE_RESPIN_MS_PER_FACE,
   type FreezePattern,
@@ -31,12 +32,7 @@ export type PresentationCue =
       readonly value: DieValue;
       readonly stopOrderIndex: 0 | 1 | 2;
     }
-  | {
-      readonly type: "CUT_IN";
-      readonly kind: CutinKind;
-      readonly timing: CutinTiming;
-      readonly message: string;
-    }
+  | ({ readonly type: "CUT_IN" } & CutinTrigger)
   | { readonly type: "REACH_ALERT"; readonly reach: Exclude<ReachType, "NONE"> }
   | {
       readonly type: "VITA_CHANCE";
@@ -129,6 +125,14 @@ function appendReachCues(
       kind: "red",
       timing: "after_second_stop",
       message: CUTIN_DEFINITIONS.red.repertoire[0],
+      progressionMode: "single",
+      steps: [
+        {
+          kind: "red",
+          message: CUTIN_DEFINITIONS.red.repertoire[0],
+          placement: DEFAULT_SINGLE_BAND_PLACEMENT,
+        },
+      ],
     });
     return;
   }
@@ -138,6 +142,8 @@ function appendReachCues(
       kind: "blood",
       timing: "after_second_stop",
       message: CUTIN_DEFINITIONS.blood.repertoire[0],
+      progressionMode: "single",
+      steps: [{ kind: "blood", message: CUTIN_DEFINITIONS.blood.repertoire[0], placement: null }],
     });
   }
 }

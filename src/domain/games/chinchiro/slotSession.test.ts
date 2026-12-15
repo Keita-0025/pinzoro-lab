@@ -6,6 +6,8 @@ import {
   type CutinTiming,
   DEFAULT_VITA_MS_PER_FACE,
 } from "@/domain/games/chinchiro/cutin.data";
+import { isChanceCutinKind } from "@/domain/games/chinchiro/cutinMotion.data";
+import { DEFAULT_SINGLE_BAND_PLACEMENT } from "@/domain/games/chinchiro/cutinStack";
 import type { Rng } from "@/domain/games/chinchiro/probability";
 import { type DieValue, evaluateHand } from "@/domain/games/chinchiro/rules";
 import {
@@ -183,11 +185,7 @@ describe("slotSession vita mode, online mode, and cutin speed linkage", () => {
       stoppedReels: [1, 1, null],
       stopOrder: [0, 1],
       activeCutins: ["rainbow"],
-      latestCutin: {
-        kind: "rainbow",
-        timing: "after_second_stop",
-        message: CUTIN_DEFINITIONS.rainbow.repertoire[0],
-      },
+      latestCutin: singleCutin("rainbow", "after_second_stop"),
       reach: "PINZORO",
       vita: {
         active: true,
@@ -262,17 +260,9 @@ describe("slotSession vita mode, online mode, and cutin speed linkage", () => {
         stoppedReels: [1, null, null],
         stopOrder: [0],
         activeCutins: item.cutin === null ? [] : [item.cutin],
-        latestCutin:
-          item.cutin === null
-            ? null
-            : {
-                kind: item.cutin,
-                timing: "spin_start",
-                message: CUTIN_DEFINITIONS[item.cutin].repertoire[0],
-              },
+        latestCutin: item.cutin === null ? null : singleCutin(item.cutin, "spin_start"),
       };
-
-      const rngSeq = item.cutin === null ? [0.99, 0.39, 0.99] : [0.39, 0.99];
+      const rngSeq = item.cutin === "blood" ? [0.39, 0.99] : [0.99, 0.39, 0.99];
       let rngIdx = 0;
       const res = transitionSlotSpin(
         preSecond,
@@ -280,7 +270,9 @@ describe("slotSession vita mode, online mode, and cutin speed linkage", () => {
         config,
         () => rngSeq[rngIdx++] ?? 0.99,
       );
+      expect(res.state.latestCutin).toBe(preSecond.latestCutin);
       expect(res.state.vita.active).toBe(true);
+      if (item.cutin === "blood") expect(res.state.vita.msPerFace).toBe(90);
       expect(res.state.vita.msPerFace).toBeGreaterThanOrEqual(item.expectedMin);
       expect(res.state.vita.msPerFace).toBeLessThanOrEqual(item.expectedMax);
     }
@@ -336,11 +328,7 @@ describe("slotSession REEL_RESPIN extension point", () => {
       stoppedReels: [4, 4, null],
       stopOrder: [0, 1],
       activeCutins: ["rainbow"],
-      latestCutin: {
-        kind: "rainbow",
-        timing: "after_first_stop",
-        message: CUTIN_DEFINITIONS.rainbow.repertoire[0],
-      },
+      latestCutin: singleCutin("rainbow", "after_first_stop"),
       reach: "ARASHI",
     };
 
@@ -415,14 +403,14 @@ describe("slotSession REEL_RESPIN extension point", () => {
     expect(res.emittedCues).toEqual([]);
   });
 
-  it("赤カットイン発生中の[1,2]停止では目なしをMiss扱いとする役狙いターゲットになる", () => {
+  it("赤でも[1,2]停止ではヒフミだけを回避する", () => {
     const target = resolveVitaTarget([1, 2], 1, ["red"]);
-    expect(target).toEqual({ mode: "hit", faces: [1, 2], reach: "HIFUMI" });
+    expect(target).toEqual({ mode: "avoid", faces: [3], reach: "HIFUMI" });
     if (target !== null) {
       expect(evaluateVitaMissed(target, 1)).toBe(false);
       expect(evaluateVitaMissed(target, 2)).toBe(false);
       expect(evaluateVitaMissed(target, 3)).toBe(true);
-      expect(evaluateVitaMissed(target, 4)).toBe(true);
+      expect(evaluateVitaMissed(target, 4)).toBe(false);
     }
 
     const dangerTarget = resolveVitaTarget([1, 2], 3, ["blood"]);
@@ -495,3 +483,16 @@ describe("slotSession REEL_RESPIN extension point", () => {
     expect(rejected.emittedCues).toEqual([]);
   });
 });
+
+function singleCutin(kind: CutinKind, timing: CutinTiming) {
+  const message = CUTIN_DEFINITIONS[kind].repertoire[0];
+  return {
+    kind,
+    timing,
+    message,
+    progressionMode: "single",
+    steps: [
+      { kind, message, placement: isChanceCutinKind(kind) ? DEFAULT_SINGLE_BAND_PLACEMENT : null },
+    ],
+  } as const;
+}

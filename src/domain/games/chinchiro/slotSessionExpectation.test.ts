@@ -68,12 +68,15 @@ function computeStatRate(
 }
 
 describe("slotSession real-spin expectations", () => {
-  it("既定の途中再抽選あり実スピンでもガセ系・負の系の期待値と負の系非正役制約が崩れない", () => {
+  it("既定の途中再抽選あり実スピンでも重ね掛けを含めて色別の強弱と危険系の逆転を保つ", () => {
     const stats = collectCutinOutcomeStats(20000);
 
-    expect(stats.get("gray")?.positive ?? 0).toBe(0);
-    expect(stats.get("black")?.positive ?? 0).toBe(0);
-    expect(stats.get("blood")?.positive ?? 0).toBe(0);
+    expect(computeStatRate(stats, "gray", "positive")).toBeCloseTo(0.14, 1);
+    expect(computeStatRate(stats, "black", "positive")).toBeCloseTo(0.12, 1);
+    expect(stats.get("blood")?.positive).toBeGreaterThan(0);
+    expect(computeStatRate(stats, "blood", "positive")).toBeLessThan(0.05);
+    expect(computeStatRate(stats, "red", "positive")).toBeCloseTo(0.86, 1);
+    expect(computeStatRate(stats, "rainbow", "positive")).toBe(1);
     const bluePositive = computeStatRate(stats, "blue", "positive");
     const greenPositive = computeStatRate(stats, "green", "positive");
     const yellowPositive = computeStatRate(stats, "yellow", "positive");
@@ -87,8 +90,8 @@ describe("slotSession real-spin expectations", () => {
     expect(greenPositive).toBeLessThan(yellowPositive);
     expect(computeStatRate(stats, "gray", "hifumi")).toBeGreaterThanOrEqual(0.4);
     expect(computeStatRate(stats, "gray", "hifumi")).toBeLessThanOrEqual(0.51);
-    expect(computeStatRate(stats, "black", "hifumi")).toBeGreaterThanOrEqual(0.5);
-    expect(computeStatRate(stats, "black", "hifumi")).toBeLessThanOrEqual(0.71);
+    expect(computeStatRate(stats, "black", "hifumi")).toBeGreaterThanOrEqual(0.3);
+    expect(computeStatRate(stats, "black", "hifumi")).toBeLessThanOrEqual(0.39);
     expect(computeStatRate(stats, "blood", "hifumi")).toBeGreaterThanOrEqual(0.8);
   }, 15000);
 });

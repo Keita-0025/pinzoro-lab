@@ -23,6 +23,7 @@ import {
 import { scheduleOnUI } from "react-native-worklets";
 import type { CutinKind } from "@/domain/games/chinchiro/cutin.data";
 import { type BannerCutinKind, isChanceCutinKind } from "@/domain/games/chinchiro/cutinMotion.data";
+import type { CutinBandPlacement } from "@/domain/games/chinchiro/cutinStack";
 import {
   BloodDripStrand,
   CutinDoubleFrame,
@@ -49,11 +50,13 @@ interface CutinSkiaBackdropProps {
   readonly preloadedVipImage: SkImage | null;
   readonly topInset: number;
   readonly bottomInset: number;
+  readonly placement?: CutinBandPlacement | null;
   readonly sharedElapsedMs?: SharedValue<number>;
   readonly sharedAnchorKey?: SharedValue<number>;
 }
 
 function BannerCutinCanvas({
+  placement,
   kind,
   width,
   height,
@@ -63,6 +66,7 @@ function BannerCutinCanvas({
   anchorKeyShared,
   reducedMotion,
 }: {
+  readonly placement?: CutinBandPlacement | null;
   readonly kind: BannerCutinKind;
   readonly width: number;
   readonly height: number;
@@ -89,6 +93,7 @@ function BannerCutinCanvas({
             elapsedMs,
             durationMs,
             reducedMotion,
+            placement,
           );
           return;
         }
@@ -98,6 +103,7 @@ function BannerCutinCanvas({
     );
   }, [
     anchorKeyShared,
+    placement,
     durationMs,
     elapsedMsShared,
     kind,
@@ -371,6 +377,7 @@ export function CutinSkiaBackdrop({
   topInset,
   bottomInset,
   sharedElapsedMs,
+  placement,
   sharedAnchorKey,
 }: CutinSkiaBackdropProps) {
   const spec = CUTIN_VISUAL_SPECS[kind];
@@ -397,6 +404,7 @@ export function CutinSkiaBackdrop({
   if (sharedElapsedMs !== undefined) {
     return (
       <BannerCutinCanvas
+        placement={placement}
         anchorKeyShared={sharedAnchorKey}
         durationMs={safeDuration}
         elapsedMsShared={sharedElapsedMs}

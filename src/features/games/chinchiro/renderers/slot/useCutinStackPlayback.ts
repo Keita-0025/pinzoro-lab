@@ -1,0 +1,44 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CutinTrigger } from "@/domain/games/chinchiro/cutin";
+import {
+  createCutinStackPlaybackState,
+  handleCutinStackTap,
+  handleCutinStackTick,
+  resolveCutinStackExitStartMs,
+} from "@/domain/games/chinchiro/cutinStack";
+export function useCutinStackPlayback(
+  cutin: Pick<CutinTrigger, "progressionMode" | "steps"> & { readonly durationMs: number },
+  reducedMotion: boolean,
+  onDismiss: () => void,
+) {
+  const [started] = useState(() => Date.now());
+  const [state, setState] = useState(() =>
+    createCutinStackPlaybackState(
+      cutin.progressionMode,
+      cutin.steps.length,
+      cutin.durationMs,
+      reducedMotion,
+    ),
+  );
+  const current = useRef(state);
+  const advance = useCallback(
+    (tap: boolean, due = 0) => {
+      const elapsed = Math.max(due, Date.now() - started);
+      const result = tap
+        ? handleCutinStackTap(current.current, elapsed)
+        : handleCutinStackTick(current.current, elapsed);
+      current.current = result.state;
+      if (result.action.kind === "dismiss") onDismiss();
+      else if (result.action.kind === "reveal") setState(result.state);
+    },
+    [started, onDismiss],
+  );
+  const end = resolveCutinStackExitStartMs(state, 0);
+  useEffect(() => {
+    if (end < 0 && state.mode !== "auto_burst") return;
+    const due = end < 0 ? state.revealedCount * state.autoBurstIntervalMs : end;
+    const timer = setTimeout(() => advance(false, due), Math.max(0, started + due - Date.now()));
+    return () => clearTimeout(timer);
+  }, [advance, state, started, end]);
+  return { started, state, end, onTap: () => advance(true) };
+}
