@@ -34,3 +34,22 @@ jobs:
           token: ${{ secrets.EXPO_TOKEN }}
       - run: pnpm install --frozen-lockfile
       - run: eas update --channel preview --environment preview --auto --non-interactive
+
+  publish-preview-expo-go:
+    name: Publish Preview Update (Expo Go)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - uses: expo/expo-github-action@v9
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+      - run: pnpm install --frozen-lockfile
+      - env:
+          EXPO_UPDATE_RUNTIME_POLICY: sdkVersion
+        run: eas update --channel preview --environment preview --auto --non-interactive
