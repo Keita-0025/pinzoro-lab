@@ -1,0 +1,191 @@
+appId: com.ku74n1.pinzorolab
+---
+- evalScript: ${output.deadline = Date.now() + 14 * 60 * 1000}
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: ".*(サロンへ入る|ENTER THE SALON).*"
+    timeout: 90000
+- takeScreenshot: 01-start-screen
+- tapOn:
+    text: "Pinzoro Lab スタート画面"
+    waitToSettleTimeoutMs: 3000
+- extendedWaitUntil:
+    visible: "VIP TABLE GAMES"
+    timeout: 60000
+- tapOn:
+    text: ".*Open debugger to view warnings.*"
+    point: "94%,50%"
+    optional: true
+    waitToSettleTimeoutMs: 2000
+- tapOn:
+    text: ".*1台回しテーブルを開く.*"
+    waitToSettleTimeoutMs: 3000
+- extendedWaitUntil:
+    visible: "テーブルセットアップ"
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      text: "1局のデフォルトBET"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    text: "500"
+    index: 1
+    waitToSettleTimeoutMs: 1500
+- tapOn:
+    text: "500"
+    index: 0
+    waitToSettleTimeoutMs: 1500
+- takeScreenshot: 02-setup-500-bet-500
+- scrollUntilVisible:
+    element:
+      text: ".*テーブルを開く（チンチロ）.*"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    text: ".*テーブルを開く（チンチロ）.*"
+    waitToSettleTimeoutMs: 3000
+- extendedWaitUntil:
+    visible: ".*親：プレイヤー1.*"
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      text: "自由入力 BET"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "自由BET額を入力"
+- eraseText: 10
+- inputText: "600"
+- hideKeyboard
+- assertVisible: "所持チップ（500）以下で入力してください"
+- takeScreenshot: 03-over-bet-blocked
+- evalScript: ${output.needBet = true}
+- evalScript: ${output.outcome = ""}
+- evalScript: ${output.rounds = 0}
+- repeat:
+    times: 180
+    while:
+      true: ${output.outcome === "" && output.rounds < 6 && Date.now() < output.deadline}
+    commands:
+      - runFlow:
+          when:
+            true: ${output.needBet}
+          commands:
+            - scrollUntilVisible:
+                element: "全員デフォルトBET（500）で即開始"
+                direction: DOWN
+                timeout: 15000
+            - tapOn: "全員デフォルトBET（500）で即開始"
+            - scrollUntilVisible:
+                element: ".*親：.*"
+                direction: UP
+                timeout: 10000
+            - assertVisible: "スタートレバーを引く"
+            - evalScript: ${output.needBet = false}
+      - copyTextFrom:
+          text: "スタートレバーを引く|リール[1-3]を(ビタ押し)?停止|次の局へ（親交代）|カットイン演出: .+"
+          enabled: true
+          index: 0
+      - evalScript: ${output.action = maestro.copiedText}
+      - runFlow:
+          when:
+            true: ${output.action.startsWith("カットイン演出")}
+          commands:
+            - tapOn:
+                text: ${output.action}
+                point: "50%,50%"
+                retryTapIfNoChange: false
+                waitToSettleTimeoutMs: 150
+      - runFlow:
+          when:
+            true: ${!output.action.startsWith("カットイン演出") && !output.action.startsWith("次の局へ")}
+          commands:
+            - tapOn:
+                text: ${output.action}
+                enabled: true
+                point: "50%,50%"
+                retryTapIfNoChange: false
+                waitToSettleTimeoutMs: 150
+      - runFlow:
+          when:
+            true: ${output.action.startsWith("次の局へ")}
+          commands:
+            - evalScript: ${output.rounds += 1}
+            - takeScreenshot: "04-settled-round-${output.rounds}"
+            - tapOn:
+                text: "次の局へ（親交代）"
+                waitToSettleTimeoutMs: 2500
+            - runFlow:
+                when:
+                  visible: "参加可能なメンバーが不足しています"
+                commands:
+                  - evalScript: ${output.outcome = "paused"}
+            - runFlow:
+                when:
+                  true: ${output.outcome === ""}
+                commands:
+                  - scrollUntilVisible:
+                      element: "参加メンバーの持ちチップ"
+                      direction: DOWN
+                      timeout: 10000
+                  - runFlow:
+                      when:
+                        visible: "観戦中"
+                      commands:
+                        - evalScript: ${output.outcome = "spectating"}
+                  - runFlow:
+                      when:
+                        true: ${output.outcome === ""}
+                      commands:
+                        - scrollUntilVisible:
+                            element: ".*親：.*"
+                            direction: UP
+                            timeout: 10000
+                        - evalScript: ${output.needBet = true}
+- assertTrue:
+    condition: ${output.outcome === "paused" || output.outcome === "spectating"}
+    label: "残高0以下で観戦または2名未満一時停止へ遷移"
+- runFlow:
+    when:
+      true: ${output.outcome === "paused"}
+    commands:
+      - takeScreenshot: 05-insufficient-players-paused
+      - tapOn: "＋チップ（リバイ）"
+      - extendedWaitUntil:
+          visible: "チップを追加（リバイ）"
+          timeout: 10000
+      - assertVisible: "観戦中"
+      - takeScreenshot: 06-add-chips-modal
+      - tapOn: "+1000 追加"
+      - extendedWaitUntil:
+          visible: "次の局を開始できます"
+          timeout: 10000
+      - takeScreenshot: 07-ready-to-resume
+      - tapOn: "次の局を開始"
+      - extendedWaitUntil:
+          visible: "自由入力 BET"
+          timeout: 15000
+      - takeScreenshot: 08-resumed-next-round
+- runFlow:
+    when:
+      true: ${output.outcome === "spectating"}
+    commands:
+      - takeScreenshot: 05-spectating-roster
+      - scrollUntilVisible:
+          element: "＋チップ"
+          direction: UP
+          timeout: 10000
+      - tapOn: "＋チップ"
+      - extendedWaitUntil:
+          visible: "チップを追加（リバイ）"
+          timeout: 10000
+      - assertVisible: "観戦中"
+      - takeScreenshot: 06-add-chips-modal
+      - tapOn: "+1000 追加"
+      - scrollUntilVisible:
+          element: "次局復帰予定"
+          direction: DOWN
+          timeout: 10000
+      - assertVisible: "次局復帰予定"
+      - takeScreenshot: 07-pending-return-mid-round
