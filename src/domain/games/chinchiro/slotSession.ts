@@ -3,6 +3,7 @@ import {
   type CutinTrigger,
   resolveVitaSpinMsPerFace,
   type StoppedReels,
+  satisfiesAllCutinPromises,
 } from "@/domain/games/chinchiro/cutin";
 import {
   CUTIN_DEFINITIONS,
@@ -337,6 +338,16 @@ function maybeActivateVita(
   rng: Rng,
 ): SlotVitaState {
   if (!config.allowVita || !shouldTriggerRate(clampVitaTriggerRate(config.vitaTriggerRate), rng))
+    return INACTIVE_VITA_STATE;
+  const hasBloodAndVip =
+    cutin.activeCutins.includes("blood") &&
+    cutin.activeCutins.some((kind) => kind.startsWith("vip_"));
+  if (
+    hasBloodAndVip &&
+    ALL_DIE_VALUES.some(
+      (face) => !satisfiesAllCutinPromises(evaluateHand([...firstTwo, face]), cutin.activeCutins),
+    )
+  )
     return INACTIVE_VITA_STATE;
   const target = resolveVitaTarget(firstTwo, plannedThird, cutin.activeCutins);
   const cutinKind = cutin.latestCutin?.kind ?? null;

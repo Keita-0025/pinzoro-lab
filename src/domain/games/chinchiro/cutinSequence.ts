@@ -137,8 +137,8 @@ function reachableTarget(
     single && targetFor === cutinTarget ? adjustSingle(goal, singleWeights[single.kind]) : goal;
   if (!cards.some((c) => c.kind === "blood")) return target;
   const triples = target.PINZORO + target.ARASHI;
-  if (!prior.PINZORO) return { ...target, PINZORO: 0, ARASHI: triples };
-  if (!prior.ARASHI) return { ...target, PINZORO: triples, ARASHI: 0 };
+  if (!prior.PINZORO && target.ARASHI > 0) return { ...target, PINZORO: 0, ARASHI: triples };
+  if (!prior.ARASHI && target.PINZORO > 0) return { ...target, PINZORO: triples, ARASHI: 0 };
   return target;
 }
 

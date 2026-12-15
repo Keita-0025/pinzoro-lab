@@ -521,6 +521,26 @@ describe("slotSession REEL_RESPIN extension point", () => {
     expect(rejected.state).toBe(completedWithBloodMiss);
     expect(rejected.emittedCues).toEqual([]);
   });
+
+  it("血とVIPの複合時は公約外の出目が成立し得る2リール目でビタ押しを発動しない", () => {
+    const firstStopped: SlotSpinState = {
+      ...createInitialSlotSpinState(),
+      phase: "spinning",
+      plannedSequence: [1, 2, 3],
+      stoppedReels: [1, null, null],
+      stopOrder: [0],
+      activeCutins: ["blood", "vip_hip"],
+      latestCutin: singleCutin("vip_hip", "after_first_stop"),
+    };
+    const afterSecond = transitionSlotSpin(
+      firstStopped,
+      { type: "REEL_STOP", reelIndex: 1 },
+      { allowVita: true, vitaTriggerRate: 1, firstStopRerollRate: 0, secondStopRerollRate: 0 },
+      () => 0,
+    );
+    expect(afterSecond.state.vita.active).toBe(false);
+    expect(afterSecond.emittedCues.some((cue) => cue.type === "VITA_CHANCE")).toBe(false);
+  });
 });
 
 function singleCutin(kind: CutinKind, timing: CutinTiming) {

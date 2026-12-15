@@ -164,4 +164,21 @@ it("使用済み文言でレパートリーが尽きた種類を候補から除�
   expect(customDraw.table.PINZORO.probabilities[bloodIndex]).toBeGreaterThan(
     baseDraw.table.PINZORO.probabilities[bloodIndex] ?? 0,
   );
+
+  const pinzoroOnlyBlood = createCutinBalance({
+    ...defaultDistributionPolicy,
+    blood: { ...defaultDistributionPolicy.blood, alone: [50, 50] },
+    pinzoroShareOfTriples: 1,
+  });
+  const afterTwo = prepareCutinDraw(
+    "after_first_stop",
+    [2, null, null],
+    [],
+    undefined,
+    pinzoroOnlyBlood.cutinTarget,
+  );
+  const bloodAfterTwoIndex = afterTwo.candidates.findIndex(
+    (c) => c.steps.length === 1 && c.steps[0]?.kind === "blood",
+  );
+  expect(afterTwo.table.ARASHI.probabilities[bloodAfterTwoIndex]).toBe(0);
 });
