@@ -2,7 +2,7 @@ appId: com.ku74n1.pinzorolab
 ---
 # 25分枠にはMetro起動と録画終了も含む。端末コマンドの実行中は期限を検査できない。
 - evalScript: ${output.deadline = Date.now() + 18 * 60 * 1000}
-- runFlow: smoke.yaml
+- runFlow: open-local-table.yaml
 - evalScript: ${output.bet = true}
 - evalScript: ${output.tapped = []}
 - evalScript: ${output.spins = 0}
