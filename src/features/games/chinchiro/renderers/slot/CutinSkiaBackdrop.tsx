@@ -285,16 +285,27 @@ export function CutinSkiaBackdrop({
     (frameInfo: FrameInfo) => {
       "worklet";
       if (reducedMotion) return;
-      const rawDelta = frameInfo.timeSincePreviousFrame ?? 16.67;
-      elapsedMsShared.value = Math.min(
-        safeDuration,
-        elapsedMsShared.value + Math.min(MAX_FRAME_DELTA_MS, Math.max(0, rawDelta)),
-      );
+      const rawDelta = frameInfo.timeSincePreviousFrame;
+      const safeDelta =
+        rawDelta === null || rawDelta === undefined || !Number.isFinite(rawDelta)
+          ? 16.67
+          : Math.min(MAX_FRAME_DELTA_MS, Math.max(0, rawDelta));
+      const base = Number.isFinite(elapsedMsShared.value) ? elapsedMsShared.value : 0;
+      const next = Math.min(safeDuration, base + safeDelta);
+      if (elapsedMsShared.value !== next) {
+        elapsedMsShared.value = next;
+      }
     },
     [elapsedMsShared, reducedMotion, safeDuration],
   );
 
-  useFrameCallback(handleFrame);
+  const frameCallback = useFrameCallback(handleFrame, false);
+  useEffect(() => {
+    frameCallback.setActive(!reducedMotion);
+    return () => {
+      frameCallback.setActive(false);
+    };
+  }, [frameCallback, reducedMotion]);
 
   const progress = useDerivedValue(
     () => (reducedMotion ? 0.5 : Math.min(1, elapsedMsShared.value / safeDuration)),

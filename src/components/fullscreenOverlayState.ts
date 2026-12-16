@@ -6,6 +6,7 @@ export interface FullscreenOverlayEntryOptions {
 export interface FullscreenOverlayEntry<T> {
   readonly id: string;
   readonly node: T;
+  readonly scope: string | null;
   readonly label?: string;
   readonly onError?: (error: Error) => void;
 }
@@ -17,21 +18,25 @@ export function upsertFullscreenOverlayEntry<T>(
   entries: readonly FullscreenOverlayEntry<T>[],
   id: string,
   node: T,
+  scope: string | null = null,
   options?: FullscreenOverlayEntryOptions,
 ): readonly FullscreenOverlayEntry<T>[] {
+  const existingIndex = entries.findIndex((entry) => entry.id === id);
+  const resolvedScope = existingIndex < 0 ? scope : (entries[existingIndex]?.scope ?? scope);
   const nextEntry: FullscreenOverlayEntry<T> = {
     id,
     node,
+    scope: resolvedScope,
     ...(options?.label !== undefined ? { label: options.label } : {}),
     ...(options?.onError !== undefined ? { onError: options.onError } : {}),
   };
-  const existingIndex = entries.findIndex((entry) => entry.id === id);
   if (existingIndex < 0) {
     return [...entries, nextEntry];
   }
   const existing = entries[existingIndex];
   if (
     existing?.node === node &&
+    existing.scope === resolvedScope &&
     existing.label === nextEntry.label &&
     existing.onError === nextEntry.onError
   ) {
@@ -48,6 +53,16 @@ export function removeFullscreenOverlayEntry<T>(
     return entries;
   }
   return entries.filter((entry) => entry.id !== id);
+}
+
+export function resolveVisibleFullscreenOverlayEntries<T>(
+  entries: readonly FullscreenOverlayEntry<T>[],
+  activeScope: string | null,
+): readonly FullscreenOverlayEntry<T>[] {
+  if (activeScope === null || entries.length === 0) {
+    return entries;
+  }
+  return entries.filter((entry) => entry.scope === null || entry.scope === activeScope);
 }
 
 export function resolveSafeOverlayAutoDismissMs(durationMs: number | null): number | null {

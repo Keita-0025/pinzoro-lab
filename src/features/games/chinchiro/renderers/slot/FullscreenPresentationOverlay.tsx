@@ -1,3 +1,4 @@
+import { useIsFocused, usePathname } from "expo-router";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef } from "react";
 import { BackHandler, Pressable, StyleSheet, View } from "react-native";
@@ -107,13 +108,17 @@ export function FullscreenPresentationOverlay({
   accessibilityLabel,
   children,
 }: FullscreenPresentationOverlayProps) {
+  const isScreenFocused = useIsFocused();
+  const pathname = usePathname();
   const portal = useFullscreenOverlayPortal();
   const portalId = useId();
   const reducedMotion = useReducedMotion();
+  const isActive = visible && isScreenFocused;
   const effectiveAllowSkip = allowSkip ?? mode === "cutin";
   const skipFadeIn = reducedMotion || fadeInMs <= 0;
   const guardElapsedRef = useRef(visible && inputGuardMs <= 0);
   const dismissedRef = useRef(false);
+  const ownerScopeRef = useRef<string | null>(null);
   const onDismissRef = useRef(onDismiss);
   const onAdvanceRef = useRef(onAdvance);
 
@@ -131,11 +136,7 @@ export function FullscreenPresentationOverlay({
   useLayoutEffect(() => {
     void presentationKey;
     dismissedRef.current = false;
-    if (!visible) {
-      guardElapsedRef.current = false;
-      return;
-    }
-    guardElapsedRef.current = inputGuardMs <= 0;
+    guardElapsedRef.current = visible && inputGuardMs <= 0;
   }, [inputGuardMs, presentationKey, visible]);
 
   useEffect(() => {
@@ -178,7 +179,7 @@ export function FullscreenPresentationOverlay({
   }, [effectiveAllowSkip, finishOnce]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!isActive) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       if (effectiveAllowSkip) {
         handleSkipRequest();
@@ -188,7 +189,7 @@ export function FullscreenPresentationOverlay({
     return () => {
       subscription.remove();
     };
-  }, [effectiveAllowSkip, handleSkipRequest, visible]);
+  }, [effectiveAllowSkip, handleSkipRequest, isActive]);
 
   const handlePortalError = useCallback(
     (_error: Error) => {
@@ -199,7 +200,7 @@ export function FullscreenPresentationOverlay({
 
   // iOS Fabric でネイティブ Modal を連続開閉すると UIViewController 競合で画面が黒く固着するためルートポータルで描画する
   const overlayNode = useMemo(() => {
-    if (!visible) return null;
+    if (!isActive) return null;
     return (
       <OverlayAnimatedSurface
         accessibilityLabel={accessibilityLabel}
@@ -219,23 +220,38 @@ export function FullscreenPresentationOverlay({
     effectiveAllowSkip,
     fadeInMs,
     handleSkipRequest,
+    isActive,
     onAdvance,
     presentationKey,
     skipFadeIn,
-    visible,
   ]);
 
   useLayoutEffect(() => {
+    if (!visible) {
+      ownerScopeRef.current = null;
+    } else if (isScreenFocused && ownerScopeRef.current === null) {
+      ownerScopeRef.current = pathname;
+    }
     if (!portal) return;
-    if (!visible || overlayNode === null || dismissedRef.current) {
+    if (!isActive || overlayNode === null || dismissedRef.current) {
       portal.unmount(portalId);
       return;
     }
-    portal.mount(portalId, overlayNode, {
+    portal.mount(portalId, overlayNode, ownerScopeRef.current ?? pathname, {
       label: accessibilityLabel,
       onError: handlePortalError,
     });
-  }, [accessibilityLabel, handlePortalError, overlayNode, portal, portalId, visible]);
+  }, [
+    accessibilityLabel,
+    handlePortalError,
+    isActive,
+    isScreenFocused,
+    overlayNode,
+    pathname,
+    portal,
+    portalId,
+    visible,
+  ]);
 
   useLayoutEffect(() => {
     if (!portal) return;
@@ -244,7 +260,7 @@ export function FullscreenPresentationOverlay({
     };
   }, [portal, portalId]);
 
-  if (!visible || overlayNode === null) return null;
+  if (!isActive || overlayNode === null) return null;
   if (portal) return null;
 
   return <View style={[StyleSheet.absoluteFill, styles.fallbackLayer]}>{overlayNode}</View>;

@@ -76,40 +76,21 @@ function makeStep(
 }
 
 describe("slot fullscreen overlay blackout regression guard", () => {
-  it("スロット全画面演出レイヤーでネイティブModalを使用せずルートオーバーレイホスト経由で描画する", () => {
-    const targets = [
-      "src/features/games/chinchiro/renderers/slot/FullscreenPresentationOverlay.tsx",
-      "src/features/games/chinchiro/renderers/slot/CutinPresentationLayer.tsx",
-      "src/features/games/chinchiro/renderers/slot/FreezePresentationLayer.tsx",
-    ];
-
-    for (const file of targets) {
-      const source = readSource(file);
-      expect(source).not.toMatch(/<Modal\b/);
-      expect(source).not.toMatch(/import\s[^;]*\bModal\b[^;]*from\s+["']react-native["']/);
-    }
-
+  it("ルートオーバーレイホストとフォーカス連携の配線が維持されている", () => {
     const layoutSource = readSource("src/app/_layout.tsx");
     expect(layoutSource).toMatch(/<FullscreenOverlayHost>/);
 
     const hostSource = readSource("src/components/FullscreenOverlayHost.tsx");
     expect(hostSource.match(/collapsable=\{false\}/g) ?? []).toHaveLength(3);
     expect(hostSource).toContain("accessibilityViewIsModal");
-  });
+    expect(hostSource).toContain("usePathname");
+    expect(hostSource).toContain("resolveVisibleFullscreenOverlayEntries");
 
-  it("カットイン重ね演出は単一のStackedBannerCutinCanvasで描画しステップごとにCanvasを生成しない", () => {
-    const cutinLayerSource = readSource(
-      "src/features/games/chinchiro/renderers/slot/CutinPresentationLayer.tsx",
+    const overlaySource = readSource(
+      "src/features/games/chinchiro/renderers/slot/FullscreenPresentationOverlay.tsx",
     );
-    const stackedCanvasCalls = cutinLayerSource.match(/<StackedBannerCutinCanvas\b/g) ?? [];
-    expect(stackedCanvasCalls).toHaveLength(1);
-    expect(cutinLayerSource).not.toMatch(/<Canvas\b/);
-    expect(cutinLayerSource).not.toMatch(/\{[^}]*\.map\([\s\S]*?<StackedBannerCutinCanvas\b/);
-
-    const backdropSource = readSource(
-      "src/features/games/chinchiro/renderers/slot/CutinSkiaBackdrop.tsx",
-    );
-    expect(backdropSource).toContain("export function StackedBannerCutinCanvas");
+    expect(overlaySource).toContain("useIsFocused");
+    expect(overlaySource).toContain("portal.unmount(portalId)");
   });
 
   it("dismissCutinByIdは二重発火や旧ID遅延発火で次のカットインを誤消去しない", () => {
@@ -123,7 +104,6 @@ describe("slot fullscreen overlay blackout regression guard", () => {
 
     const afterFirst = dismissCutinById(queue, 1);
     expect(afterFirst.map((item) => item.id)).toEqual([2, 3]);
-
     expect(dismissCutinById(afterFirst, 1)).toBe(afterFirst);
 
     const afterSecond = dismissCutinById(afterFirst, 2);

@@ -9,7 +9,6 @@ import {
   useState,
 } from "react";
 import { findNodeHandle, type View } from "react-native";
-import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import {
   type FreezeAutoStopSchedule,
   resolveEffectiveSilentDelayMs,
@@ -23,6 +22,10 @@ import {
 import type { PresentationCue, ReelIndex } from "@/domain/games/chinchiro/presentation";
 import type { FreezeDrawRect } from "@/features/games/chinchiro/renderers/slot/drawFreezeSignatureSkia";
 import type { ActiveFreezePresentation } from "@/features/games/chinchiro/renderers/slot/FreezePresentationLayer";
+import {
+  createSnapshotImageLifecycle,
+  disposeSnapshotImageOnce,
+} from "@/features/games/chinchiro/renderers/slot/snapshotImageLifecycle";
 import { playFreezeAutoStopHaptic } from "@/infrastructure/device/haptics";
 import type { SlotSoundEffect } from "@/infrastructure/device/slotAudio";
 
@@ -37,38 +40,6 @@ interface StageCaptureResult {
 const SNAPSHOT_TIMEOUT_MS = 250;
 const INITIAL_PULSES: readonly [number, number, number] = [0, 0, 0];
 const AUTO_STOP_ORDERS: readonly (0 | 1 | 2)[] = [0, 1, 2];
-
-function safeDisposeImage(image: SkImage | null): void {
-  if (image === null) return;
-  try {
-    image.dispose();
-  } catch {
-    return;
-  }
-}
-
-function disposeImageAfterUiRelease(image: SkImage | null): void {
-  if (image === null) return;
-  const disposeOnJs = () => {
-    safeDisposeImage(image);
-  };
-  const finish = () => {
-    try {
-      scheduleOnUI(() => {
-        scheduleOnRN(disposeOnJs);
-      });
-    } catch {
-      disposeOnJs();
-    }
-  };
-  if (typeof requestAnimationFrame === "function") {
-    requestAnimationFrame(() => {
-      requestAnimationFrame(finish);
-    });
-    return;
-  }
-  finish();
-}
 
 export interface UseFreezeOrchestratorParams {
   readonly stageViewRef: FreezeStageViewRef;
@@ -153,7 +124,7 @@ async function captureStageSnapshotSafe(
     const capturePromise = makeImageFromView({ current: viewTag })
       .then((img) => {
         if (timedOut) {
-          safeDisposeImage(img);
+          disposeSnapshotImageOnce(img);
           return null;
         }
         return img;
@@ -198,7 +169,7 @@ export function useFreezeOrchestrator({
   const scheduleRef = useRef<FreezeAutoStopSchedule | null>(null);
   const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const hapticCleanupsRef = useRef<Set<() => void>>(new Set());
-  const snapshotImageRef = useRef<SkImage | null>(null);
+  const snapshotLifecycleRef = useRef(createSnapshotImageLifecycle<SkImage>());
 
   const latestRef = useRef({
     disabled,
@@ -219,12 +190,8 @@ export function useFreezeOrchestrator({
   }, [disabled, onAutoStopReel, onStartSlowRespin, playSlotSound, reducedMotion]);
 
   const replaceSnapshotImage = useCallback((nextImage: SkImage | null) => {
-    const prev = snapshotImageRef.current;
-    snapshotImageRef.current = nextImage;
-    setSnapshotImage(nextImage);
-    if (prev !== null && prev !== nextImage) {
-      disposeImageAfterUiRelease(prev);
-    }
+    const active = snapshotLifecycleRef.current.replace(nextImage);
+    setSnapshotImage(active);
   }, []);
 
   const clearManagedResources = useCallback(() => {
@@ -280,9 +247,7 @@ export function useFreezeOrchestrator({
       runIdRef.current += 1;
       isCompletionCooldownRef.current = false;
       clearManagedResources();
-      const prev = snapshotImageRef.current;
-      snapshotImageRef.current = null;
-      disposeImageAfterUiRelease(prev);
+      snapshotLifecycleRef.current.clear();
     };
   }, [clearManagedResources]);
 
@@ -307,7 +272,7 @@ export function useFreezeOrchestrator({
       captured: StageCaptureResult,
     ) => {
       if (!mountedRef.current || runIdRef.current !== runId || latestRef.current.disabled) {
-        safeDisposeImage(captured.image);
+        snapshotLifecycleRef.current.disposeImmediately(captured.image);
         return;
       }
 

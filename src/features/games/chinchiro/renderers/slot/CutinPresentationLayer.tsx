@@ -268,6 +268,12 @@ function BannerTypographyOverlay({
   );
 }
 
+function clampFiniteElapsed(rawValue: number, maxDuration: number, fallback: number): number {
+  "worklet";
+  if (!Number.isFinite(rawValue)) return fallback;
+  return Math.min(maxDuration, Math.max(0, rawValue));
+}
+
 function BannerStack({
   cutin,
   onDismiss,
@@ -322,9 +328,10 @@ function BannerStack({
   const handleFrame = useCallback(
     (frameInfo: FrameInfo) => {
       "worklet";
+      if (!Number.isFinite(frameInfo.timestamp)) return;
       const maxDuration = safeMaxDurationShared.value;
       if (anchorKeyShared.value !== cutinId || anchorTimestampShared.value < 0) {
-        const initialElapsed = Math.min(maxDuration, Math.max(0, Date.now() - started));
+        const initialElapsed = clampFiniteElapsed(Date.now() - started, maxDuration, 0);
         anchorTimestampShared.value = frameInfo.timestamp;
         anchorElapsedShared.value = initialElapsed;
         stackElapsedMsShared.value =
@@ -332,14 +339,17 @@ function BannerStack({
         anchorKeyShared.value = cutinId;
         return;
       }
-      const nextElapsed = Math.min(
-        maxDuration,
+      const nextElapsed = clampFiniteElapsed(
         anchorElapsedShared.value + Math.max(0, frameInfo.timestamp - anchorTimestampShared.value),
+        maxDuration,
+        maxDuration,
       );
       if (reducedMotion && nextElapsed < maxDuration - 160) {
         return;
       }
-      stackElapsedMsShared.value = nextElapsed;
+      if (stackElapsedMsShared.value !== nextElapsed) {
+        stackElapsedMsShared.value = nextElapsed;
+      }
     },
     [
       anchorElapsedShared,
@@ -353,7 +363,13 @@ function BannerStack({
     ],
   );
 
-  useFrameCallback(handleFrame);
+  const frameCallback = useFrameCallback(handleFrame, false);
+  useEffect(() => {
+    frameCallback.setActive(true);
+    return () => {
+      frameCallback.setActive(false);
+    };
+  }, [frameCallback]);
 
   useEffect(() => {
     return latest ? playCutinHaptic(latest.kind) : undefined;

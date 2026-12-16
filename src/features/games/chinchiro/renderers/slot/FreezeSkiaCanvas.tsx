@@ -76,6 +76,9 @@ export function FreezeSkiaCanvas({
   const handleFrame = useCallback(
     (frameInfo: FrameInfo) => {
       "worklet";
+      if (!Number.isFinite(frameInfo.timestamp)) {
+        return;
+      }
       if (
         anchorKeyShared.value !== presentationKey ||
         anchorStartedAtShared.value !== startedAtMs
@@ -83,11 +86,15 @@ export function FreezeSkiaCanvas({
         anchorKeyShared.value = presentationKey;
         anchorStartedAtShared.value = startedAtMs;
         anchorTimestampShared.value = frameInfo.timestamp;
-        anchorElapsedShared.value = Math.max(0, Date.now() - startedAtMs);
+        const initial = Date.now() - startedAtMs;
+        anchorElapsedShared.value = Number.isFinite(initial) ? Math.max(0, initial) : 0;
       }
       const elapsed =
         anchorElapsedShared.value + Math.max(0, frameInfo.timestamp - anchorTimestampShared.value);
-      elapsedMsShared.value = Math.min(durationMs, elapsed);
+      const clamped = Math.min(durationMs, Number.isFinite(elapsed) ? elapsed : durationMs);
+      if (elapsedMsShared.value !== clamped) {
+        elapsedMsShared.value = clamped;
+      }
     },
     [
       anchorElapsedShared,
@@ -101,7 +108,13 @@ export function FreezeSkiaCanvas({
     ],
   );
 
-  useFrameCallback(handleFrame);
+  const frameCallback = useFrameCallback(handleFrame, false);
+  useEffect(() => {
+    frameCallback.setActive(true);
+    return () => {
+      frameCallback.setActive(false);
+    };
+  }, [frameCallback]);
 
   const safeW = Math.max(1, width);
   const safeH = Math.max(1, height);

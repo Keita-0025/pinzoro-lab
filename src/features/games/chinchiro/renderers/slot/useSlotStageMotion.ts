@@ -10,6 +10,7 @@ import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { NORMAL_REEL_MS_PER_FACE } from "@/domain/games/chinchiro/cutin.data";
 import type { ReelIndex } from "@/domain/games/chinchiro/presentation";
 import {
+  advanceSlotFrameClock,
   createReelMotion,
   type ReelMotionState,
   rebaseReelMotion,
@@ -27,7 +28,6 @@ import {
 import type { SlotMarqueePresentation } from "@/features/games/chinchiro/renderers/slot/slotMarqueeViewModel";
 
 const INITIAL_SPIN_FACES: readonly [DieValue, DieValue, DieValue] = [1, 3, 5];
-const MAX_FRAME_DELTA_MS = 50;
 
 function resolveSafeDieFace(value: number): DieValue {
   "worklet";
@@ -172,12 +172,14 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
   const handleFrame = useCallback(
     (frameInfo: FrameInfo) => {
       "worklet";
-      const rawDelta = frameInfo.timeSincePreviousFrame ?? 16.67;
-      const clampedDelta = Math.min(MAX_FRAME_DELTA_MS, Math.max(0, rawDelta));
-      clockMsShared.value += clampedDelta;
-      if (!reducedMotion) {
-        ambientSecShared.value += clampedDelta * 0.001;
-      }
+      const next = advanceSlotFrameClock(
+        clockMsShared.value,
+        ambientSecShared.value,
+        frameInfo.timeSincePreviousFrame,
+        reducedMotion,
+      );
+      clockMsShared.value = next.clockMs;
+      ambientSecShared.value = next.ambientSec;
     },
     [ambientSecShared, clockMsShared, reducedMotion],
   );
@@ -186,6 +188,9 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
   const frameCallback = useFrameCallback(handleFrame, false);
   useEffect(() => {
     frameCallback.setActive(shouldRunClock);
+    return () => {
+      frameCallback.setActive(false);
+    };
   }, [frameCallback, shouldRunClock]);
 
   const restartReelsOnUI = useCallback(

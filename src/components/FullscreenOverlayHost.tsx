@@ -1,3 +1,4 @@
+import { usePathname } from "expo-router";
 import {
   Component,
   createContext,
@@ -14,12 +15,18 @@ import {
   type FullscreenOverlayEntry,
   type FullscreenOverlayEntryOptions,
   removeFullscreenOverlayEntry,
+  resolveVisibleFullscreenOverlayEntries,
   upsertFullscreenOverlayEntry,
 } from "@/components/fullscreenOverlayState";
 import { appLogger } from "@/infrastructure/logger/appLogger";
 
 interface FullscreenOverlayPortalContextValue {
-  readonly mount: (id: string, node: ReactNode, options?: FullscreenOverlayEntryOptions) => void;
+  readonly mount: (
+    id: string,
+    node: ReactNode,
+    scope: string | null,
+    options?: FullscreenOverlayEntryOptions,
+  ) => void;
   readonly unmount: (id: string) => void;
 }
 
@@ -81,11 +88,17 @@ interface FullscreenOverlayHostProps {
 }
 
 export function FullscreenOverlayHost({ children }: FullscreenOverlayHostProps) {
+  const activeRoute = usePathname();
   const [entries, setEntries] = useState<readonly FullscreenOverlayEntry<ReactNode>[]>([]);
 
   const mount = useCallback(
-    (id: string, node: ReactNode, options?: FullscreenOverlayEntryOptions) => {
-      setEntries((prev) => upsertFullscreenOverlayEntry(prev, id, node, options));
+    (
+      id: string,
+      node: ReactNode,
+      scope: string | null,
+      options?: FullscreenOverlayEntryOptions,
+    ) => {
+      setEntries((prev) => upsertFullscreenOverlayEntry(prev, id, node, scope, options));
     },
     [],
   );
@@ -99,7 +112,11 @@ export function FullscreenOverlayHost({ children }: FullscreenOverlayHostProps) 
     [mount, unmount],
   );
 
-  const hasOverlay = entries.length > 0;
+  const visibleEntries = useMemo(
+    () => resolveVisibleFullscreenOverlayEntries(entries, activeRoute),
+    [activeRoute, entries],
+  );
+  const hasOverlay = visibleEntries.length > 0;
 
   return (
     <FullscreenOverlayPortalContext.Provider value={contextValue}>
@@ -120,7 +137,7 @@ export function FullscreenOverlayHost({ children }: FullscreenOverlayHostProps) 
             pointerEvents="box-none"
             style={[StyleSheet.absoluteFill, styles.overlayLayer]}
           >
-            {entries.map((entry) => (
+            {visibleEntries.map((entry) => (
               <OverlayEntryErrorBoundary
                 entryId={entry.id}
                 key={entry.id}
