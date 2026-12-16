@@ -45,6 +45,7 @@ import {
   formatSlotTopPillText,
   resolveSlotMarqueePresentation,
 } from "@/features/games/chinchiro/renderers/slot/slotMarqueeViewModel";
+import { dismissCutinById } from "@/features/games/chinchiro/renderers/slot/slotPresentationQueue";
 import { useFreezeOrchestrator } from "@/features/games/chinchiro/renderers/slot/useFreezeOrchestrator";
 import { useSlotStageMotion } from "@/features/games/chinchiro/renderers/slot/useSlotStageMotion";
 import { VitaMissStamp } from "@/features/games/chinchiro/renderers/slot/VitaMissStamp";
@@ -274,9 +275,12 @@ export function SlotMachineRenderer({
     resetUncommittedSpin();
   }, [resetUncommittedSpin, rollAttemptKey]);
 
-  const dismissActiveCutin = useCallback(() => {
-    cutinQueueCountRef.current = Math.max(0, cutinQueueCountRef.current - 1);
-    setCutinQueue((prev) => prev.slice(1));
+  useLayoutEffect(() => {
+    cutinQueueCountRef.current = cutinQueue.length;
+  }, [cutinQueue]);
+
+  const dismissActiveCutin = useCallback((cutinId: number) => {
+    setCutinQueue((prev) => dismissCutinById(prev, cutinId));
   }, []);
 
   const handleReelStopCue = useCallback(
@@ -329,9 +333,10 @@ export function SlotMachineRenderer({
           playSlotSound("vita_miss");
           return;
         case "FREEZE":
-          isFreezeLockedRef.current = true;
           clearPendingHaptics();
-          startFreezeSequence(cue);
+          if (startFreezeSequence(cue)) {
+            isFreezeLockedRef.current = true;
+          }
           return;
         case "HAND_BANNER":
           if (!wasFreezeAutoStop && cue.hand.rank >= 11) {

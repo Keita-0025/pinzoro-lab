@@ -1,5 +1,5 @@
 import { useImage } from "@shopify/react-native-skia";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   type LayoutChangeEvent,
   Platform,
@@ -9,8 +9,10 @@ import {
   View,
 } from "react-native";
 import Animated, {
+  cancelAnimation,
   Easing,
   type FrameInfo,
+  type SharedValue,
   useAnimatedStyle,
   useFrameCallback,
   useReducedMotion,
@@ -24,14 +26,19 @@ import { scheduleOnUI } from "react-native-worklets";
 import type { CutinTrigger } from "@/domain/games/chinchiro/cutin";
 import { CUTIN_INPUT_GUARD_MS, type CutinKind } from "@/domain/games/chinchiro/cutin.data";
 import { evaluateShutterOffset } from "@/domain/games/chinchiro/cutinMotion";
-import {
-  type BannerCutinKind,
-  isChanceCutinKind,
-  isDangerBannerCutinKind,
-} from "@/domain/games/chinchiro/cutinMotion.data";
+import type { BannerCutinKind } from "@/domain/games/chinchiro/cutinMotion.data";
 import type { CutinBandPlacement } from "@/domain/games/chinchiro/cutinStack";
 import { CutinBannerTypography } from "@/features/games/chinchiro/renderers/slot/CutinBannerTypography";
-import { CutinSkiaBackdrop } from "@/features/games/chinchiro/renderers/slot/CutinSkiaBackdrop";
+import {
+  CutinSkiaBackdrop,
+  StackedBannerCutinCanvas,
+} from "@/features/games/chinchiro/renderers/slot/CutinSkiaBackdrop";
+import {
+  type BannerTextOcclusionSpec,
+  buildBannerStackPlan,
+  evaluateBannerTextOcclusionOpacity,
+  isBannerCutinKind,
+} from "@/features/games/chinchiro/renderers/slot/cutinBannerStackModel";
 import {
   CUTIN_VISUAL_SPECS,
   type CutinVisualSpec,
@@ -50,11 +57,7 @@ export interface ActiveCutinPresentation extends Pick<CutinTrigger, "steps" | "p
 
 interface CutinPresentationLayerProps {
   readonly cutin: ActiveCutinPresentation | null;
-  readonly onDismiss: () => void;
-}
-
-function isBannerCutinKind(kind: CutinKind): kind is BannerCutinKind {
-  return isChanceCutinKind(kind) || isDangerBannerCutinKind(kind);
+  readonly onDismiss: (cutinId: number) => void;
 }
 
 function resolveCutinFontFamily(kind: "mincho" | "gothic"): string | undefined {
@@ -85,6 +88,10 @@ function CutinTypographyStage({
 
   useEffect(() => {
     void presentationKey;
+    cancelAnimation(scaleShared);
+    cancelAnimation(translateXShared);
+    cancelAnimation(opacityShared);
+
     if (reducedMotion) {
       scaleShared.value = 1;
       translateXShared.value = 0;
@@ -123,6 +130,12 @@ function CutinTypographyStage({
         ),
       );
     }
+
+    return () => {
+      cancelAnimation(scaleShared);
+      cancelAnimation(translateXShared);
+      cancelAnimation(opacityShared);
+    };
   }, [
     opacityShared,
     presentationKey,
@@ -176,131 +189,77 @@ function CutinTypographyStage({
   );
 }
 
-interface BannerCutinStageProps {
+interface BannerTypographyOverlayProps {
   readonly placement: CutinBandPlacement | null;
-  readonly startedAtMs: number;
+  readonly revealedAtMs: number;
+  readonly durationMs: number;
   readonly interrupt: boolean;
+  readonly occlusion: BannerTextOcclusionSpec | null;
   readonly kind: BannerCutinKind;
   readonly message: string;
   readonly spec: CutinVisualSpec;
-  readonly durationMs: number;
   readonly presentationKey: number;
   readonly width: number;
   readonly height: number;
-  readonly topInset: number;
-  readonly bottomInset: number;
+  readonly stackElapsedMsShared: SharedValue<number>;
+  readonly anchorKeyShared: SharedValue<number>;
   readonly reducedMotion: boolean;
 }
 
-function BannerCutinStage({
+function BannerTypographyOverlay({
   placement,
-  startedAtMs,
+  revealedAtMs,
+  durationMs,
   interrupt,
+  occlusion,
   kind,
   message,
   spec,
-  durationMs,
   presentationKey,
   width,
   height,
-  topInset,
-  bottomInset,
+  stackElapsedMsShared,
+  anchorKeyShared,
   reducedMotion,
-}: BannerCutinStageProps) {
+}: BannerTypographyOverlayProps) {
   const safeDuration = Math.max(1, durationMs);
 
-  const anchorTimestampShared = useSharedValue(-1);
-  const anchorElapsedShared = useSharedValue(0);
-  const elapsedMsShared = useSharedValue(0);
-  const anchorKeyShared = useSharedValue(-1);
+  const containerStyle = useAnimatedStyle(() => {
+    const isSynced = anchorKeyShared.value === presentationKey;
+    const stackElapsed = isSynced ? stackElapsedMsShared.value : 0;
+    const stepElapsed = Math.max(0, stackElapsed - revealedAtMs);
+    const translateY = interrupt ? height * evaluateShutterOffset(stepElapsed, reducedMotion) : 0;
+    const opacity = evaluateBannerTextOcclusionOpacity(stackElapsed, occlusion, reducedMotion);
 
-  useEffect(() => {
-    scheduleOnUI(() => {
-      if (anchorKeyShared.value !== presentationKey) {
-        anchorTimestampShared.value = -1;
-        anchorElapsedShared.value = 0;
-        elapsedMsShared.value = 0;
-        anchorKeyShared.value = presentationKey;
-      }
-    });
+    return {
+      opacity,
+      transform: [{ translateY }],
+    };
   }, [
-    anchorElapsedShared,
     anchorKeyShared,
-    anchorTimestampShared,
-    elapsedMsShared,
+    height,
+    interrupt,
+    occlusion,
     presentationKey,
+    reducedMotion,
+    revealedAtMs,
+    stackElapsedMsShared,
   ]);
 
-  const handleFrame = useCallback(
-    (frameInfo: FrameInfo) => {
-      "worklet";
-      if (anchorKeyShared.value !== presentationKey || anchorTimestampShared.value < 0) {
-        const initialElapsed = Math.min(safeDuration, Math.max(0, Date.now() - startedAtMs));
-        anchorTimestampShared.value = frameInfo.timestamp;
-        anchorElapsedShared.value = initialElapsed;
-        elapsedMsShared.value =
-          reducedMotion && initialElapsed < safeDuration - 160 ? 0 : initialElapsed;
-        anchorKeyShared.value = presentationKey;
-        return;
-      }
-      const nextElapsed = Math.min(
-        safeDuration,
-        anchorElapsedShared.value + Math.max(0, frameInfo.timestamp - anchorTimestampShared.value),
-      );
-      if (reducedMotion && nextElapsed < safeDuration - 160) {
-        return;
-      }
-      elapsedMsShared.value = nextElapsed;
-    },
-    [
-      anchorElapsedShared,
-      anchorKeyShared,
-      anchorTimestampShared,
-      elapsedMsShared,
-      presentationKey,
-      reducedMotion,
-      safeDuration,
-      startedAtMs,
-    ],
-  );
-
-  useFrameCallback(handleFrame);
-  const shutterStyle = useAnimatedStyle(() => ({
-    transform: [
-      {
-        translateY: interrupt
-          ? height * evaluateShutterOffset(elapsedMsShared.value, reducedMotion)
-          : 0,
-      },
-    ],
-  }));
   return (
-    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, shutterStyle]}>
-      <CutinSkiaBackdrop
-        bottomInset={bottomInset}
-        durationMs={safeDuration}
-        height={height}
-        kind={kind}
-        preloadedVipImage={null}
-        presentationKey={presentationKey}
-        reducedMotion={reducedMotion}
-        placement={placement}
-        sharedAnchorKey={anchorKeyShared}
-        sharedElapsedMs={elapsedMsShared}
-        topInset={topInset}
-        width={width}
-      />
+    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, containerStyle]}>
       <CutinBannerTypography
-        height={height}
-        placement={placement}
         anchorKeyShared={anchorKeyShared}
         durationMs={safeDuration}
-        elapsedMsShared={elapsedMsShared}
+        elapsedMsShared={stackElapsedMsShared}
+        height={height}
         kind={kind}
         message={message}
+        placement={placement}
         presentationKey={presentationKey}
         reducedMotion={reducedMotion}
         spec={spec}
+        startOffsetMs={revealedAtMs}
         width={width}
       />
     </Animated.View>
@@ -313,25 +272,84 @@ function BannerStack({
   width,
   height,
   reducedMotion,
-  topInset,
-  bottomInset,
   onLayout,
 }: {
   readonly cutin: ActiveCutinPresentation;
-  readonly onDismiss: () => void;
+  readonly onDismiss: (cutinId: number) => void;
   readonly width: number;
   readonly height: number;
   readonly reducedMotion: boolean;
-  readonly topInset: number;
-  readonly bottomInset: number;
   readonly onLayout: (event: LayoutChangeEvent) => void;
 }) {
-  const { started, state, end, onTap } = useCutinStackPlayback(cutin, reducedMotion, onDismiss);
-  const visible = cutin.steps.slice(0, state.revealedCount);
-  const latest = visible[visible.length - 1];
+  const handleDismiss = useCallback(() => {
+    onDismiss(cutin.id);
+  }, [cutin.id, onDismiss]);
+
+  const { started, state, end, onTap } = useCutinStackPlayback(cutin, reducedMotion, handleDismiss);
+  const latest = cutin.steps[state.revealedCount - 1];
+
+  const anchorTimestampShared = useSharedValue(-1);
+  const anchorElapsedShared = useSharedValue(0);
+  const stackElapsedMsShared = useSharedValue(0);
+  const anchorKeyShared = useSharedValue(-1);
+  const safeMaxDuration = end < 0 ? Number.MAX_SAFE_INTEGER : Math.max(1, end);
+
+  useEffect(() => {
+    scheduleOnUI(() => {
+      if (anchorKeyShared.value !== cutin.id) {
+        anchorTimestampShared.value = -1;
+        anchorElapsedShared.value = 0;
+        stackElapsedMsShared.value = 0;
+        anchorKeyShared.value = cutin.id;
+      }
+    });
+  }, [anchorElapsedShared, anchorKeyShared, anchorTimestampShared, cutin.id, stackElapsedMsShared]);
+
+  const handleFrame = useCallback(
+    (frameInfo: FrameInfo) => {
+      "worklet";
+      if (anchorKeyShared.value !== cutin.id || anchorTimestampShared.value < 0) {
+        const initialElapsed = Math.min(safeMaxDuration, Math.max(0, Date.now() - started));
+        anchorTimestampShared.value = frameInfo.timestamp;
+        anchorElapsedShared.value = initialElapsed;
+        stackElapsedMsShared.value =
+          reducedMotion && initialElapsed < safeMaxDuration - 160 ? 0 : initialElapsed;
+        anchorKeyShared.value = cutin.id;
+        return;
+      }
+      const nextElapsed = Math.min(
+        safeMaxDuration,
+        anchorElapsedShared.value + Math.max(0, frameInfo.timestamp - anchorTimestampShared.value),
+      );
+      if (reducedMotion && nextElapsed < safeMaxDuration - 160) {
+        return;
+      }
+      stackElapsedMsShared.value = nextElapsed;
+    },
+    [
+      anchorElapsedShared,
+      anchorKeyShared,
+      anchorTimestampShared,
+      cutin.id,
+      reducedMotion,
+      safeMaxDuration,
+      stackElapsedMsShared,
+      started,
+    ],
+  );
+
+  useFrameCallback(handleFrame);
+
   useEffect(() => {
     return latest ? playCutinHaptic(latest.kind) : undefined;
   }, [latest]);
+
+  const plan = useMemo(
+    () => buildBannerStackPlan(cutin.id, cutin.steps, state.revealedAtMs, state.revealedCount, end),
+    [cutin.id, cutin.steps, end, state.revealedAtMs, state.revealedCount],
+  );
+  const layers = useMemo(() => plan.map((item) => item.layer), [plan]);
+
   return (
     <FullscreenPresentationOverlay
       accessibilityLabel={`カットイン演出: ${latest?.message ?? ""}`}
@@ -341,37 +359,44 @@ function BannerStack({
       inputGuardMs={0}
       mode="cutin"
       onAdvance={onTap}
-      onDismiss={onDismiss}
+      onDismiss={handleDismiss}
       presentationKey={cutin.id}
       visible
     >
       <View onLayout={onLayout} style={styles.stage}>
-        {visible.map((step, index) => {
-          const at = state.revealedAtMs[index] ?? 0;
-          if (!isBannerCutinKind(step.kind)) return null;
-          return (
-            <BannerCutinStage
-              key={step.message}
-              bottomInset={bottomInset}
-              durationMs={end < 0 ? Number.MAX_SAFE_INTEGER : end - at}
-              startedAtMs={started + at}
-              interrupt={index > 0 && isDangerBannerCutinKind(step.kind)}
-              placement={step.placement}
-              height={height}
-              kind={step.kind}
-              message={step.message}
-              presentationKey={cutin.id}
-              reducedMotion={reducedMotion}
-              spec={CUTIN_VISUAL_SPECS[step.kind]}
-              topInset={topInset}
-              width={width}
-            />
-          );
-        })}
+        <StackedBannerCutinCanvas
+          anchorKeyShared={anchorKeyShared}
+          height={height}
+          layers={layers}
+          presentationKey={cutin.id}
+          reducedMotion={reducedMotion}
+          stackElapsedMsShared={stackElapsedMsShared}
+          width={width}
+        />
+        {plan.map((item) => (
+          <BannerTypographyOverlay
+            anchorKeyShared={anchorKeyShared}
+            durationMs={item.layer.durationMs}
+            height={height}
+            interrupt={item.layer.interrupt}
+            key={item.key}
+            kind={item.layer.kind}
+            message={item.message}
+            occlusion={item.occlusion}
+            placement={item.layer.placement}
+            presentationKey={cutin.id}
+            reducedMotion={reducedMotion}
+            revealedAtMs={item.layer.revealedAtMs}
+            spec={CUTIN_VISUAL_SPECS[item.layer.kind]}
+            stackElapsedMsShared={stackElapsedMsShared}
+            width={width}
+          />
+        ))}
       </View>
     </FullscreenPresentationOverlay>
   );
 }
+
 function handleCutinImageError(_error: Error): void {
   return;
 }
@@ -400,25 +425,31 @@ export function CutinPresentationLayer({ cutin, onDismiss }: CutinPresentationLa
     );
   }, []);
 
+  const handleSingleDismiss = useCallback(() => {
+    if (!cutin) return;
+    onDismiss(cutin.id);
+  }, [cutin, onDismiss]);
+
   if (!cutin) return null;
 
   const spec = CUTIN_VISUAL_SPECS[cutin.kind];
   const width = stageSize?.w ?? windowWidth;
   const height = stageSize?.h ?? windowHeight;
-  if (isBannerCutinKind(cutin.kind))
+
+  if (isBannerCutinKind(cutin.kind)) {
     return (
       <BannerStack
-        key={cutin.id}
         cutin={cutin}
+        height={height}
+        key={cutin.id}
         onDismiss={onDismiss}
         onLayout={handleStageLayout}
-        width={width}
-        height={height}
         reducedMotion={reducedMotion}
-        topInset={insets.top}
-        bottomInset={insets.bottom}
+        width={width}
       />
     );
+  }
+
   const vipImages = {
     vip_hip: vipHipImage,
     vip_cleavage: vipCleavageImage,
@@ -432,8 +463,9 @@ export function CutinPresentationLayer({ cutin, onDismiss }: CutinPresentationLa
       allowSkip
       durationMs={cutin.durationMs}
       inputGuardMs={CUTIN_INPUT_GUARD_MS}
+      key={cutin.id}
       mode="cutin"
-      onDismiss={onDismiss}
+      onDismiss={handleSingleDismiss}
       presentationKey={cutin.id}
       visible
     >

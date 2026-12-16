@@ -23,7 +23,7 @@ interface FreezePresentationLayerProps {
   readonly freeze: ActiveFreezePresentation | null;
   readonly snapshotImage: SkImage | null;
   readonly stageBounds: FreezeDrawRect | null;
-  readonly onDismiss: () => void;
+  readonly onDismiss: (freezeId: number) => void;
 }
 
 function handleFreezeImageError(_error: Error): void {
@@ -56,6 +56,11 @@ export function FreezePresentationLayer({
     );
   }, []);
 
+  const handleDismiss = useCallback(() => {
+    if (!freeze) return;
+    onDismiss(freeze.id);
+  }, [freeze, onDismiss]);
+
   if (!freeze) return null;
 
   const width = stageSize?.w ?? windowWidth;
@@ -69,7 +74,7 @@ export function FreezePresentationLayer({
       fadeInMs={0}
       inputGuardMs={0}
       mode="freeze"
-      onDismiss={onDismiss}
+      onDismiss={handleDismiss}
       presentationKey={freeze.id}
       visible
     >

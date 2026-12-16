@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CutinTrigger } from "@/domain/games/chinchiro/cutin";
 import {
   createCutinStackPlaybackState,
@@ -6,6 +6,7 @@ import {
   handleCutinStackTick,
   resolveCutinStackExitStartMs,
 } from "@/domain/games/chinchiro/cutinStack";
+
 export function useCutinStackPlayback(
   cutin: Pick<CutinTrigger, "progressionMode" | "steps"> & { readonly durationMs: number },
   reducedMotion: boolean,
@@ -23,6 +24,12 @@ export function useCutinStackPlayback(
     ),
   );
   const current = useRef(state);
+  const onDismissRef = useRef(onDismiss);
+
+  useLayoutEffect(() => {
+    onDismissRef.current = onDismiss;
+  }, [onDismiss]);
+
   const advance = useCallback(
     (tap: boolean, due = 0) => {
       const elapsed = Math.max(due, Date.now() - started);
@@ -30,17 +37,29 @@ export function useCutinStackPlayback(
         ? handleCutinStackTap(current.current, elapsed)
         : handleCutinStackTick(current.current, elapsed);
       current.current = result.state;
-      if (result.action.kind === "dismiss") onDismiss();
-      else if (result.action.kind === "reveal") setState(result.state);
+      if (result.action.kind === "dismiss") {
+        setState(result.state);
+        onDismissRef.current();
+      } else if (result.action.kind === "reveal") {
+        setState(result.state);
+      }
     },
-    [started, onDismiss],
+    [started],
   );
+
   const end = resolveCutinStackExitStartMs(state, 0);
+
   useEffect(() => {
+    if (state.completed) return;
     if (end < 0 && state.mode !== "auto_burst") return;
     const due = end < 0 ? state.lastRevealAtMs + state.autoBurstIntervalMs : end;
     const timer = setTimeout(() => advance(false, due), Math.max(0, started + due - Date.now()));
     return () => clearTimeout(timer);
   }, [advance, state, started, end]);
-  return { started, state, end, onTap: () => advance(true) };
+
+  const onTap = useCallback(() => {
+    advance(true);
+  }, [advance]);
+
+  return { started, state, end, onTap };
 }

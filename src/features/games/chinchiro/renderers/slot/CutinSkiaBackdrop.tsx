@@ -22,8 +22,8 @@ import {
 } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
 import type { CutinKind } from "@/domain/games/chinchiro/cutin.data";
-import { type BannerCutinKind, isChanceCutinKind } from "@/domain/games/chinchiro/cutinMotion.data";
-import type { CutinBandPlacement } from "@/domain/games/chinchiro/cutinStack";
+import { evaluateShutterOffset } from "@/domain/games/chinchiro/cutinMotion";
+import { isChanceCutinKind } from "@/domain/games/chinchiro/cutinMotion.data";
 import {
   BloodDripStrand,
   CutinDoubleFrame,
@@ -31,6 +31,7 @@ import {
   type RectBox,
   type StageContext,
 } from "@/features/games/chinchiro/renderers/slot/CutinSkiaLayers";
+import type { StackedBannerLayerSpec } from "@/features/games/chinchiro/renderers/slot/cutinBannerStackModel";
 import {
   BLOOD_DRIP_SPECS,
   CUTIN_VISUAL_SPECS,
@@ -39,6 +40,16 @@ import { drawChanceSlashCutinFrame } from "@/features/games/chinchiro/renderers/
 import { drawDangerNoiseCutinFrame } from "@/features/games/chinchiro/renderers/slot/drawDangerNoiseCutinSkia";
 
 const MAX_FRAME_DELTA_MS = 50;
+
+interface StackedBannerCutinCanvasProps {
+  readonly layers: readonly StackedBannerLayerSpec[];
+  readonly width: number;
+  readonly height: number;
+  readonly presentationKey: number;
+  readonly stackElapsedMsShared: SharedValue<number>;
+  readonly anchorKeyShared: SharedValue<number>;
+  readonly reducedMotion: boolean;
+}
 
 interface CutinSkiaBackdropProps {
   readonly kind: CutinKind;
@@ -50,68 +61,82 @@ interface CutinSkiaBackdropProps {
   readonly preloadedVipImage: SkImage | null;
   readonly topInset: number;
   readonly bottomInset: number;
-  readonly placement?: CutinBandPlacement | null;
-  readonly sharedElapsedMs?: SharedValue<number>;
-  readonly sharedAnchorKey?: SharedValue<number>;
 }
 
-function BannerCutinCanvas({
-  placement,
-  kind,
+function drawStackedBannerLayer(
+  canvas: Parameters<Parameters<typeof createPicture>[0]>[0],
+  layer: StackedBannerLayerSpec,
+  safeW: number,
+  safeH: number,
+  stackElapsedMs: number,
+  reducedMotion: boolean,
+): void {
+  "worklet";
+  const layerElapsedMs = Math.max(0, stackElapsedMs - layer.revealedAtMs);
+  const safeLayerDuration = Math.max(1, layer.durationMs);
+  const translateY = layer.interrupt
+    ? safeH * evaluateShutterOffset(layerElapsedMs, reducedMotion)
+    : 0;
+  if (translateY !== 0) {
+    canvas.save();
+    canvas.translate(0, translateY);
+  }
+  if (isChanceCutinKind(layer.kind)) {
+    drawChanceSlashCutinFrame(
+      canvas,
+      safeW,
+      safeH,
+      layer.kind,
+      layerElapsedMs,
+      safeLayerDuration,
+      reducedMotion,
+      layer.placement,
+    );
+  } else {
+    drawDangerNoiseCutinFrame(
+      canvas,
+      safeW,
+      safeH,
+      layer.kind,
+      layerElapsedMs,
+      safeLayerDuration,
+      reducedMotion,
+    );
+  }
+  if (translateY !== 0) {
+    canvas.restore();
+  }
+}
+
+export function StackedBannerCutinCanvas({
+  layers,
   width,
   height,
-  durationMs,
   presentationKey,
-  elapsedMsShared,
+  stackElapsedMsShared,
   anchorKeyShared,
   reducedMotion,
-}: {
-  readonly placement?: CutinBandPlacement | null;
-  readonly kind: BannerCutinKind;
-  readonly width: number;
-  readonly height: number;
-  readonly durationMs: number;
-  readonly presentationKey: number;
-  readonly elapsedMsShared: SharedValue<number>;
-  readonly anchorKeyShared?: SharedValue<number>;
-  readonly reducedMotion: boolean;
-}) {
+}: StackedBannerCutinCanvasProps) {
   const safeW = Math.max(1, width);
   const safeH = Math.max(1, height);
 
   const picture = useDerivedValue(() => {
-    const isSynced = anchorKeyShared === undefined || anchorKeyShared.value === presentationKey;
-    const elapsedMs = isSynced ? elapsedMsShared.value : 0;
+    const isSynced = anchorKeyShared.value === presentationKey;
+    const stackElapsedMs = isSynced ? stackElapsedMsShared.value : 0;
     return createPicture(
       (canvas) => {
-        if (isChanceCutinKind(kind)) {
-          drawChanceSlashCutinFrame(
-            canvas,
-            safeW,
-            safeH,
-            kind,
-            elapsedMs,
-            durationMs,
-            reducedMotion,
-            placement,
-          );
-          return;
+        for (let i = 0; i < layers.length; i += 1) {
+          const layer = layers[i];
+          if (layer) {
+            drawStackedBannerLayer(canvas, layer, safeW, safeH, stackElapsedMs, reducedMotion);
+          }
         }
-        drawDangerNoiseCutinFrame(canvas, safeW, safeH, kind, elapsedMs, durationMs, reducedMotion);
       },
       { width: safeW, height: safeH },
     );
-  }, [
-    anchorKeyShared,
-    placement,
-    durationMs,
-    elapsedMsShared,
-    kind,
-    presentationKey,
-    reducedMotion,
-    safeH,
-    safeW,
-  ]);
+  }, [anchorKeyShared, layers, presentationKey, reducedMotion, safeH, safeW, stackElapsedMsShared]);
+
+  if (width <= 0 || height <= 0) return null;
 
   return (
     <Canvas pointerEvents="none" style={styles.canvas}>
@@ -133,7 +158,7 @@ function BloodDripCutinCanvas({ ctx }: { readonly ctx: StageContext }) {
   }, [reduced]);
 
   return (
-    <Canvas style={styles.canvas}>
+    <Canvas pointerEvents="none" style={styles.canvas}>
       <Fill color="rgba(10, 0, 3, 0.52)" />
       <Fill opacity={pulseOpacity}>
         <RadialGradient
@@ -198,7 +223,7 @@ function FullscreenVipCutinCanvas({
   }, [h, reduced, w]);
 
   return (
-    <Canvas style={styles.canvas}>
+    <Canvas pointerEvents="none" style={styles.canvas}>
       <Fill color="#080205" />
       {vipImage ? (
         <Group origin={vec(w * 0.5, h * 0.5)} transform={imageTransform}>
@@ -234,79 +259,7 @@ function FullscreenVipCutinCanvas({
   );
 }
 
-function LocalBannerCutinCanvas({
-  kind,
-  width,
-  height,
-  durationMs,
-  presentationKey,
-  reducedMotion,
-}: {
-  readonly kind: BannerCutinKind;
-  readonly width: number;
-  readonly height: number;
-  readonly durationMs: number;
-  readonly presentationKey: number;
-  readonly reducedMotion: boolean;
-}) {
-  const localElapsedMsShared = useSharedValue(0);
-  const localAnchorKeyShared = useSharedValue(-1);
-  const localAnchorTimestampShared = useSharedValue(-1);
-  const safeDuration = Math.max(1, durationMs);
-
-  useEffect(() => {
-    scheduleOnUI(() => {
-      if (localAnchorKeyShared.value !== presentationKey) {
-        localAnchorTimestampShared.value = -1;
-        localElapsedMsShared.value = 0;
-        localAnchorKeyShared.value = presentationKey;
-      }
-    });
-  }, [localAnchorKeyShared, localAnchorTimestampShared, localElapsedMsShared, presentationKey]);
-
-  const handleFrame = useCallback(
-    (frameInfo: FrameInfo) => {
-      "worklet";
-      if (localAnchorKeyShared.value !== presentationKey || localAnchorTimestampShared.value < 0) {
-        localAnchorTimestampShared.value = frameInfo.timestamp;
-        localElapsedMsShared.value = 0;
-        localAnchorKeyShared.value = presentationKey;
-        return;
-      }
-      const nextElapsed = Math.min(
-        safeDuration,
-        Math.max(0, frameInfo.timestamp - localAnchorTimestampShared.value),
-      );
-      if (reducedMotion && nextElapsed < safeDuration - 160) return;
-      localElapsedMsShared.value = nextElapsed;
-    },
-    [
-      localAnchorKeyShared,
-      localAnchorTimestampShared,
-      localElapsedMsShared,
-      presentationKey,
-      reducedMotion,
-      safeDuration,
-    ],
-  );
-
-  useFrameCallback(handleFrame);
-
-  return (
-    <BannerCutinCanvas
-      anchorKeyShared={localAnchorKeyShared}
-      durationMs={safeDuration}
-      elapsedMsShared={localElapsedMsShared}
-      height={height}
-      kind={kind}
-      presentationKey={presentationKey}
-      reducedMotion={reducedMotion}
-      width={width}
-    />
-  );
-}
-
-function LegacyCutinBackdrop({
+export function CutinSkiaBackdrop({
   kind,
   durationMs,
   presentationKey,
@@ -316,7 +269,7 @@ function LegacyCutinBackdrop({
   preloadedVipImage,
   topInset,
   bottomInset,
-}: Omit<CutinSkiaBackdropProps, "sharedElapsedMs" | "sharedAnchorKey">) {
+}: CutinSkiaBackdropProps) {
   const spec = CUTIN_VISUAL_SPECS[kind];
   const elapsedMsShared = useSharedValue(0);
   const safeDuration = Math.max(1, durationMs);
@@ -353,6 +306,8 @@ function LegacyCutinBackdrop({
     [height, progress, reducedMotion, spec, width],
   );
 
+  if (width <= 0 || height <= 0) return null;
+
   if (spec.stageMode === "fullscreen_vip") {
     return (
       <FullscreenVipCutinCanvas
@@ -364,69 +319,6 @@ function LegacyCutinBackdrop({
     );
   }
   return <BloodDripCutinCanvas ctx={ctx} />;
-}
-
-export function CutinSkiaBackdrop({
-  kind,
-  durationMs,
-  presentationKey,
-  width,
-  height,
-  reducedMotion,
-  preloadedVipImage,
-  topInset,
-  bottomInset,
-  sharedElapsedMs,
-  placement,
-  sharedAnchorKey,
-}: CutinSkiaBackdropProps) {
-  const spec = CUTIN_VISUAL_SPECS[kind];
-  if (spec.stageMode !== "banner") {
-    return (
-      <LegacyCutinBackdrop
-        bottomInset={bottomInset}
-        durationMs={durationMs}
-        height={height}
-        kind={kind}
-        preloadedVipImage={preloadedVipImage}
-        presentationKey={presentationKey}
-        reducedMotion={reducedMotion}
-        topInset={topInset}
-        width={width}
-      />
-    );
-  }
-
-  const bannerKind: BannerCutinKind =
-    isChanceCutinKind(kind) || kind === "gray" || kind === "black" ? kind : "blue";
-  const safeDuration = Math.max(1, durationMs);
-
-  if (sharedElapsedMs !== undefined) {
-    return (
-      <BannerCutinCanvas
-        placement={placement}
-        anchorKeyShared={sharedAnchorKey}
-        durationMs={safeDuration}
-        elapsedMsShared={sharedElapsedMs}
-        height={height}
-        kind={bannerKind}
-        presentationKey={presentationKey}
-        reducedMotion={reducedMotion}
-        width={width}
-      />
-    );
-  }
-
-  return (
-    <LocalBannerCutinCanvas
-      durationMs={safeDuration}
-      height={height}
-      kind={bannerKind}
-      presentationKey={presentationKey}
-      reducedMotion={reducedMotion}
-      width={width}
-    />
-  );
 }
 
 const styles = StyleSheet.create({

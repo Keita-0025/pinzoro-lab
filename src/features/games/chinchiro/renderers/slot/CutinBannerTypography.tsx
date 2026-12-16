@@ -21,6 +21,7 @@ interface CutinBannerTypographyProps {
   readonly message: string;
   readonly spec: CutinVisualSpec;
   readonly durationMs: number;
+  readonly startOffsetMs: number;
   readonly presentationKey: number;
   readonly width: number;
   readonly elapsedMsShared: SharedValue<number>;
@@ -58,9 +59,11 @@ function readSyncedElapsedMs(
   elapsedMsShared: SharedValue<number>,
   anchorKeyShared: SharedValue<number>,
   presentationKey: number,
+  startOffsetMs: number,
 ): number {
   "worklet";
-  return anchorKeyShared.value === presentationKey ? elapsedMsShared.value : 0;
+  if (anchorKeyShared.value !== presentationKey) return 0;
+  return Math.max(0, elapsedMsShared.value - startOffsetMs);
 }
 
 function OutlinedMessageStack({
@@ -131,6 +134,7 @@ function ChanceSlashTypography({
   message,
   spec,
   durationMs,
+  startOffsetMs,
   presentationKey,
   width,
   elapsedMsShared,
@@ -142,7 +146,12 @@ function ChanceSlashTypography({
   const safeW = Math.max(1, width);
 
   const mainContainerStyle = useAnimatedStyle(() => {
-    const elapsedMs = readSyncedElapsedMs(elapsedMsShared, anchorKeyShared, presentationKey);
+    const elapsedMs = readSyncedElapsedMs(
+      elapsedMsShared,
+      anchorKeyShared,
+      presentationKey,
+      startOffsetMs,
+    );
     const frame = evaluateChanceSlashFrame(kind, elapsedMs, durationMs, reducedMotion, placement);
     return {
       opacity: frame.textAlpha,
@@ -168,10 +177,16 @@ function ChanceSlashTypography({
     presentationKey,
     reducedMotion,
     safeW,
+    startOffsetMs,
   ]);
 
   const ghostStyle = useAnimatedStyle(() => {
-    const elapsedMs = readSyncedElapsedMs(elapsedMsShared, anchorKeyShared, presentationKey);
+    const elapsedMs = readSyncedElapsedMs(
+      elapsedMsShared,
+      anchorKeyShared,
+      presentationKey,
+      startOffsetMs,
+    );
     const frame = evaluateChanceSlashFrame(kind, elapsedMs, durationMs, reducedMotion, placement);
     return {
       opacity: frame.textGhostAlpha,
@@ -188,6 +203,7 @@ function ChanceSlashTypography({
     kind,
     presentationKey,
     reducedMotion,
+    startOffsetMs,
   ]);
 
   return (
@@ -229,6 +245,7 @@ function DangerGrayTypography({
   message,
   spec,
   durationMs,
+  startOffsetMs,
   presentationKey,
   elapsedMsShared,
   anchorKeyShared,
@@ -238,7 +255,12 @@ function DangerGrayTypography({
   const baseStyle = buildBaseTextStyle(spec);
 
   const mainStyle = useAnimatedStyle(() => {
-    const elapsedMs = readSyncedElapsedMs(elapsedMsShared, anchorKeyShared, presentationKey);
+    const elapsedMs = readSyncedElapsedMs(
+      elapsedMsShared,
+      anchorKeyShared,
+      presentationKey,
+      startOffsetMs,
+    );
     const frame = evaluateDangerNoiseFrame("gray", elapsedMs, durationMs, reducedMotion);
     return {
       opacity: frame.textAlpha,
@@ -248,15 +270,20 @@ function DangerGrayTypography({
         { scale: frame.textScale },
       ],
     };
-  }, [anchorKeyShared, durationMs, elapsedMsShared, presentationKey, reducedMotion]);
+  }, [anchorKeyShared, durationMs, elapsedMsShared, presentationKey, reducedMotion, startOffsetMs]);
 
   const driftGhostStyle = useAnimatedStyle(() => {
-    const elapsedMs = readSyncedElapsedMs(elapsedMsShared, anchorKeyShared, presentationKey);
+    const elapsedMs = readSyncedElapsedMs(
+      elapsedMsShared,
+      anchorKeyShared,
+      presentationKey,
+      startOffsetMs,
+    );
     const frame = evaluateDangerNoiseFrame("gray", elapsedMs, durationMs, reducedMotion);
     return {
       transform: [{ translateX: frame.ghostDriftX }, { translateY: 1.5 }],
     };
-  }, [anchorKeyShared, durationMs, elapsedMsShared, presentationKey, reducedMotion]);
+  }, [anchorKeyShared, durationMs, elapsedMsShared, presentationKey, reducedMotion, startOffsetMs]);
 
   return (
     <Animated.View style={[styles.textFrame, mainStyle]}>
@@ -291,6 +318,7 @@ function DangerBlackTypography({
   message,
   spec,
   durationMs,
+  startOffsetMs,
   presentationKey,
   elapsedMsShared,
   anchorKeyShared,
@@ -300,7 +328,12 @@ function DangerBlackTypography({
   const baseStyle = buildBaseTextStyle(spec);
 
   const mainStyle = useAnimatedStyle(() => {
-    const elapsedMs = readSyncedElapsedMs(elapsedMsShared, anchorKeyShared, presentationKey);
+    const elapsedMs = readSyncedElapsedMs(
+      elapsedMsShared,
+      anchorKeyShared,
+      presentationKey,
+      startOffsetMs,
+    );
     const frame = evaluateDangerNoiseFrame("black", elapsedMs, durationMs, reducedMotion);
     return {
       opacity: frame.textAlpha,
@@ -310,10 +343,15 @@ function DangerBlackTypography({
         { scale: frame.textScale },
       ],
     };
-  }, [anchorKeyShared, durationMs, elapsedMsShared, presentationKey, reducedMotion]);
+  }, [anchorKeyShared, durationMs, elapsedMsShared, presentationKey, reducedMotion, startOffsetMs]);
 
   const redChromaticStyle = useAnimatedStyle(() => {
-    const elapsedMs = readSyncedElapsedMs(elapsedMsShared, anchorKeyShared, presentationKey);
+    const elapsedMs = readSyncedElapsedMs(
+      elapsedMsShared,
+      anchorKeyShared,
+      presentationKey,
+      startOffsetMs,
+    );
     const frame = evaluateDangerNoiseFrame("black", elapsedMs, durationMs, reducedMotion);
     return {
       transform: [
@@ -321,10 +359,15 @@ function DangerBlackTypography({
         { translateY: frame.sliceGlitchActive ? -1.5 : -0.6 },
       ],
     };
-  }, [anchorKeyShared, durationMs, elapsedMsShared, presentationKey, reducedMotion]);
+  }, [anchorKeyShared, durationMs, elapsedMsShared, presentationKey, reducedMotion, startOffsetMs]);
 
   const cyanChromaticStyle = useAnimatedStyle(() => {
-    const elapsedMs = readSyncedElapsedMs(elapsedMsShared, anchorKeyShared, presentationKey);
+    const elapsedMs = readSyncedElapsedMs(
+      elapsedMsShared,
+      anchorKeyShared,
+      presentationKey,
+      startOffsetMs,
+    );
     const frame = evaluateDangerNoiseFrame("black", elapsedMs, durationMs, reducedMotion);
     return {
       transform: [
@@ -332,16 +375,21 @@ function DangerBlackTypography({
         { translateY: frame.sliceGlitchActive ? 1.5 : 0.6 },
       ],
     };
-  }, [anchorKeyShared, durationMs, elapsedMsShared, presentationKey, reducedMotion]);
+  }, [anchorKeyShared, durationMs, elapsedMsShared, presentationKey, reducedMotion, startOffsetMs]);
 
   const sliceNoiseStyle = useAnimatedStyle(() => {
-    const elapsedMs = readSyncedElapsedMs(elapsedMsShared, anchorKeyShared, presentationKey);
+    const elapsedMs = readSyncedElapsedMs(
+      elapsedMsShared,
+      anchorKeyShared,
+      presentationKey,
+      startOffsetMs,
+    );
     const frame = evaluateDangerNoiseFrame("black", elapsedMs, durationMs, reducedMotion);
     return {
       opacity: frame.sliceGlitchActive ? 0.92 : 0,
       transform: [{ translateX: frame.stutterOffsetX * -0.9 }],
     };
-  }, [anchorKeyShared, durationMs, elapsedMsShared, presentationKey, reducedMotion]);
+  }, [anchorKeyShared, durationMs, elapsedMsShared, presentationKey, reducedMotion, startOffsetMs]);
 
   return (
     <Animated.View style={[styles.textFrame, mainStyle]}>
