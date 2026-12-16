@@ -280,45 +280,6 @@ export function resolveSecondaryBandStartX(
   return diagW * 0.55 - travel * (diagW + segLen);
 }
 
-export function evaluateChanceSlashFrame(
-  kind: ChanceCutinKind,
-  elapsedMs: number,
-  durationMs: number,
-  reducedMotion: boolean,
-  placement?: CutinBandPlacement | null,
-): ChanceSlashFrameState {
-  "worklet";
-  const safeDuration = resolveSafeDuration(durationMs);
-  const tMs = resolveClampedElapsed(elapsedMs, safeDuration);
-  const angleDeg = placement?.angleDeg ?? CHANCE_SLASH_TIMING.angleDeg;
-  const textAngleDeg = placement?.angleDeg ?? CHANCE_SLASH_TIMING.textAngleDeg;
-  const exitStartMs = Math.max(
-    CHANCE_SLASH_TIMING.entryDurationMs,
-    safeDuration - CHANCE_SLASH_TIMING.exitDurationMs,
-  );
-  const phase = resolveChancePhase(tMs, exitStartMs);
-
-  if (reducedMotion) {
-    return createReducedChanceFrame(
-      phase,
-      clamp01((safeDuration - tMs) / 120),
-      angleDeg,
-      textAngleDeg,
-    );
-  }
-
-  const exitWindowMs = Math.max(1, safeDuration - exitStartMs);
-  const exitT = tMs >= exitStartMs ? clamp01((tMs - exitStartMs) / exitWindowMs) : 0;
-  return evaluateStackedChanceSlashFrame(
-    kind,
-    tMs,
-    exitT,
-    angleDeg,
-    textAngleDeg,
-    placement?.enterFrom === "right" ? -1 : 1,
-    false,
-  );
-}
 export function evaluateStackedChanceSlashFrame(
   kind: ChanceCutinKind,
   localElapsedMs: number,
@@ -383,6 +344,46 @@ export function evaluateStackedChanceSlashFrame(
     textGhostAlpha: text.textGhostAlpha,
     textGhostOffsetX: text.textGhostOffsetX,
   };
+}
+
+export function evaluateChanceSlashFrame(
+  kind: ChanceCutinKind,
+  elapsedMs: number,
+  durationMs: number,
+  reducedMotion: boolean,
+  placement?: CutinBandPlacement | null,
+): ChanceSlashFrameState {
+  "worklet";
+  const safeDuration = resolveSafeDuration(durationMs);
+  const tMs = resolveClampedElapsed(elapsedMs, safeDuration);
+  const angleDeg = placement?.angleDeg ?? CHANCE_SLASH_TIMING.angleDeg;
+  const textAngleDeg = placement?.angleDeg ?? CHANCE_SLASH_TIMING.textAngleDeg;
+  const exitStartMs = Math.max(
+    CHANCE_SLASH_TIMING.entryDurationMs,
+    safeDuration - CHANCE_SLASH_TIMING.exitDurationMs,
+  );
+  const phase = resolveChancePhase(tMs, exitStartMs);
+
+  if (reducedMotion) {
+    return createReducedChanceFrame(
+      phase,
+      clamp01((safeDuration - tMs) / 120),
+      angleDeg,
+      textAngleDeg,
+    );
+  }
+
+  const exitWindowMs = Math.max(1, safeDuration - exitStartMs);
+  const exitT = tMs >= exitStartMs ? clamp01((tMs - exitStartMs) / exitWindowMs) : 0;
+  return evaluateStackedChanceSlashFrame(
+    kind,
+    tMs,
+    exitT,
+    angleDeg,
+    textAngleDeg,
+    placement?.enterFrom === "right" ? -1 : 1,
+    false,
+  );
 }
 
 export function evaluateShutterOffset(elapsedMs: number, reducedMotion: boolean) {
