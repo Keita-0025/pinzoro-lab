@@ -6,7 +6,13 @@ import { describe, expect, it } from "vitest";
 import { SILVER_PALETTE } from "@/components/casino/palette.data";
 import { createBetShow } from "@/domain/chips/betMotion";
 import { STAGE_TILT_RATIO } from "@/domain/chips/betMotion.data";
-import { normalizeDieFace } from "@/domain/games/chinchiro/reelClock";
+import { evaluateShutterOffset } from "@/domain/games/chinchiro/cutinMotion";
+import {
+  DEFAULT_SLOT_FRAME_DELTA_MS,
+  MAX_SLOT_FRAME_DELTA_MS,
+  normalizeDieFace,
+  SLOT_AMBIENT_WRAP_SEC,
+} from "@/domain/games/chinchiro/reelClock";
 import {
   DRUM_DIE_DROP_SHADOW_OFFSET_Y_PX,
   DRUM_DIE_SIZE_WIDTH_RATIO,
@@ -484,5 +490,83 @@ describe("worklet default parameter closure safety", () => {
     const stops = createMetalShader(0) as readonly string[];
     expect(stops.length).toBeGreaterThan(0);
     expect(stops).toContain(SILVER_PALETTE[0]);
+  });
+
+  it("cutinBannerStackModelとreelClockのworkletがUI隔離VMで例外なく有限値を返す", () => {
+    const { babel, parser } = loadBabelTools();
+
+    const bannerCodes = extractWorkletCodeStrings(
+      babel,
+      path.join(SRC_ROOT, "features/games/chinchiro/renderers/slot/cutinBannerStackModel.ts"),
+    );
+    const evaluateOcclusion = compileIsolatedWorkletByName(
+      parser,
+      bannerCodes,
+      "evaluateBannerTextOcclusionOpacity",
+      { evaluateShutterOffset },
+    );
+
+    const blackOpacity = evaluateOcclusion(
+      620,
+      { startAtMs: 540, kind: "black", targetYNorm: 0.5 },
+      false,
+    ) as number;
+    const grayOpacity = evaluateOcclusion(
+      760,
+      { startAtMs: 540, kind: "gray", targetYNorm: 0.5 },
+      false,
+    ) as number;
+    const supersededOpacity = evaluateOcclusion(
+      700,
+      { startAtMs: 540, kind: "superseded", targetYNorm: 0.5 },
+      false,
+    ) as number;
+    const reducedBlackOpacity = evaluateOcclusion(
+      0,
+      { startAtMs: 540, kind: "black", targetYNorm: 0.5 },
+      true,
+    ) as number;
+
+    expect(Number.isFinite(blackOpacity)).toBe(true);
+    expect(blackOpacity).toBeGreaterThanOrEqual(0);
+    expect(blackOpacity).toBeLessThanOrEqual(1);
+    expect(grayOpacity).toBeCloseTo(0.35);
+    expect(supersededOpacity).toBe(0);
+    expect(reducedBlackOpacity).toBe(0);
+    expect(evaluateOcclusion(0, null, false)).toBe(1);
+
+    const reelCodes = extractWorkletCodeStrings(
+      babel,
+      path.join(SRC_ROOT, "domain/games/chinchiro/reelClock.ts"),
+    );
+    const resolveSafeDelta = compileIsolatedWorkletByName(
+      parser,
+      reelCodes,
+      "resolveSafeFrameDeltaMs",
+      { DEFAULT_SLOT_FRAME_DELTA_MS, MAX_SLOT_FRAME_DELTA_MS },
+    );
+    const advanceClock = compileIsolatedWorkletByName(parser, reelCodes, "advanceSlotFrameClock", {
+      MAX_SLOT_FRAME_DELTA_MS,
+      SLOT_AMBIENT_WRAP_SEC,
+      resolveSafeFrameDeltaMs: resolveSafeDelta,
+    });
+
+    expect(resolveSafeDelta(Number.NaN, MAX_SLOT_FRAME_DELTA_MS)).toBe(DEFAULT_SLOT_FRAME_DELTA_MS);
+    expect(resolveSafeDelta(120, MAX_SLOT_FRAME_DELTA_MS)).toBe(MAX_SLOT_FRAME_DELTA_MS);
+
+    const stepped = advanceClock(1000, SLOT_AMBIENT_WRAP_SEC - 0.01, 50, false) as {
+      readonly clockMs: number;
+      readonly ambientSec: number;
+    };
+    expect(stepped.clockMs).toBe(1050);
+    expect(stepped.ambientSec).toBeGreaterThanOrEqual(0);
+    expect(stepped.ambientSec).toBeLessThan(SLOT_AMBIENT_WRAP_SEC);
+
+    const recovered = advanceClock(Number.NaN, Number.POSITIVE_INFINITY, Number.NaN, false) as {
+      readonly clockMs: number;
+      readonly ambientSec: number;
+    };
+    expect(Number.isFinite(recovered.clockMs)).toBe(true);
+    expect(Number.isFinite(recovered.ambientSec)).toBe(true);
   });
 });

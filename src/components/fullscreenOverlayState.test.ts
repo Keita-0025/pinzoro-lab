@@ -5,6 +5,7 @@ import {
   MIN_OVERLAY_AUTO_DISMISS_MS,
   removeFullscreenOverlayEntry,
   resolveSafeOverlayAutoDismissMs,
+  resolveVisibleFullscreenOverlayEntries,
   upsertFullscreenOverlayEntry,
 } from "@/components/fullscreenOverlayState";
 
@@ -14,11 +15,11 @@ describe("fullscreenOverlayState", () => {
 
     for (let i = 1; i <= 12; i += 1) {
       const id = `cutin-${i}`;
-      entries = upsertFullscreenOverlayEntry(entries, id, `v1-${i}`);
-      expect(entries).toEqual([{ id, node: `v1-${i}` }]);
+      entries = upsertFullscreenOverlayEntry(entries, id, `v1-${i}`, "/local/play");
+      expect(entries).toEqual([{ id, node: `v1-${i}`, scope: "/local/play" }]);
 
-      entries = upsertFullscreenOverlayEntry(entries, id, `v2-${i}`);
-      expect(entries).toEqual([{ id, node: `v2-${i}` }]);
+      entries = upsertFullscreenOverlayEntry(entries, id, `v2-${i}`, "/local/play");
+      expect(entries).toEqual([{ id, node: `v2-${i}`, scope: "/local/play" }]);
 
       entries = removeFullscreenOverlayEntry(entries, id);
       expect(entries).toEqual([]);
@@ -27,24 +28,43 @@ describe("fullscreenOverlayState", () => {
 
   it("複数オーバーレイの順序を維持し同一参照更新と未登録ID削除を冪等に扱う", () => {
     let entries: readonly FullscreenOverlayEntry<string>[] = [];
-    entries = upsertFullscreenOverlayEntry(entries, "a", "node-a");
-    entries = upsertFullscreenOverlayEntry(entries, "b", "node-b");
+    entries = upsertFullscreenOverlayEntry(entries, "a", "node-a", "/local/play");
+    entries = upsertFullscreenOverlayEntry(entries, "b", "node-b", "/local/play");
 
-    const sameRef = upsertFullscreenOverlayEntry(entries, "a", "node-a");
+    const sameRef = upsertFullscreenOverlayEntry(entries, "a", "node-a", "/local/play");
     expect(sameRef).toBe(entries);
 
-    const updated = upsertFullscreenOverlayEntry(entries, "a", "node-a2");
+    const updated = upsertFullscreenOverlayEntry(entries, "a", "node-a2", "/local/play");
     expect(updated).toEqual([
-      { id: "a", node: "node-a2" },
-      { id: "b", node: "node-b" },
+      { id: "a", node: "node-a2", scope: "/local/play" },
+      { id: "b", node: "node-b", scope: "/local/play" },
     ]);
 
     const missingRemoved = removeFullscreenOverlayEntry(updated, "missing");
     expect(missingRemoved).toBe(updated);
 
     const afterFirstRemoved = removeFullscreenOverlayEntry(updated, "a");
-    expect(afterFirstRemoved).toEqual([{ id: "b", node: "node-b" }]);
+    expect(afterFirstRemoved).toEqual([{ id: "b", node: "node-b", scope: "/local/play" }]);
     expect(removeFullscreenOverlayEntry(afterFirstRemoved, "b")).toEqual([]);
+  });
+
+  it("別画面へ遷移した際に背面画面のオーバーレイが前面画面の入力を遮断せずスコープも乗っ取らない", () => {
+    let entries: readonly FullscreenOverlayEntry<string>[] = [];
+    entries = upsertFullscreenOverlayEntry(entries, "slot-cutin", "cutin-v1", "/local/play");
+
+    expect(resolveVisibleFullscreenOverlayEntries(entries, "/local/play")).toHaveLength(1);
+    expect(resolveVisibleFullscreenOverlayEntries(entries, "/auth/callback")).toEqual([]);
+    expect(resolveVisibleFullscreenOverlayEntries(entries, "/profile")).toEqual([]);
+
+    entries = upsertFullscreenOverlayEntry(entries, "slot-cutin", "cutin-v2", "/auth/callback");
+    expect(entries[0]?.scope).toBe("/local/play");
+    expect(resolveVisibleFullscreenOverlayEntries(entries, "/auth/callback")).toEqual([]);
+    expect(resolveVisibleFullscreenOverlayEntries(entries, "/local/play")).toEqual([
+      { id: "slot-cutin", node: "cutin-v2", scope: "/local/play" },
+    ]);
+
+    entries = removeFullscreenOverlayEntry(entries, "slot-cutin");
+    expect(entries).toEqual([]);
   });
 
   it("非有限値や32bit上限超過のdurationMsを安全なnullへ変換し通常値はクランプする", () => {

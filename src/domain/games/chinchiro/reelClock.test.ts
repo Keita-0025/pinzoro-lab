@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  advanceSlotFrameClock,
   createReelMotion,
+  DEFAULT_SLOT_FRAME_DELTA_MS,
+  MAX_SLOT_FRAME_DELTA_MS,
   normalizeDieFace,
   rebaseReelMotion,
+  resolveSafeFrameDeltaMs,
+  SLOT_AMBIENT_WRAP_SEC,
   sampleReelFaceAt,
 } from "@/domain/games/chinchiro/reelClock";
 
@@ -15,6 +20,8 @@ describe("reelClock", () => {
     expect(normalizeDieFace(-6)).toBe(1);
     expect(normalizeDieFace(-7)).toBe(6);
     expect(normalizeDieFace(14)).toBe(3);
+    expect(normalizeDieFace(Number.NaN)).toBe(1);
+    expect(normalizeDieFace(Number.POSITIVE_INFINITY)).toBe(1);
   });
 
   it("中央・+0.49コマ・+0.50コマ境界・6→1ラップ・負の経過時間クランプを正確に算出する", () => {
@@ -90,5 +97,41 @@ describe("reelClock", () => {
       expect(oneStepLater.face).toBe(before.nextFace);
       expect(oneStepLater.centeredOffset).toBeCloseTo(before.centeredOffset, 10);
     }
+  });
+
+  it("advanceSlotFrameClock は非有限delta・NaN汚染から復旧しambientSecを長時間ラップする", () => {
+    expect(resolveSafeFrameDeltaMs(null, MAX_SLOT_FRAME_DELTA_MS)).toBe(
+      DEFAULT_SLOT_FRAME_DELTA_MS,
+    );
+    expect(resolveSafeFrameDeltaMs(undefined, MAX_SLOT_FRAME_DELTA_MS)).toBe(
+      DEFAULT_SLOT_FRAME_DELTA_MS,
+    );
+    expect(resolveSafeFrameDeltaMs(Number.NaN, MAX_SLOT_FRAME_DELTA_MS)).toBe(
+      DEFAULT_SLOT_FRAME_DELTA_MS,
+    );
+    expect(resolveSafeFrameDeltaMs(Number.POSITIVE_INFINITY, MAX_SLOT_FRAME_DELTA_MS)).toBe(
+      DEFAULT_SLOT_FRAME_DELTA_MS,
+    );
+    expect(resolveSafeFrameDeltaMs(-20, MAX_SLOT_FRAME_DELTA_MS)).toBe(0);
+    expect(resolveSafeFrameDeltaMs(250, MAX_SLOT_FRAME_DELTA_MS)).toBe(MAX_SLOT_FRAME_DELTA_MS);
+
+    const recovered = advanceSlotFrameClock(
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NaN,
+      false,
+    );
+    expect(Number.isFinite(recovered.clockMs)).toBe(true);
+    expect(Number.isFinite(recovered.ambientSec)).toBe(true);
+    expect(recovered.clockMs).toBeCloseTo(DEFAULT_SLOT_FRAME_DELTA_MS, 5);
+
+    const wrapped = advanceSlotFrameClock(1000, SLOT_AMBIENT_WRAP_SEC - 0.01, 50, false);
+    expect(wrapped.ambientSec).toBeGreaterThanOrEqual(0);
+    expect(wrapped.ambientSec).toBeLessThan(SLOT_AMBIENT_WRAP_SEC);
+    expect(wrapped.ambientSec).toBeCloseTo(0.04, 5);
+
+    const reduced = advanceSlotFrameClock(1000, 12.5, 50, true);
+    expect(reduced.clockMs).toBe(1050);
+    expect(reduced.ambientSec).toBe(12.5);
   });
 });
