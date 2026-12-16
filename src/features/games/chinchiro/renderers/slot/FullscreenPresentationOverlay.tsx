@@ -28,6 +28,72 @@ interface FullscreenPresentationOverlayProps {
   readonly children: ReactNode;
 }
 
+interface OverlayAnimatedSurfaceProps {
+  readonly presentationKey: number;
+  readonly fadeInMs: number;
+  readonly skipFadeIn: boolean;
+  readonly effectiveAllowSkip: boolean;
+  readonly accessibilityLabel: string;
+  readonly hasOnAdvance: boolean;
+  readonly onSkipRequest: () => void;
+  readonly children: ReactNode;
+}
+
+function OverlayAnimatedSurface({
+  presentationKey,
+  fadeInMs,
+  skipFadeIn,
+  effectiveAllowSkip,
+  accessibilityLabel,
+  hasOnAdvance,
+  onSkipRequest,
+  children,
+}: OverlayAnimatedSurfaceProps) {
+  const opacityShared = useSharedValue(skipFadeIn ? 1 : 0);
+
+  useLayoutEffect(() => {
+    void presentationKey;
+    cancelAnimation(opacityShared);
+    opacityShared.value = skipFadeIn ? 1 : 0;
+    if (!skipFadeIn) {
+      opacityShared.value = withTiming(1, { duration: fadeInMs });
+    }
+
+    return () => {
+      cancelAnimation(opacityShared);
+    };
+  }, [fadeInMs, opacityShared, presentationKey, skipFadeIn]);
+
+  const containerStyle = useAnimatedStyle(() => ({
+    opacity: opacityShared.value,
+  }));
+
+  return (
+    <Animated.View style={[StyleSheet.absoluteFill, containerStyle]}>
+      {effectiveAllowSkip ? (
+        <Pressable
+          accessibilityHint={hasOnAdvance ? undefined : "タップすると演出をスキップします"}
+          accessibilityLabel={accessibilityLabel}
+          accessibilityRole="button"
+          onPress={onSkipRequest}
+          style={styles.content}
+        >
+          {children}
+        </Pressable>
+      ) : (
+        <View
+          accessibilityLabel={accessibilityLabel}
+          accessibilityLiveRegion="polite"
+          accessible
+          style={styles.content}
+        >
+          {children}
+        </View>
+      )}
+    </Animated.View>
+  );
+}
+
 export function FullscreenPresentationOverlay({
   visible,
   mode,
@@ -50,7 +116,6 @@ export function FullscreenPresentationOverlay({
   const dismissedRef = useRef(false);
   const onDismissRef = useRef(onDismiss);
   const onAdvanceRef = useRef(onAdvance);
-  const opacityShared = useSharedValue(visible && skipFadeIn ? 1 : 0);
 
   useLayoutEffect(() => {
     onDismissRef.current = onDismiss;
@@ -65,24 +130,13 @@ export function FullscreenPresentationOverlay({
 
   useLayoutEffect(() => {
     void presentationKey;
-    cancelAnimation(opacityShared);
     dismissedRef.current = false;
     if (!visible) {
       guardElapsedRef.current = false;
-      opacityShared.value = 0;
       return;
     }
-
     guardElapsedRef.current = inputGuardMs <= 0;
-    opacityShared.value = skipFadeIn ? 1 : 0;
-    if (!skipFadeIn) {
-      opacityShared.value = withTiming(1, { duration: fadeInMs });
-    }
-
-    return () => {
-      cancelAnimation(opacityShared);
-    };
-  }, [fadeInMs, inputGuardMs, opacityShared, presentationKey, skipFadeIn, visible]);
+  }, [inputGuardMs, presentationKey, visible]);
 
   useEffect(() => {
     void presentationKey;
@@ -136,55 +190,52 @@ export function FullscreenPresentationOverlay({
     };
   }, [effectiveAllowSkip, handleSkipRequest, visible]);
 
-  const containerStyle = useAnimatedStyle(() => ({
-    opacity: opacityShared.value,
-  }));
+  const handlePortalError = useCallback(
+    (_error: Error) => {
+      finishOnce();
+    },
+    [finishOnce],
+  );
 
   // iOS Fabric でネイティブ Modal を連続開閉すると UIViewController 競合で画面が黒く固着するためルートポータルで描画する
   const overlayNode = useMemo(() => {
     if (!visible) return null;
     return (
-      <Animated.View style={[StyleSheet.absoluteFill, containerStyle]}>
-        {effectiveAllowSkip ? (
-          <Pressable
-            accessibilityHint={onAdvance ? undefined : "タップすると演出をスキップします"}
-            accessibilityLabel={accessibilityLabel}
-            accessibilityRole="button"
-            onPress={handleSkipRequest}
-            style={styles.content}
-          >
-            {children}
-          </Pressable>
-        ) : (
-          <View
-            accessibilityLabel={accessibilityLabel}
-            accessibilityLiveRegion="polite"
-            accessible
-            style={styles.content}
-          >
-            {children}
-          </View>
-        )}
-      </Animated.View>
+      <OverlayAnimatedSurface
+        accessibilityLabel={accessibilityLabel}
+        effectiveAllowSkip={effectiveAllowSkip}
+        fadeInMs={fadeInMs}
+        hasOnAdvance={onAdvance !== undefined}
+        onSkipRequest={handleSkipRequest}
+        presentationKey={presentationKey}
+        skipFadeIn={skipFadeIn}
+      >
+        {children}
+      </OverlayAnimatedSurface>
     );
   }, [
     accessibilityLabel,
     children,
-    containerStyle,
     effectiveAllowSkip,
+    fadeInMs,
     handleSkipRequest,
     onAdvance,
+    presentationKey,
+    skipFadeIn,
     visible,
   ]);
 
   useLayoutEffect(() => {
     if (!portal) return;
-    if (!visible || overlayNode === null) {
+    if (!visible || overlayNode === null || dismissedRef.current) {
       portal.unmount(portalId);
       return;
     }
-    portal.mount(portalId, overlayNode);
-  }, [overlayNode, portal, portalId, visible]);
+    portal.mount(portalId, overlayNode, {
+      label: accessibilityLabel,
+      onError: handlePortalError,
+    });
+  }, [accessibilityLabel, handlePortalError, overlayNode, portal, portalId, visible]);
 
   useLayoutEffect(() => {
     if (!portal) return;

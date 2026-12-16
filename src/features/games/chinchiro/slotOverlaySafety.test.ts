@@ -11,6 +11,9 @@ import {
   type BannerStackStepInput,
   buildBannerStackPlan,
   evaluateBannerTextOcclusionOpacity,
+  MAX_BANNER_STACK_FAILSAFE_MS,
+  MIN_BANNER_STACK_FAILSAFE_MS,
+  resolveBannerStackFailsafeMs,
 } from "@/features/games/chinchiro/renderers/slot/cutinBannerStackModel";
 import { dismissCutinById } from "@/features/games/chinchiro/renderers/slot/slotPresentationQueue";
 
@@ -223,5 +226,43 @@ describe("slot fullscreen overlay blackout regression guard", () => {
     );
     expect(doubleInterrupt[0]?.occlusion?.startAtMs).toBe(270);
     expect(doubleInterrupt[2]?.occlusion?.startAtMs).toBe(810);
+  });
+
+  it("resolveBannerStackFailsafeMsは通常操作を妨げず永久待機を防ぐ安全な最大寿命を返す", () => {
+    expect(resolveBannerStackFailsafeMs(1, 1120)).toBe(MIN_BANNER_STACK_FAILSAFE_MS);
+    expect(resolveBannerStackFailsafeMs(2, 1120)).toBe(MIN_BANNER_STACK_FAILSAFE_MS);
+    expect(resolveBannerStackFailsafeMs(3, 1220)).toBe(19_220);
+    expect(resolveBannerStackFailsafeMs(5, 1220)).toBe(31_220);
+    expect(resolveBannerStackFailsafeMs(20, 5000)).toBe(MAX_BANNER_STACK_FAILSAFE_MS);
+    expect(resolveBannerStackFailsafeMs(Number.NaN, Number.NaN)).toBe(MIN_BANNER_STACK_FAILSAFE_MS);
+    expect(resolveBannerStackFailsafeMs(-3, -100)).toBe(MIN_BANNER_STACK_FAILSAFE_MS);
+  });
+
+  it("ルート・オーバーレイ・演出レイヤーにErrorBoundaryとバナー最大寿命フェイルセーフが組み込まれている", () => {
+    const layoutSource = readSource("src/app/_layout.tsx");
+    expect(layoutSource).toContain("<RootErrorBoundary>");
+
+    const hostSource = readSource("src/components/FullscreenOverlayHost.tsx");
+    expect(hostSource).toContain("OverlayEntryErrorBoundary");
+    expect(hostSource).toContain("appLogger.error");
+    expect(hostSource).toContain("this.props.onUnmount(this.props.entryId)");
+
+    const overlaySource = readSource(
+      "src/features/games/chinchiro/renderers/slot/FullscreenPresentationOverlay.tsx",
+    );
+    expect(overlaySource).toContain("function OverlayAnimatedSurface");
+    expect(overlaySource).toContain("onError: handlePortalError");
+
+    const cutinSource = readSource(
+      "src/features/games/chinchiro/renderers/slot/CutinPresentationLayer.tsx",
+    );
+    expect(cutinSource).toContain("<PresentationErrorBoundary");
+    expect(cutinSource).toContain("durationMs={failsafeDurationMs}");
+    expect(cutinSource).not.toContain("durationMs={null}");
+
+    const freezeSource = readSource(
+      "src/features/games/chinchiro/renderers/slot/FreezePresentationLayer.tsx",
+    );
+    expect(freezeSource).toContain("<PresentationErrorBoundary");
   });
 });

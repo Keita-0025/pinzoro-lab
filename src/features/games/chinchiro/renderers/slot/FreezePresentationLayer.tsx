@@ -7,6 +7,7 @@ import type { DiceRoll } from "@/domain/games/chinchiro/rules";
 import type { FreezeDrawRect } from "@/features/games/chinchiro/renderers/slot/drawFreezeSignatureSkia";
 import { FreezeSkiaCanvas } from "@/features/games/chinchiro/renderers/slot/FreezeSkiaCanvas";
 import { FullscreenPresentationOverlay } from "@/features/games/chinchiro/renderers/slot/FullscreenPresentationOverlay";
+import { PresentationErrorBoundary } from "@/features/games/chinchiro/renderers/slot/PresentationErrorBoundary";
 import { playFreezeHaptic } from "@/infrastructure/device/haptics";
 
 const FREEZE_HIP_ASSET = require("../../../../../../assets/start-screen-hip.png");
@@ -67,32 +68,39 @@ export function FreezePresentationLayer({
   const height = stageSize?.h ?? windowHeight;
 
   return (
-    <FullscreenPresentationOverlay
-      accessibilityLabel="プレミアムフリーズ演出"
-      allowSkip={false}
-      durationMs={freeze.durationMs}
-      fadeInMs={0}
-      inputGuardMs={0}
-      mode="freeze"
-      onDismiss={handleDismiss}
-      presentationKey={freeze.id}
-      visible
+    <PresentationErrorBoundary
+      onRecover={handleDismiss}
+      presentationId={freeze.id}
+      presentationKind={freeze.pattern}
+      presentationType="freeze"
     >
-      <View onLayout={handleStageLayout} style={styles.stage}>
-        <FreezeSkiaCanvas
-          durationMs={freeze.durationMs}
-          height={height}
-          hipImage={hipImage}
-          pattern={freeze.pattern}
-          presentationKey={freeze.id}
-          reducedMotion={reducedMotion}
-          snapshotImage={snapshotImage}
-          stageBounds={stageBounds}
-          startedAtMs={freeze.startedAtMs}
-          width={width}
-        />
-      </View>
-    </FullscreenPresentationOverlay>
+      <FullscreenPresentationOverlay
+        accessibilityLabel="プレミアムフリーズ演出"
+        allowSkip={false}
+        durationMs={freeze.durationMs}
+        fadeInMs={0}
+        inputGuardMs={0}
+        mode="freeze"
+        onDismiss={handleDismiss}
+        presentationKey={freeze.id}
+        visible
+      >
+        <View onLayout={handleStageLayout} style={styles.stage}>
+          <FreezeSkiaCanvas
+            durationMs={freeze.durationMs}
+            height={height}
+            hipImage={hipImage}
+            pattern={freeze.pattern}
+            presentationKey={freeze.id}
+            reducedMotion={reducedMotion}
+            snapshotImage={snapshotImage}
+            stageBounds={stageBounds}
+            startedAtMs={freeze.startedAtMs}
+            width={width}
+          />
+        </View>
+      </FullscreenPresentationOverlay>
+    </PresentationErrorBoundary>
   );
 }
 

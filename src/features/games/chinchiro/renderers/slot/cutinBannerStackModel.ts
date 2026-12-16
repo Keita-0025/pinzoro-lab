@@ -34,8 +34,19 @@ export interface BannerStackLayerPlan {
   readonly occlusion: BannerTextOcclusionSpec | null;
 }
 
+export const MIN_BANNER_STACK_FAILSAFE_MS = 15_000;
+const BANNER_STACK_STEP_FAILSAFE_MS = 6_000;
+export const MAX_BANNER_STACK_FAILSAFE_MS = 45_000;
+
 export function isBannerCutinKind(kind: CutinKind): kind is BannerCutinKind {
   return isChanceCutinKind(kind) || isDangerBannerCutinKind(kind);
+}
+
+export function resolveBannerStackFailsafeMs(stepCount: number, holdDurationMs: number): number {
+  const safeSteps = Number.isFinite(stepCount) ? Math.max(1, Math.floor(stepCount)) : 1;
+  const safeHold = Number.isFinite(holdDurationMs) ? Math.max(0, Math.round(holdDurationMs)) : 0;
+  const computed = safeSteps * BANNER_STACK_STEP_FAILSAFE_MS + safeHold;
+  return Math.min(MAX_BANNER_STACK_FAILSAFE_MS, Math.max(MIN_BANNER_STACK_FAILSAFE_MS, computed));
 }
 
 function resolveTextOcclusion(

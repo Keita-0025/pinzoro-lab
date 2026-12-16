@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatRuntimeErrorSummary } from "@/components/errorBoundaryModel";
 import {
   type FullscreenOverlayEntry,
   MAX_OVERLAY_AUTO_DISMISS_MS,
@@ -27,15 +28,25 @@ describe("fullscreenOverlayState", () => {
 
   it("複数オーバーレイの順序を維持し同一参照更新と未登録ID削除を冪等に扱う", () => {
     let entries: readonly FullscreenOverlayEntry<string>[] = [];
-    entries = upsertFullscreenOverlayEntry(entries, "a", "node-a");
+    const onErrorA = () => undefined;
+    entries = upsertFullscreenOverlayEntry(entries, "a", "node-a", {
+      label: "カットイン演出",
+      onError: onErrorA,
+    });
     entries = upsertFullscreenOverlayEntry(entries, "b", "node-b");
 
-    const sameRef = upsertFullscreenOverlayEntry(entries, "a", "node-a");
+    const sameRef = upsertFullscreenOverlayEntry(entries, "a", "node-a", {
+      label: "カットイン演出",
+      onError: onErrorA,
+    });
     expect(sameRef).toBe(entries);
 
-    const updated = upsertFullscreenOverlayEntry(entries, "a", "node-a2");
+    const updated = upsertFullscreenOverlayEntry(entries, "a", "node-a2", {
+      label: "カットイン演出2",
+      onError: onErrorA,
+    });
     expect(updated).toEqual([
-      { id: "a", node: "node-a2" },
+      { id: "a", node: "node-a2", label: "カットイン演出2", onError: onErrorA },
       { id: "b", node: "node-b" },
     ]);
 
@@ -61,5 +72,19 @@ describe("fullscreenOverlayState", () => {
     expect(resolveSafeOverlayAutoDismissMs(MAX_OVERLAY_AUTO_DISMISS_MS)).toBe(
       MAX_OVERLAY_AUTO_DISMISS_MS,
     );
+  });
+
+  it("formatRuntimeErrorSummaryはエラー詳細を安全な短い要約へ整形する", () => {
+    expect(formatRuntimeErrorSummary(new TypeError("fn is not a function"))).toBe(
+      "TypeError: fn is not a function",
+    );
+    expect(formatRuntimeErrorSummary("  行1\n  行2  ")).toBe("行1 行2");
+    expect(formatRuntimeErrorSummary(new Error("   "))).toBe("Error:");
+    expect(formatRuntimeErrorSummary(null)).toBe("予期しない表示エラーが発生しました");
+
+    const longMessage = "x".repeat(220);
+    const formatted = formatRuntimeErrorSummary(longMessage);
+    expect(formatted.length).toBe(160);
+    expect(formatted.endsWith("…")).toBe(true);
   });
 });
