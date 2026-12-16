@@ -53,8 +53,8 @@ export interface FreezeOrchestratorHandle {
   readonly stageBounds: FreezeDrawRect | null;
   readonly isAuraActive: boolean;
   readonly stopPulses: readonly [number, number, number];
-  readonly startFreezeSequence: (cue: FreezeCue) => void;
-  readonly dismissActiveFreeze: () => void;
+  readonly startFreezeSequence: (cue: FreezeCue) => boolean;
+  readonly dismissActiveFreeze: (freezeId?: number) => void;
   readonly scheduleCompletionCooldown: () => void;
   readonly cancelFreeze: () => void;
 }
@@ -157,6 +157,7 @@ export function useFreezeOrchestrator({
   const mountedRef = useRef(true);
   const runIdRef = useRef(0);
   const freezeSeqRef = useRef(0);
+  const activeFreezeIdRef = useRef<number | null>(null);
   const cooldownScheduledRef = useRef(false);
   const isCompletionCooldownRef = useRef(false);
   const scheduleRef = useRef<FreezeAutoStopSchedule | null>(null);
@@ -192,6 +193,7 @@ export function useFreezeOrchestrator({
     runIdRef.current += 1;
     clearManagedResources();
     scheduleRef.current = null;
+    activeFreezeIdRef.current = null;
     cooldownScheduledRef.current = true;
     isCompletionCooldownRef.current = false;
     setIsInputLocked(false);
@@ -264,6 +266,7 @@ export function useFreezeOrchestrator({
       const isReduced = latestRef.current.reducedMotion;
       const startedAtMs = Date.now();
       freezeSeqRef.current += 1;
+      activeFreezeIdRef.current = freezeSeqRef.current;
       setSnapshotImage(captured.image);
       setStageBounds(captured.bounds);
       setActiveFreeze({
@@ -313,8 +316,8 @@ export function useFreezeOrchestrator({
   );
 
   const startFreezeSequence = useCallback(
-    (cue: FreezeCue) => {
-      if (latestRef.current.disabled) return;
+    (cue: FreezeCue): boolean => {
+      if (latestRef.current.disabled) return false;
       clearManagedResources();
       runIdRef.current += 1;
       const runId = runIdRef.current;
@@ -323,6 +326,7 @@ export function useFreezeOrchestrator({
       const silentDelayMs = resolveEffectiveSilentDelayMs(cue.silentDelayMs, isReduced);
 
       scheduleRef.current = schedule;
+      activeFreezeIdRef.current = null;
       cooldownScheduledRef.current = false;
       isCompletionCooldownRef.current = false;
       setIsInputLocked(true);
@@ -345,11 +349,16 @@ export function useFreezeOrchestrator({
 
       if (silentDelayMs <= 0) launch();
       else scheduleTimer(silentDelayMs, launch);
+      return true;
     },
     [beginFreezeOverlay, clearManagedResources, scheduleTimer, stageViewRef],
   );
 
-  const dismissActiveFreeze = useCallback(() => {
+  const dismissActiveFreeze = useCallback((freezeId?: number) => {
+    if (freezeId !== undefined && activeFreezeIdRef.current !== freezeId) {
+      return;
+    }
+    activeFreezeIdRef.current = null;
     setActiveFreeze(null);
     setSnapshotImage(null);
     setStageBounds(null);
@@ -367,6 +376,7 @@ export function useFreezeOrchestrator({
       }
       isCompletionCooldownRef.current = false;
       scheduleRef.current = null;
+      activeFreezeIdRef.current = null;
       setIsInputLocked(false);
       setIsAuraActive(false);
       setActiveFreeze(null);

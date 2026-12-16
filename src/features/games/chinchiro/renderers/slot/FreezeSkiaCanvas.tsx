@@ -162,6 +162,8 @@ export function FreezeSkiaCanvas({
     stageBounds,
   ]);
 
+  if (width <= 0 || height <= 0) return null;
+
   return (
     <Canvas pointerEvents="none" style={styles.canvas}>
       <Picture picture={picture} />
