@@ -42,6 +42,19 @@ describe("fullscreenOverlayState", () => {
     });
     expect(sameRef).toBe(entries);
 
+    const optionsOnlyUpdated = upsertFullscreenOverlayEntry(entries, "a", "node-a", "/local/play", {
+      label: "カットイン演出(更新)",
+      onError: onErrorA,
+    });
+    expect(optionsOnlyUpdated).not.toBe(entries);
+    expect(optionsOnlyUpdated[0]).toEqual({
+      id: "a",
+      node: "node-a",
+      scope: "/local/play",
+      label: "カットイン演出(更新)",
+      onError: onErrorA,
+    });
+
     const updated = upsertFullscreenOverlayEntry(entries, "a", "node-a2", "/local/play", {
       label: "カットイン演出2",
       onError: onErrorA,
@@ -67,17 +80,30 @@ describe("fullscreenOverlayState", () => {
 
   it("別画面へ遷移した際に背面画面のオーバーレイが前面画面の入力を遮断せずスコープも乗っ取らない", () => {
     let entries: readonly FullscreenOverlayEntry<string>[] = [];
-    entries = upsertFullscreenOverlayEntry(entries, "slot-cutin", "cutin-v1", "/local/play");
+    const onError = () => undefined;
+    entries = upsertFullscreenOverlayEntry(entries, "slot-cutin", "cutin-v1", "/local/play", {
+      label: "カットイン",
+      onError,
+    });
 
     expect(resolveVisibleFullscreenOverlayEntries(entries, "/local/play")).toHaveLength(1);
     expect(resolveVisibleFullscreenOverlayEntries(entries, "/auth/callback")).toEqual([]);
     expect(resolveVisibleFullscreenOverlayEntries(entries, "/profile")).toEqual([]);
 
-    entries = upsertFullscreenOverlayEntry(entries, "slot-cutin", "cutin-v2", "/auth/callback");
+    entries = upsertFullscreenOverlayEntry(entries, "slot-cutin", "cutin-v2", "/auth/callback", {
+      label: "カットイン更新",
+      onError,
+    });
     expect(entries[0]?.scope).toBe("/local/play");
     expect(resolveVisibleFullscreenOverlayEntries(entries, "/auth/callback")).toEqual([]);
     expect(resolveVisibleFullscreenOverlayEntries(entries, "/local/play")).toEqual([
-      { id: "slot-cutin", node: "cutin-v2", scope: "/local/play" },
+      {
+        id: "slot-cutin",
+        node: "cutin-v2",
+        scope: "/local/play",
+        label: "カットイン更新",
+        onError,
+      },
     ]);
 
     entries = removeFullscreenOverlayEntry(entries, "slot-cutin");
