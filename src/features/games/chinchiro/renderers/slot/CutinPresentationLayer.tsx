@@ -266,6 +266,12 @@ function BannerTypographyOverlay({
   );
 }
 
+function clampFiniteElapsed(rawValue: number, maxDuration: number, fallback: number): number {
+  "worklet";
+  if (!Number.isFinite(rawValue)) return fallback;
+  return Math.min(maxDuration, Math.max(0, rawValue));
+}
+
 function BannerStack({
   cutin,
   onDismiss,
@@ -308,23 +314,26 @@ function BannerStack({
   const handleFrame = useCallback(
     (frameInfo: FrameInfo) => {
       "worklet";
+      if (!Number.isFinite(frameInfo.timestamp)) return;
+      const shouldFreezeReduced = (elapsed: number) =>
+        reducedMotion && elapsed < safeMaxDuration - 160;
       if (anchorKeyShared.value !== cutin.id || anchorTimestampShared.value < 0) {
-        const initialElapsed = Math.min(safeMaxDuration, Math.max(0, Date.now() - started));
+        const initialElapsed = clampFiniteElapsed(Date.now() - started, safeMaxDuration, 0);
         anchorTimestampShared.value = frameInfo.timestamp;
         anchorElapsedShared.value = initialElapsed;
-        stackElapsedMsShared.value =
-          reducedMotion && initialElapsed < safeMaxDuration - 160 ? 0 : initialElapsed;
+        stackElapsedMsShared.value = shouldFreezeReduced(initialElapsed) ? 0 : initialElapsed;
         anchorKeyShared.value = cutin.id;
         return;
       }
-      const nextElapsed = Math.min(
-        safeMaxDuration,
+      const nextElapsed = clampFiniteElapsed(
         anchorElapsedShared.value + Math.max(0, frameInfo.timestamp - anchorTimestampShared.value),
+        safeMaxDuration,
+        safeMaxDuration,
       );
-      if (reducedMotion && nextElapsed < safeMaxDuration - 160) {
-        return;
+      if (shouldFreezeReduced(nextElapsed)) return;
+      if (stackElapsedMsShared.value !== nextElapsed) {
+        stackElapsedMsShared.value = nextElapsed;
       }
-      stackElapsedMsShared.value = nextElapsed;
     },
     [
       anchorElapsedShared,
@@ -338,7 +347,13 @@ function BannerStack({
     ],
   );
 
-  useFrameCallback(handleFrame);
+  const frameCallback = useFrameCallback(handleFrame, false);
+  useEffect(() => {
+    frameCallback.setActive(true);
+    return () => {
+      frameCallback.setActive(false);
+    };
+  }, [frameCallback]);
 
   useEffect(() => {
     return latest ? playCutinHaptic(latest.kind) : undefined;

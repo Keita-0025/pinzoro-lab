@@ -236,13 +236,24 @@ function FreezeRespinAuraCanvas(props: Omit<FreezeRespinAuraOverlayProps, "activ
   const handleFrame = useCallback(
     (frameInfo: FrameInfo) => {
       "worklet";
-      const raw = frameInfo.timeSincePreviousFrame ?? 16.67;
-      clockMsShared.value += Math.min(MAX_FRAME_DELTA_MS, Math.max(0, raw));
+      const raw = frameInfo.timeSincePreviousFrame;
+      const safeDelta =
+        raw === null || raw === undefined || !Number.isFinite(raw)
+          ? 16.67
+          : Math.min(MAX_FRAME_DELTA_MS, Math.max(0, raw));
+      const base = Number.isFinite(clockMsShared.value) ? clockMsShared.value : 0;
+      clockMsShared.value = base + safeDelta;
     },
     [clockMsShared],
   );
 
-  useFrameCallback(handleFrame);
+  const frameCallback = useFrameCallback(handleFrame, false);
+  useEffect(() => {
+    frameCallback.setActive(true);
+    return () => {
+      frameCallback.setActive(false);
+    };
+  }, [frameCallback]);
 
   const picture = useDerivedValue(() => {
     const clockMs = clockMsShared.value;

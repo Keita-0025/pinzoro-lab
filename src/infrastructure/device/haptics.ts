@@ -107,11 +107,15 @@ const FREEZE_HAPTIC_PATTERNS: Readonly<Record<FreezePattern, readonly HapticStep
 const FREEZE_REDUCED_HAPTIC_STEPS: readonly HapticStep[] = [{ delayMs: 0, action: IMPACT_MEDIUM }];
 
 function triggerHapticAction(action: HapticAction): void {
-  if (action.kind === "impact") {
-    void Haptics.impactAsync(action.style).catch(() => undefined);
+  try {
+    if (action.kind === "impact") {
+      void Promise.resolve(Haptics.impactAsync(action.style)).catch(() => undefined);
+      return;
+    }
+    void Promise.resolve(Haptics.notificationAsync(action.type)).catch(() => undefined);
+  } catch {
     return;
   }
-  void Haptics.notificationAsync(action.type).catch(() => undefined);
 }
 
 export function playStartScreenTeaseHaptic(): void {
@@ -120,10 +124,14 @@ export function playStartScreenTeaseHaptic(): void {
 
 export function playStartScreenHipJiggleHaptic(): () => void {
   triggerHapticAction(IMPACT_HEAVY);
+  let cleared = false;
   const timerId = setTimeout(() => {
+    if (cleared) return;
     triggerHapticAction(IMPACT_MEDIUM);
   }, 115);
   return () => {
+    if (cleared) return;
+    cleared = true;
     clearTimeout(timerId);
   };
 }
@@ -132,13 +140,14 @@ function scheduleHapticSteps(steps: readonly HapticStep[], onComplete?: () => vo
   const timerIds: ReturnType<typeof setTimeout>[] = [];
   let maxDelay = 0;
   for (const step of steps) {
-    if (step.delayMs <= 0) {
+    const safeDelay = Number.isFinite(step.delayMs) ? Math.max(0, step.delayMs) : 0;
+    if (safeDelay <= 0) {
       triggerHapticAction(step.action);
     } else {
-      maxDelay = Math.max(maxDelay, step.delayMs);
+      maxDelay = Math.max(maxDelay, safeDelay);
       const timerId = setTimeout(() => {
         triggerHapticAction(step.action);
-      }, step.delayMs);
+      }, safeDelay);
       timerIds.push(timerId);
     }
   }
@@ -154,6 +163,7 @@ function scheduleHapticSteps(steps: readonly HapticStep[], onComplete?: () => vo
     for (const timerId of timerIds) {
       clearTimeout(timerId);
     }
+    timerIds.length = 0;
   };
 }
 

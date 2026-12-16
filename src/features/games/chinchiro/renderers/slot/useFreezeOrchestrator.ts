@@ -22,6 +22,10 @@ import {
 import type { PresentationCue, ReelIndex } from "@/domain/games/chinchiro/presentation";
 import type { FreezeDrawRect } from "@/features/games/chinchiro/renderers/slot/drawFreezeSignatureSkia";
 import type { ActiveFreezePresentation } from "@/features/games/chinchiro/renderers/slot/FreezePresentationLayer";
+import {
+  createSnapshotImageLifecycle,
+  disposeSnapshotImageOnce,
+} from "@/features/games/chinchiro/renderers/slot/snapshotImageLifecycle";
 import { playFreezeAutoStopHaptic } from "@/infrastructure/device/haptics";
 import type { SlotSoundEffect } from "@/infrastructure/device/slotAudio";
 
@@ -117,13 +121,15 @@ async function captureStageSnapshotSafe(
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
   let image: SkImage | null = null;
   try {
-    const capturePromise = makeImageFromView({ current: viewTag }).then((img) => {
-      if (timedOut) {
-        img?.dispose();
-        return null;
-      }
-      return img;
-    });
+    const capturePromise = makeImageFromView({ current: viewTag })
+      .then((img) => {
+        if (timedOut) {
+          disposeSnapshotImageOnce(img);
+          return null;
+        }
+        return img;
+      })
+      .catch(() => null);
     const timeoutPromise = new Promise<null>((resolve) => {
       timeoutId = setTimeout(() => {
         timedOut = true;
@@ -163,6 +169,7 @@ export function useFreezeOrchestrator({
   const scheduleRef = useRef<FreezeAutoStopSchedule | null>(null);
   const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const hapticCleanupsRef = useRef<Set<() => void>>(new Set());
+  const snapshotLifecycleRef = useRef(createSnapshotImageLifecycle<SkImage>());
 
   const latestRef = useRef({
     disabled,
@@ -182,6 +189,11 @@ export function useFreezeOrchestrator({
     };
   }, [disabled, onAutoStopReel, onStartSlowRespin, playSlotSound, reducedMotion]);
 
+  const replaceSnapshotImage = useCallback((nextImage: SkImage | null) => {
+    const active = snapshotLifecycleRef.current.replace(nextImage);
+    setSnapshotImage(active);
+  }, []);
+
   const clearManagedResources = useCallback(() => {
     for (const timerId of timersRef.current) clearTimeout(timerId);
     timersRef.current.clear();
@@ -199,10 +211,10 @@ export function useFreezeOrchestrator({
     setIsInputLocked(false);
     setIsAuraActive(false);
     setActiveFreeze(null);
-    setSnapshotImage(null);
+    replaceSnapshotImage(null);
     setStageBounds(null);
     setStopPulses(INITIAL_PULSES);
-  }, [clearManagedResources]);
+  }, [clearManagedResources, replaceSnapshotImage]);
 
   const scheduleTimer = useCallback((delayMs: number, task: () => void) => {
     const timerId = setTimeout(
@@ -235,6 +247,7 @@ export function useFreezeOrchestrator({
       runIdRef.current += 1;
       isCompletionCooldownRef.current = false;
       clearManagedResources();
+      snapshotLifecycleRef.current.clear();
     };
   }, [clearManagedResources]);
 
@@ -259,7 +272,7 @@ export function useFreezeOrchestrator({
       captured: StageCaptureResult,
     ) => {
       if (!mountedRef.current || runIdRef.current !== runId || latestRef.current.disabled) {
-        captured.image?.dispose();
+        snapshotLifecycleRef.current.disposeImmediately(captured.image);
         return;
       }
 
@@ -267,7 +280,7 @@ export function useFreezeOrchestrator({
       const startedAtMs = Date.now();
       freezeSeqRef.current += 1;
       activeFreezeIdRef.current = freezeSeqRef.current;
-      setSnapshotImage(captured.image);
+      replaceSnapshotImage(captured.image);
       setStageBounds(captured.bounds);
       setActiveFreeze({
         id: freezeSeqRef.current,
@@ -312,7 +325,7 @@ export function useFreezeOrchestrator({
         });
       }
     },
-    [bumpStopPulse, runManagedHaptic, scheduleTimer],
+    [bumpStopPulse, replaceSnapshotImage, runManagedHaptic, scheduleTimer],
   );
 
   const startFreezeSequence = useCallback(
@@ -332,7 +345,7 @@ export function useFreezeOrchestrator({
       setIsInputLocked(true);
       setIsAuraActive(false);
       setActiveFreeze(null);
-      setSnapshotImage(null);
+      replaceSnapshotImage(null);
       setStageBounds(null);
       setStopPulses(INITIAL_PULSES);
 
@@ -351,18 +364,21 @@ export function useFreezeOrchestrator({
       else scheduleTimer(silentDelayMs, launch);
       return true;
     },
-    [beginFreezeOverlay, clearManagedResources, scheduleTimer, stageViewRef],
+    [beginFreezeOverlay, clearManagedResources, replaceSnapshotImage, scheduleTimer, stageViewRef],
   );
 
-  const dismissActiveFreeze = useCallback((freezeId?: number) => {
-    if (freezeId !== undefined && activeFreezeIdRef.current !== freezeId) {
-      return;
-    }
-    activeFreezeIdRef.current = null;
-    setActiveFreeze(null);
-    setSnapshotImage(null);
-    setStageBounds(null);
-  }, []);
+  const dismissActiveFreeze = useCallback(
+    (freezeId?: number) => {
+      if (freezeId !== undefined && activeFreezeIdRef.current !== freezeId) {
+        return;
+      }
+      activeFreezeIdRef.current = null;
+      setActiveFreeze(null);
+      replaceSnapshotImage(null);
+      setStageBounds(null);
+    },
+    [replaceSnapshotImage],
+  );
 
   const scheduleCompletionCooldown = useCallback(() => {
     if (cooldownScheduledRef.current || latestRef.current.disabled) return;
@@ -380,10 +396,10 @@ export function useFreezeOrchestrator({
       setIsInputLocked(false);
       setIsAuraActive(false);
       setActiveFreeze(null);
-      setSnapshotImage(null);
+      replaceSnapshotImage(null);
       setStageBounds(null);
     });
-  }, [scheduleTimer]);
+  }, [replaceSnapshotImage, scheduleTimer]);
 
   return {
     isInputLocked,

@@ -1,3 +1,4 @@
+import { usePathname } from "expo-router";
 import {
   createContext,
   Fragment,
@@ -11,11 +12,12 @@ import { StyleSheet, View } from "react-native";
 import {
   type FullscreenOverlayEntry,
   removeFullscreenOverlayEntry,
+  resolveVisibleFullscreenOverlayEntries,
   upsertFullscreenOverlayEntry,
 } from "@/components/fullscreenOverlayState";
 
 interface FullscreenOverlayPortalContextValue {
-  readonly mount: (id: string, node: ReactNode) => void;
+  readonly mount: (id: string, node: ReactNode, scope: string | null) => void;
   readonly unmount: (id: string) => void;
 }
 
@@ -28,10 +30,11 @@ interface FullscreenOverlayHostProps {
 }
 
 export function FullscreenOverlayHost({ children }: FullscreenOverlayHostProps) {
+  const activeRoute = usePathname();
   const [entries, setEntries] = useState<readonly FullscreenOverlayEntry<ReactNode>[]>([]);
 
-  const mount = useCallback((id: string, node: ReactNode) => {
-    setEntries((prev) => upsertFullscreenOverlayEntry(prev, id, node));
+  const mount = useCallback((id: string, node: ReactNode, scope: string | null) => {
+    setEntries((prev) => upsertFullscreenOverlayEntry(prev, id, node, scope));
   }, []);
 
   const unmount = useCallback((id: string) => {
@@ -43,7 +46,11 @@ export function FullscreenOverlayHost({ children }: FullscreenOverlayHostProps) 
     [mount, unmount],
   );
 
-  const hasOverlay = entries.length > 0;
+  const visibleEntries = useMemo(
+    () => resolveVisibleFullscreenOverlayEntries(entries, activeRoute),
+    [activeRoute, entries],
+  );
+  const hasOverlay = visibleEntries.length > 0;
 
   return (
     <FullscreenOverlayPortalContext.Provider value={contextValue}>
@@ -64,7 +71,7 @@ export function FullscreenOverlayHost({ children }: FullscreenOverlayHostProps) 
             pointerEvents="box-none"
             style={[StyleSheet.absoluteFill, styles.overlayLayer]}
           >
-            {entries.map((entry) => (
+            {visibleEntries.map((entry) => (
               <Fragment key={entry.id}>{entry.node}</Fragment>
             ))}
           </View>

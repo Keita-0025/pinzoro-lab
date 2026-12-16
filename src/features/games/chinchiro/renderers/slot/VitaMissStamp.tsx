@@ -11,6 +11,7 @@ import {
 import { useEffect, useMemo } from "react";
 import { StyleSheet } from "react-native";
 import Animated, {
+  cancelAnimation,
   Easing,
   useAnimatedStyle,
   useReducedMotion,
@@ -67,6 +68,8 @@ export function VitaMissStamp({ visible }: VitaMissStampProps) {
   const paths = useMemo(() => getMissSignaturePaths(), []);
 
   useEffect(() => {
+    cancelAnimation(opacityShared);
+    cancelAnimation(scaleShared);
     if (!visible) {
       opacityShared.value = 0;
       scaleShared.value = 1;
@@ -86,6 +89,11 @@ export function VitaMissStamp({ visible }: VitaMissStampProps) {
       withTiming(0.96, { duration: 150, easing: Easing.out(Easing.cubic) }),
       withTiming(1, { duration: 140, easing: Easing.out(Easing.quad) }),
     );
+
+    return () => {
+      cancelAnimation(opacityShared);
+      cancelAnimation(scaleShared);
+    };
   }, [opacityShared, reducedMotion, scaleShared, visible]);
 
   const animatedContainerStyle = useAnimatedStyle(() => ({
