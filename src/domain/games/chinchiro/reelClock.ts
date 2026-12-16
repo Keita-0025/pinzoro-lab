@@ -15,9 +15,61 @@ export interface ReelFaceSample {
   readonly stepIndex: number;
 }
 
+export const DEFAULT_SLOT_FRAME_DELTA_MS = 16.67;
+export const MAX_SLOT_FRAME_DELTA_MS = 50;
+export const SLOT_AMBIENT_WRAP_SEC = 86_400;
+
+export interface SlotFrameClockState {
+  readonly clockMs: number;
+  readonly ambientSec: number;
+}
+
+export function resolveSafeFrameDeltaMs(
+  rawDeltaMs: number | null | undefined,
+  maxDeltaMs: number,
+): number {
+  "worklet";
+  if (rawDeltaMs === null || rawDeltaMs === undefined || !Number.isFinite(rawDeltaMs)) {
+    return DEFAULT_SLOT_FRAME_DELTA_MS;
+  }
+  const safeMax =
+    Number.isFinite(maxDeltaMs) && maxDeltaMs > 0 ? maxDeltaMs : MAX_SLOT_FRAME_DELTA_MS;
+  return Math.min(safeMax, Math.max(0, rawDeltaMs));
+}
+
+export function advanceSlotFrameClock(
+  clockMs: number,
+  ambientSec: number,
+  rawDeltaMs: number | null | undefined,
+  reducedMotion: boolean,
+): SlotFrameClockState {
+  "worklet";
+  const safeDeltaMs = resolveSafeFrameDeltaMs(rawDeltaMs, MAX_SLOT_FRAME_DELTA_MS);
+  const safeClockMs = Number.isFinite(clockMs) && clockMs >= 0 ? clockMs : 0;
+  const safeAmbientSec = Number.isFinite(ambientSec) && ambientSec >= 0 ? ambientSec : 0;
+  const nextClockMs = safeClockMs + safeDeltaMs;
+  if (reducedMotion) {
+    return {
+      clockMs: nextClockMs,
+      ambientSec:
+        safeAmbientSec >= SLOT_AMBIENT_WRAP_SEC
+          ? safeAmbientSec % SLOT_AMBIENT_WRAP_SEC
+          : safeAmbientSec,
+    };
+  }
+  const rawAmbient = safeAmbientSec + safeDeltaMs * 0.001;
+  const nextAmbientSec =
+    rawAmbient >= SLOT_AMBIENT_WRAP_SEC ? rawAmbient % SLOT_AMBIENT_WRAP_SEC : rawAmbient;
+  return {
+    clockMs: nextClockMs,
+    ambientSec: nextAmbientSec,
+  };
+}
+
 export function normalizeDieFace(rawZeroBased: number): DieValue {
   "worklet";
-  const mod = ((Math.trunc(rawZeroBased) % 6) + 6) % 6;
+  const safe = Number.isFinite(rawZeroBased) ? rawZeroBased : 0;
+  const mod = ((Math.trunc(safe) % 6) + 6) % 6;
   return (mod + 1) as DieValue;
 }
 
@@ -27,19 +79,23 @@ export function createReelMotion(
   msPerFace: number,
 ): ReelMotionState {
   "worklet";
+  const safeStart = Number.isFinite(startedAtMs) ? startedAtMs : 0;
+  const safeMsPerFace = Number.isFinite(msPerFace) ? Math.max(1, msPerFace) : 1;
   return {
     startFace,
     phaseOffset: 0,
-    startedAtMs,
-    msPerFace: Math.max(1, msPerFace),
+    startedAtMs: safeStart,
+    msPerFace: safeMsPerFace,
   };
 }
 
 export function sampleReelFaceAt(motion: ReelMotionState, nowMs: number): ReelFaceSample {
   "worklet";
-  const elapsedMs = Math.max(0, nowMs - motion.startedAtMs);
-  const safeMs = Math.max(1, motion.msPerFace);
-  const continuous = motion.phaseOffset + elapsedMs / safeMs;
+  const safeNow = Number.isFinite(nowMs) ? nowMs : motion.startedAtMs;
+  const elapsedMs = Math.max(0, safeNow - motion.startedAtMs);
+  const safeMs = Number.isFinite(motion.msPerFace) ? Math.max(1, motion.msPerFace) : 1;
+  const safePhase = Number.isFinite(motion.phaseOffset) ? motion.phaseOffset : 0;
+  const continuous = safePhase + elapsedMs / safeMs;
   const stepIndex = Math.floor(continuous + 0.5);
   const rawOffset = continuous - stepIndex;
   const centeredOffset = Math.max(rawOffset, -0.5);
@@ -60,11 +116,13 @@ export function rebaseReelMotion(
   nextMsPerFace: number,
 ): ReelMotionState {
   "worklet";
-  const current = sampleReelFaceAt(motion, nowMs);
+  const safeNow = Number.isFinite(nowMs) ? nowMs : motion.startedAtMs;
+  const safeNextMs = Number.isFinite(nextMsPerFace) ? Math.max(1, nextMsPerFace) : 1;
+  const current = sampleReelFaceAt(motion, safeNow);
   return {
     startFace: current.face,
     phaseOffset: current.centeredOffset,
-    startedAtMs: nowMs,
-    msPerFace: Math.max(1, nextMsPerFace),
+    startedAtMs: safeNow,
+    msPerFace: safeNextMs,
   };
 }

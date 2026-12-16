@@ -248,4 +248,42 @@ describe("createSlotSoundBank", () => {
     expect(brokenPlayer.remove).toHaveBeenCalledTimes(1);
     expect(healthyPlayer.remove).toHaveBeenCalledTimes(1);
   });
+
+  it("200スピン相当の連続再生でもプレイヤー数は効果音種別数(7本)を超えずdisposeで全解放される", async () => {
+    const createdPlayers: FakeAudioPlayer[] = [];
+    createAudioPlayerMock.mockImplementation(() => {
+      const player = makeFakePlayer();
+      createdPlayers.push(player);
+      return player;
+    });
+
+    const { createSlotSoundBank } = await import("./slotAudio");
+    const bank = createSlotSoundBank();
+    const effects: readonly SlotSoundEffect[] = [
+      "lever",
+      "stop",
+      "tenpai",
+      "vita_trigger",
+      "vita_miss",
+      "pinzoro_freeze",
+      "win",
+    ];
+
+    for (let spin = 0; spin < 200; spin += 1) {
+      const effect = effects[spin % effects.length];
+      if (!effect) continue;
+      bank.play("lever");
+      bank.play("stop");
+      bank.play("stop");
+      bank.play(effect);
+      bank.play("stop");
+    }
+    await flushMicrotasks();
+
+    expect(createdPlayers).toHaveLength(effects.length);
+    bank.dispose();
+    for (const player of createdPlayers) {
+      expect(player.remove).toHaveBeenCalledTimes(1);
+    }
+  });
 });

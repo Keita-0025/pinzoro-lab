@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { MAX_OVERLAY_AUTO_DISMISS_MS } from "@/components/fullscreenOverlayState";
 import type { CutinTrigger } from "@/domain/games/chinchiro/cutin";
 import {
   createCutinStackPlaybackState,
@@ -24,14 +25,23 @@ export function useCutinStackPlayback(
     ),
   );
   const current = useRef(state);
+  const mountedRef = useRef(true);
   const onDismissRef = useRef(onDismiss);
 
   useLayoutEffect(() => {
     onDismissRef.current = onDismiss;
   }, [onDismiss]);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const advance = useCallback(
     (tap: boolean, due = 0) => {
+      if (!mountedRef.current) return;
       const elapsed = Math.max(due, Date.now() - started);
       const result = tap
         ? handleCutinStackTap(current.current, elapsed)
@@ -53,7 +63,12 @@ export function useCutinStackPlayback(
     if (state.completed) return;
     if (end < 0 && state.mode !== "auto_burst") return;
     const due = end < 0 ? state.lastRevealAtMs + state.autoBurstIntervalMs : end;
-    const timer = setTimeout(() => advance(false, due), Math.max(0, started + due - Date.now()));
+    if (!Number.isFinite(due)) return;
+    const rawDelay = started + due - Date.now();
+    const delayMs = Number.isFinite(rawDelay)
+      ? Math.min(MAX_OVERLAY_AUTO_DISMISS_MS, Math.max(0, Math.round(rawDelay)))
+      : 0;
+    const timer = setTimeout(() => advance(false, due), delayMs);
     return () => clearTimeout(timer);
   }, [advance, state, started, end]);
 
