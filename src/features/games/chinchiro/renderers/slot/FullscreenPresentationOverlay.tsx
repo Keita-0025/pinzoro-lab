@@ -1,12 +1,15 @@
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
-import { Modal, Pressable, StyleSheet, View } from "react-native";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef } from "react";
+import { BackHandler, Pressable, StyleSheet, View } from "react-native";
 import Animated, {
+  cancelAnimation,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
+import { useFullscreenOverlayPortal } from "@/components/FullscreenOverlayHost";
+import { resolveSafeOverlayAutoDismissMs } from "@/components/fullscreenOverlayState";
 import { CUTIN_INPUT_GUARD_MS } from "@/domain/games/chinchiro/cutin.data";
 
 type FullscreenPresentationMode = "cutin" | "freeze";
@@ -38,16 +41,21 @@ export function FullscreenPresentationOverlay({
   accessibilityLabel,
   children,
 }: FullscreenPresentationOverlayProps) {
+  const portal = useFullscreenOverlayPortal();
+  const portalId = useId();
   const reducedMotion = useReducedMotion();
   const effectiveAllowSkip = allowSkip ?? mode === "cutin";
-  const guardElapsedRef = useRef(false);
+  const skipFadeIn = reducedMotion || fadeInMs <= 0;
+  const guardElapsedRef = useRef(visible && inputGuardMs <= 0);
   const dismissedRef = useRef(false);
   const onDismissRef = useRef(onDismiss);
-  const opacityShared = useSharedValue(0);
+  const onAdvanceRef = useRef(onAdvance);
+  const opacityShared = useSharedValue(visible && skipFadeIn ? 1 : 0);
 
   useLayoutEffect(() => {
     onDismissRef.current = onDismiss;
-  }, [onDismiss]);
+    onAdvanceRef.current = onAdvance;
+  }, [onAdvance, onDismiss]);
 
   const finishOnce = useCallback(() => {
     if (dismissedRef.current) return;
@@ -55,22 +63,30 @@ export function FullscreenPresentationOverlay({
     onDismissRef.current();
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     void presentationKey;
+    cancelAnimation(opacityShared);
+    dismissedRef.current = false;
     if (!visible) {
       guardElapsedRef.current = false;
-      dismissedRef.current = false;
       opacityShared.value = 0;
       return;
     }
 
     guardElapsedRef.current = inputGuardMs <= 0;
-    dismissedRef.current = false;
-    const skipFadeIn = reducedMotion || fadeInMs <= 0;
     opacityShared.value = skipFadeIn ? 1 : 0;
     if (!skipFadeIn) {
       opacityShared.value = withTiming(1, { duration: fadeInMs });
     }
+
+    return () => {
+      cancelAnimation(opacityShared);
+    };
+  }, [fadeInMs, inputGuardMs, opacityShared, presentationKey, skipFadeIn, visible]);
+
+  useEffect(() => {
+    void presentationKey;
+    if (!visible) return;
 
     const guardTimer =
       inputGuardMs > 0
@@ -79,55 +95,56 @@ export function FullscreenPresentationOverlay({
           }, inputGuardMs)
         : null;
 
+    const safeAutoDismissMs = resolveSafeOverlayAutoDismissMs(durationMs);
+    const effectiveAutoDismissMs =
+      safeAutoDismissMs === null && !effectiveAllowSkip && durationMs !== null
+        ? 3000
+        : safeAutoDismissMs;
     const autoDismissTimer =
-      durationMs === null
+      effectiveAutoDismissMs === null
         ? null
-        : setTimeout(
-            () => {
-              finishOnce();
-            },
-            Math.max(100, durationMs),
-          );
+        : setTimeout(() => {
+            finishOnce();
+          }, effectiveAutoDismissMs);
 
     return () => {
       if (guardTimer !== null) {
         clearTimeout(guardTimer);
       }
-      if (autoDismissTimer !== null) clearTimeout(autoDismissTimer);
+      if (autoDismissTimer !== null) {
+        clearTimeout(autoDismissTimer);
+      }
     };
-  }, [
-    durationMs,
-    fadeInMs,
-    finishOnce,
-    inputGuardMs,
-    opacityShared,
-    presentationKey,
-    reducedMotion,
-    visible,
-  ]);
+  }, [durationMs, effectiveAllowSkip, finishOnce, inputGuardMs, presentationKey, visible]);
 
   const handleSkipRequest = useCallback(() => {
     if (!effectiveAllowSkip || !guardElapsedRef.current) return;
-    if (onAdvance) onAdvance();
+    if (onAdvanceRef.current) onAdvanceRef.current();
     else finishOnce();
-  }, [effectiveAllowSkip, finishOnce, onAdvance]);
+  }, [effectiveAllowSkip, finishOnce]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (effectiveAllowSkip) {
+        handleSkipRequest();
+      }
+      return true;
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [effectiveAllowSkip, handleSkipRequest, visible]);
 
   const containerStyle = useAnimatedStyle(() => ({
     opacity: opacityShared.value,
   }));
 
-  if (!visible) return null;
-
-  return (
-    <Modal
-      animationType="none"
-      onRequestClose={handleSkipRequest}
-      presentationStyle="overFullScreen"
-      statusBarTranslucent
-      transparent
-      visible={visible}
-    >
-      <Animated.View style={[styles.root, containerStyle]}>
+  // iOS Fabric でネイティブ Modal を連続開閉すると UIViewController 競合で画面が黒く固着するためルートポータルで描画する
+  const overlayNode = useMemo(() => {
+    if (!visible) return null;
+    return (
+      <Animated.View style={[StyleSheet.absoluteFill, containerStyle]}>
         {effectiveAllowSkip ? (
           <Pressable
             accessibilityHint={onAdvance ? undefined : "タップすると演出をスキップします"}
@@ -149,15 +166,45 @@ export function FullscreenPresentationOverlay({
           </View>
         )}
       </Animated.View>
-    </Modal>
-  );
+    );
+  }, [
+    accessibilityLabel,
+    children,
+    containerStyle,
+    effectiveAllowSkip,
+    handleSkipRequest,
+    onAdvance,
+    visible,
+  ]);
+
+  useLayoutEffect(() => {
+    if (!portal) return;
+    if (!visible || overlayNode === null) {
+      portal.unmount(portalId);
+      return;
+    }
+    portal.mount(portalId, overlayNode);
+  }, [overlayNode, portal, portalId, visible]);
+
+  useLayoutEffect(() => {
+    if (!portal) return;
+    return () => {
+      portal.unmount(portalId);
+    };
+  }, [portal, portalId]);
+
+  if (!visible || overlayNode === null) return null;
+  if (portal) return null;
+
+  return <View style={[StyleSheet.absoluteFill, styles.fallbackLayer]}>{overlayNode}</View>;
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
   content: {
     flex: 1,
+  },
+  fallbackLayer: {
+    zIndex: 9999,
+    elevation: 9999,
   },
 });
