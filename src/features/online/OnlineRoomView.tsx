@@ -3,14 +3,14 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { InviteQrCard } from "@/components/InviteQrCard";
 import { getActiveRoundParentId } from "@/domain/games/activeRound";
 import { getGameCatalogEntry } from "@/domain/games/catalog.data";
-import type { ParticipantTableStatus } from "@/domain/session/participation";
 import { OnlineActiveRoundSection } from "@/features/online/OnlineActiveRoundSection";
 import { OnlineParticipantRoster } from "@/features/online/OnlineParticipantRoster";
+import { IdlePlayingPanel, SelfStatusBanner } from "@/features/online/OnlineRoomPanels";
 import type { OnlineRoundBlock } from "@/features/online/onlineRoomViewState";
 import { useOnlineRoomSession } from "@/features/online/useOnlineRoomSession";
 import { AddChipsModal } from "@/features/session/AddChipsModal";
+import { confirmFinishSession } from "@/features/session/confirmFinishSession";
 import { GameSwitcherModal } from "@/features/session/GameSwitcherModal";
-import type { ParticipantRecord } from "@/infrastructure/db/mappers";
 
 interface OnlineRoomViewProps {
   readonly sessionId: string;
@@ -31,212 +31,6 @@ function resolveStartButtonLabel(
     return `基本ベット（${roundBlock.requiredBet}）以上のチップが必要です`;
   }
   return `${gameShortLabel}を開始する`;
-}
-
-function SelfStatusBanner({
-  status,
-  baseBet,
-  isHost,
-  isNextRoundBetShortage,
-}: {
-  readonly status: ParticipantTableStatus | null;
-  readonly baseBet: number;
-  readonly isHost: boolean;
-  readonly isNextRoundBetShortage: boolean;
-}) {
-  if (status === "spectating") {
-    return (
-      <View style={[styles.statusBanner, styles.spectatorBanner]}>
-        <Text style={styles.spectatorBannerTitle}>観戦中（この局には参加できません）</Text>
-        <Text style={styles.spectatorBannerBody}>
-          {isHost
-            ? "所持チップが0以下のため観戦モードになっています。上部の『＋チップ』から補充すると、次の局から自動で復帰します。"
-            : "所持チップが0以下のため観戦モードになっています。ホストにチップを補充してもらうと、次の局から自動で復帰します。"}
-        </Text>
-      </View>
-    );
-  }
-  if (status === "pending_return") {
-    return (
-      <View
-        style={[
-          styles.statusBanner,
-          isNextRoundBetShortage ? styles.shortageBanner : styles.pendingBanner,
-        ]}
-      >
-        <Text
-          style={isNextRoundBetShortage ? styles.shortageBannerTitle : styles.pendingBannerTitle}
-        >
-          {isNextRoundBetShortage ? "次局復帰にチップ不足の見込み" : "次局から自動復帰予定"}
-        </Text>
-        <Text style={isNextRoundBetShortage ? styles.shortageBannerBody : styles.pendingBannerBody}>
-          {isNextRoundBetShortage
-            ? `現在の残高では次局の基本ベット（${baseBet}）に不足する見込みです（進行中局の精算結果により変わる場合があります）。追加で補充すると次の局から参加できます。`
-            : "チップが補充されました。進行中の局が終わると、次の局から自動で参加します。"}
-        </Text>
-      </View>
-    );
-  }
-  if (status === "bet_shortage") {
-    return (
-      <View style={[styles.statusBanner, styles.shortageBanner]}>
-        <Text style={styles.shortageBannerTitle}>基本ベット（{baseBet}）未満のため待機中</Text>
-        <Text style={styles.shortageBannerBody}>
-          所持チップが基本ベットに足りていません。チップ補充後に次の局を開始できます。
-        </Text>
-      </View>
-    );
-  }
-  return null;
-}
-
-function BlockedPlayingCard({
-  roundBlock,
-  participants,
-  isHost,
-  isMutating,
-  onOpenAddChips,
-  onFinishGame,
-}: {
-  readonly roundBlock: OnlineRoundBlock;
-  readonly participants: readonly ParticipantRecord[];
-  readonly isHost: boolean;
-  readonly isMutating: boolean;
-  readonly onOpenAddChips: () => void;
-  readonly onFinishGame: () => void;
-}) {
-  const isShortage = roundBlock.reason === "fixed_bet_shortage";
-  const shortageNames = isShortage
-    ? roundBlock.shortageParticipantIds
-        .map((id) => participants.find((p) => p.id === id)?.displayName ?? "参加者")
-        .join("・")
-    : "";
-
-  return (
-    <View style={styles.eventBanner}>
-      <Text style={styles.blockTitle}>
-        {isShortage ? "基本ベット不足のため待機中" : "参加可能メンバーが2名未満のため待機中"}
-      </Text>
-      <Text style={styles.statusText}>
-        {isShortage
-          ? `${shortageNames} の所持チップが基本ベット（${roundBlock.requiredBet}）未満です。`
-          : "チップ残高が1以上の参加者が2名以上揃うと次の局を開始できます。"}
-      </Text>
-      {isHost ? (
-        <View style={styles.blockActions}>
-          <Pressable
-            disabled={isMutating}
-            style={[styles.primaryButton, isMutating && styles.disabled]}
-            onPress={onOpenAddChips}
-          >
-            <Text style={styles.primaryText}>＋チップ（リバイ）</Text>
-          </Pressable>
-          <Pressable
-            disabled={isMutating}
-            style={[styles.finishButton, isMutating && styles.disabled]}
-            onPress={onFinishGame}
-          >
-            <Text style={styles.finishText}>セッション終了（履歴へ確定）</Text>
-          </Pressable>
-        </View>
-      ) : (
-        <Text style={styles.statusText}>
-          {isShortage
-            ? "ホストのチップ補充を待機中..."
-            : "ホストがチップ補充またはセッション終了を選択するのを待機中..."}
-        </Text>
-      )}
-    </View>
-  );
-}
-
-function resolveIdleActionLabel(
-  currentGameType: "chinchiro" | "blackjack",
-  isInterruptedBlackjack: boolean,
-): string {
-  if (isInterruptedBlackjack) return "進行中の局を配り直す";
-  if (currentGameType === "blackjack") return "カードを配って開始する";
-  return "次の局を開始する";
-}
-
-function resolveIdleWaitingText(
-  currentGameType: "chinchiro" | "blackjack",
-  isInterruptedBlackjack: boolean,
-): string {
-  if (isInterruptedBlackjack) return "進行中のブラックジャック局を再同期・再配札待機中...";
-  if (currentGameType === "blackjack") return "ホストがカードを配るのを待機中...";
-  return "ホストが次の局を開始するのを待機中...";
-}
-
-function IdlePlayingPanel({
-  roundBlock,
-  participants,
-  currentGameType,
-  hasActivePersistedLineup,
-  isHost,
-  isMutating,
-  onNextRound,
-  onOpenAddChips,
-  onFinishGame,
-}: {
-  readonly roundBlock: OnlineRoundBlock | null;
-  readonly participants: readonly ParticipantRecord[];
-  readonly currentGameType: "chinchiro" | "blackjack";
-  readonly hasActivePersistedLineup: boolean;
-  readonly isHost: boolean;
-  readonly isMutating: boolean;
-  readonly onNextRound: () => void;
-  readonly onOpenAddChips: () => void;
-  readonly onFinishGame: () => void;
-}) {
-  const isInterruptedBlackjack = currentGameType === "blackjack" && hasActivePersistedLineup;
-
-  if (roundBlock && !isInterruptedBlackjack) {
-    return (
-      <BlockedPlayingCard
-        roundBlock={roundBlock}
-        participants={participants}
-        isHost={isHost}
-        isMutating={isMutating}
-        onOpenAddChips={onOpenAddChips}
-        onFinishGame={onFinishGame}
-      />
-    );
-  }
-
-  return (
-    <View style={styles.eventBanner}>
-      {isHost ? (
-        <View style={styles.blockActions}>
-          {isInterruptedBlackjack && (
-            <Text style={styles.statusText}>
-              再読込により進行中のブラックジャック手札がリセットされました。同じ編成のままこの局を配り直せます。
-            </Text>
-          )}
-          <Pressable
-            disabled={isMutating}
-            style={[styles.primaryButton, isMutating && styles.disabled]}
-            onPress={onNextRound}
-          >
-            <Text style={styles.primaryText}>
-              {resolveIdleActionLabel(currentGameType, isInterruptedBlackjack)}
-            </Text>
-          </Pressable>
-          <Pressable
-            disabled={isMutating}
-            style={[styles.finishButton, isMutating && styles.disabled]}
-            onPress={onFinishGame}
-          >
-            <Text style={styles.finishText}>セッション終了（履歴へ確定）</Text>
-          </Pressable>
-        </View>
-      ) : (
-        <Text style={styles.statusText}>
-          {resolveIdleWaitingText(currentGameType, isInterruptedBlackjack)}
-        </Text>
-      )}
-    </View>
-  );
 }
 
 function RoomTopActions({
@@ -306,6 +100,9 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
     currentGame.shortLabel,
   );
   const startDisabled = room.roundBlock !== null || room.isMutating;
+  const handleFinishGame = () => {
+    confirmFinishSession(() => void room.finishGame());
+  };
 
   return (
     <ScrollView contentContainerStyle={styles.content}>
@@ -339,6 +136,7 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
           baseBet={snapshot.session.settings.baseBet}
           isHost={room.isHost}
           isNextRoundBetShortage={room.selfNextRoundBetShortage}
+          selfCurrentChips={room.selfParticipant?.currentChips}
         />
       )}
 
@@ -370,13 +168,14 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
           onNextRound={() => void room.nextRound()}
           onRollComplete={room.submitMyRoll}
           onBlackjackAction={room.submitBlackjackAction}
-          onFinishGame={() => void room.finishGame()}
+          onFinishGame={handleFinishGame}
         />
       )}
 
       {status === "playing" && !room.activeRound && (
         <IdlePlayingPanel
           roundBlock={room.roundBlock}
+          baseBet={snapshot.session.settings.baseBet}
           participants={snapshot.participants}
           currentGameType={room.currentGameType}
           hasActivePersistedLineup={room.activeLineup !== null}
@@ -384,7 +183,8 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
           isMutating={room.isMutating}
           onNextRound={() => void room.nextRound()}
           onOpenAddChips={() => setAddModalOpen(true)}
-          onFinishGame={() => void room.finishGame()}
+          onContinueWithShortageSpectators={() => void room.continueWithShortageSpectators()}
+          onFinishGame={handleFinishGame}
         />
       )}
 
@@ -398,6 +198,8 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
         }
         activeLineup={room.activeLineup}
         shortageParticipantIds={room.shortageParticipantIds}
+        baseBet={snapshot.session.settings.baseBet}
+        shortageSpectatorIds={room.shortageSpectatorIds}
       />
 
       {room.error && <Text style={styles.errorText}>{room.error}</Text>}
@@ -517,64 +319,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     textAlign: "center",
   },
-  blockTitle: {
-    color: "#F9FAFB",
-    fontSize: 15,
-    fontWeight: "800",
-    textAlign: "center",
-  },
-  blockActions: {
-    gap: 8,
-    marginTop: 4,
-  },
-  statusBanner: {
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 12,
-    gap: 4,
-  },
-  spectatorBanner: {
-    backgroundColor: "#1F2937",
-    borderColor: "#6B7280",
-  },
-  spectatorBannerTitle: {
-    color: "#F3F4F6",
-    fontSize: 13,
-    fontWeight: "800",
-  },
-  spectatorBannerBody: {
-    color: "#D1D5DB",
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  pendingBanner: {
-    backgroundColor: "#064E3B",
-    borderColor: "#34D399",
-  },
-  pendingBannerTitle: {
-    color: "#A7F3D0",
-    fontSize: 13,
-    fontWeight: "800",
-  },
-  pendingBannerBody: {
-    color: "#D1FAE5",
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  shortageBanner: {
-    backgroundColor: "#450A0A",
-    borderColor: "#F87171",
-  },
-  shortageBannerTitle: {
-    color: "#FECACA",
-    fontSize: 13,
-    fontWeight: "800",
-  },
-  shortageBannerBody: {
-    color: "#FEE2E2",
-    fontSize: 12,
-    lineHeight: 18,
-  },
   primaryButton: {
     backgroundColor: "#D4AF37",
     borderRadius: 14,
@@ -585,17 +329,6 @@ const styles = StyleSheet.create({
     color: "#111827",
     fontSize: 15,
     fontWeight: "800",
-  },
-  finishButton: {
-    backgroundColor: "#2E2E42",
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: "center",
-  },
-  finishText: {
-    color: "#F87171",
-    fontSize: 14,
-    fontWeight: "700",
   },
   secondaryButton: {
     backgroundColor: "#2E2E42",

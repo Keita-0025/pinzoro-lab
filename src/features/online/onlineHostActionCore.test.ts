@@ -128,6 +128,12 @@ function createHarness(options: {
       ...(snapshotRef.current?.session ?? options.initialSnapshot.session),
       settings: { ...currentSettings, activeRoundLineup },
     })),
+    updateSessionShortageSpectators: vi.fn(
+      async (_sessionId, currentSettings, shortageSpectatorIds) => ({
+        ...(snapshotRef.current?.session ?? options.initialSnapshot.session),
+        settings: { ...currentSettings, shortageSpectatorIds: [...shortageSpectatorIds] },
+      }),
+    ),
     startOnlineSessionWithLineup: vi.fn(async (_sessionId, currentSettings, activeRoundLineup) => ({
       ...(snapshotRef.current?.session ?? options.initialSnapshot.session),
       status: "playing" as const,

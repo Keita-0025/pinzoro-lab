@@ -379,6 +379,28 @@ export const supabaseSessionRepository = {
     return parseSessionRow(updated.data);
   },
 
+  async updateSessionShortageSpectators(
+    sessionId: string,
+    currentSettings: SessionSettings,
+    shortageSpectatorIds: readonly string[],
+  ): Promise<SessionRecord> {
+    const client = requireClient();
+    const updated = await client
+      .from("sessions")
+      .update({
+        settings_json: {
+          ...currentSettings,
+          shortageSpectatorIds: [...shortageSpectatorIds],
+        },
+      })
+      .eq("id", sessionId)
+      .select("*")
+      .single();
+
+    if (updated.error) throw new Error(updated.error.message);
+    return parseSessionRow(updated.data);
+  },
+
   async updateSessionGameType(
     sessionId: string,
     currentSettings: SessionSettings,

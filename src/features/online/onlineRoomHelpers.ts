@@ -45,18 +45,26 @@ export type HostDealLineupResolution =
   | { readonly status: "new"; readonly lineup: ActiveRoundLineup }
   | { readonly status: "redeal"; readonly lineup: ActiveRoundLineup };
 
+export function hasInterruptedBlackjackLineup(
+  snap: RoomSnapshot,
+  gameType: GameType = snap.session.settings.gameType,
+): boolean {
+  const persisted = snap.session.settings.activeRoundLineup;
+  return Boolean(
+    gameType === "blackjack" &&
+      persisted &&
+      persisted.roundNo === snap.roundCount + 1 &&
+      persisted.gameType === "blackjack" &&
+      isValidOnlineLineupForParticipants(persisted, snap.participants),
+  );
+}
+
 export function resolveDealLineupForHost(
   snap: RoomSnapshot,
   gameType: GameType,
 ): HostDealLineupResolution {
   const persisted = snap.session.settings.activeRoundLineup;
-  if (
-    gameType === "blackjack" &&
-    persisted &&
-    persisted.roundNo === snap.roundCount + 1 &&
-    persisted.gameType === "blackjack" &&
-    isValidOnlineLineupForParticipants(persisted, snap.participants)
-  ) {
+  if (hasInterruptedBlackjackLineup(snap, gameType) && persisted) {
     return {
       status: "redeal",
       lineup: {

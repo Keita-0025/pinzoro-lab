@@ -7,6 +7,7 @@ import {
 } from "@/domain/session/onlineRoundSync";
 import {
   planNextRound,
+  pruneShortageSpectatorIds,
   type RoundLineup,
   type RoundPlanResult,
   resolveParticipantTableStatus,
@@ -23,7 +24,7 @@ export function formatBlockMessage(plan: OnlineRoundBlock, context: "start" | "i
       : "参加可能メンバーが2名未満のため待機中（チップ補充で再開できます）";
   }
   return context === "start"
-    ? `基本ベット（${plan.requiredBet}）以上のチップを持つ子が揃うと開始できます`
+    ? `基本ベット（${plan.requiredBet}）以上のチップを持つメンバーが揃うと開始できます`
     : `基本ベット（${plan.requiredBet}）未満のメンバーがいるため待機中`;
 }
 
@@ -33,6 +34,7 @@ export function planSnapshotNextRound(snap: RoomSnapshot): RoundPlanResult {
     lastRound: snap.lastRound,
     betMode: "fixed",
     baseBet: snap.session.settings.baseBet,
+    acknowledgedShortageSpectatorIds: snap.session.settings.shortageSpectatorIds,
   });
 }
 
@@ -46,6 +48,7 @@ export function toSnapshotSyncFields(snap: RoomSnapshot) {
     participants: snap.participants,
     lastRound: snap.lastRound,
     persistedLineup: snap.session.settings.activeRoundLineup,
+    acknowledgedShortageSpectatorIds: snap.session.settings.shortageSpectatorIds,
   };
 }
 
@@ -114,11 +117,21 @@ function resolveProjectedShortageIds(
           },
           betMode: "fixed",
           baseBet: snapshot.session.settings.baseBet,
+          acknowledgedShortageSpectatorIds: snapshot.session.settings.shortageSpectatorIds,
         })
       : nextRoundPlan;
   return projectedPlan?.status === "blocked" && projectedPlan.reason === "fixed_bet_shortage"
     ? projectedPlan.shortageParticipantIds
     : [];
+}
+
+function resolveShortageSpectatorIds(snapshot: RoomSnapshot | null): readonly string[] {
+  if (!snapshot) return [];
+  return pruneShortageSpectatorIds({
+    participants: snapshot.participants,
+    baseBet: snapshot.session.settings.baseBet,
+    acknowledgedIds: snapshot.session.settings.shortageSpectatorIds ?? [],
+  });
 }
 
 export function deriveRoomViewState(
@@ -132,6 +145,7 @@ export function deriveRoomViewState(
   const selfParticipant = userId
     ? snapshot?.participants.find((p) => p.userId === userId)
     : undefined;
+  const shortageSpectatorIds = resolveShortageSpectatorIds(snapshot);
   const nextRoundPlan = snapshot ? planSnapshotNextRound(snapshot) : null;
   const roundBlock = nextRoundPlan?.status === "blocked" ? nextRoundPlan : null;
   const shortageParticipantIds: readonly string[] =
@@ -161,6 +175,7 @@ export function deriveRoomViewState(
     rollAttemptKey: resolveRollAttemptKey(trackedRound, activePlayerId),
     roundBlock,
     shortageParticipantIds,
+    shortageSpectatorIds,
     selfNextRoundBetShortage: Boolean(
       selfParticipant && projectedShortageParticipantIds.includes(selfParticipant.id),
     ),
@@ -170,6 +185,9 @@ export function deriveRoomViewState(
           participant: selfParticipant,
           activeLineup,
           fixedBetShortageIds: shortageParticipantIds,
+          acknowledgedShortageSpectatorIds: shortageSpectatorIds,
+          betMode: "fixed",
+          baseBet: snapshot?.session.settings.baseBet,
         })
       : null,
     cycleNo:

@@ -8,8 +8,13 @@ import {
 import type { PendingOnlineRoundStart } from "@/domain/session/onlineRoundStartEvent";
 import {
   createTrackedRoundFromOnlineLineup,
+  isValidOnlineLineupForParticipants,
   resolveOnlinePlanCycleNo,
 } from "@/domain/session/onlineRoundSync";
+import {
+  mergeShortageSpectatorIds,
+  pruneShortageSpectatorIds,
+} from "@/domain/session/participation";
 import type { GameType } from "@/domain/session/session";
 import {
   broadcastDealtRound,
@@ -31,6 +36,7 @@ export type OnlineHostRepository = Pick<
   typeof supabaseSessionRepository,
   | "recordOnlineRound"
   | "updateSessionActiveLineup"
+  | "updateSessionShortageSpectators"
   | "startOnlineSessionWithLineup"
   | "updateSessionGameType"
   | "addChipsToParticipant"
@@ -57,6 +63,26 @@ export interface OnlineHostActionCoreDeps {
   readonly setError: (message: string | null) => void;
   readonly repository: OnlineHostRepository;
   readonly createBlackjackDeck?: () => readonly PlayingCard[];
+}
+
+function hasActivePersistedLineup(snap: RoomSnapshot): boolean {
+  const persisted = snap.session.settings.activeRoundLineup;
+  return Boolean(
+    persisted &&
+      persisted.roundNo === snap.roundCount + 1 &&
+      persisted.gameType === snap.session.settings.gameType &&
+      isValidOnlineLineupForParticipants(persisted, snap.participants),
+  );
+}
+
+function hasSameIdSet(left: readonly string[], right: readonly string[]): boolean {
+  const leftSet = new Set(left);
+  const rightSet = new Set(right);
+  if (leftSet.size !== rightSet.size) return false;
+  for (const id of leftSet) {
+    if (!rightSet.has(id)) return false;
+  }
+  return true;
 }
 
 export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
@@ -210,6 +236,11 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
         ? latestTracked
         : prepared.nextTracked;
     deps.updateTrackedRound(nextTracked);
+    deps.setLastEventText(
+      lineup.gameType === "blackjack"
+        ? `${lineup.cycleNo}周目・${lineup.roundNo}局目 ブラックジャック配札完了！`
+        : `${lineup.cycleNo}周目・${lineup.roundNo}局目 スタート！`,
+    );
 
     await broadcastDealtRound(deps.channelRef.current, lineup, prepared.deck);
     if (
@@ -227,11 +258,20 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
     if (snap.session.status !== "playing" || snap.session.settings.pendingSettlement != null) {
       return;
     }
+    const prunedSpectatorIds = pruneShortageSpectatorIds({
+      participants: snap.participants,
+      baseBet: snap.session.settings.baseBet,
+      acknowledgedIds: snap.session.settings.shortageSpectatorIds ?? [],
+    });
+    const settingsWithPruned = {
+      ...snap.session.settings,
+      shortageSpectatorIds: [...prunedSpectatorIds],
+    };
     const resolved = resolveDealLineupForHost(snap, gameType);
     if (resolved.status === "blocked") {
       const updatedSession = await repository.updateSessionActiveLineup(
         deps.sessionId,
-        snap.session.settings,
+        settingsWithPruned,
         null,
       );
       deps.updateSnapshot({ ...snap, session: updatedSession });
@@ -244,7 +284,7 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
     const prepared = prepareDealtRound(snap, resolved.lineup);
     const updatedSession = await repository.updateSessionActiveLineup(
       deps.sessionId,
-      snap.session.settings,
+      settingsWithPruned,
       resolved.lineup,
     );
     await publishDealtRoundAsHost({ ...snap, session: updatedSession }, resolved.lineup, prepared);
@@ -399,6 +439,84 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
     return deps.runHostMutation(() => executeNextRound(clickedRoundNo), "次局の開始に失敗しました");
   };
 
+  const loadValidatedShortageContinuation = async (
+    clickedRoundCount: number,
+    expectedShortageIds: readonly string[],
+  ) => {
+    if (!deps.isHostRef.current || deps.trackedRoundRef.current !== null) return null;
+    const fresh = (await deps.refresh()) ?? deps.snapshotRef.current;
+    if (!fresh || deps.trackedRoundRef.current !== null) return null;
+    if (
+      fresh.session.status !== "playing" ||
+      fresh.session.settings.pendingSettlement != null ||
+      fresh.roundCount !== clickedRoundCount ||
+      hasActivePersistedLineup(fresh)
+    ) {
+      return null;
+    }
+
+    const plan = planSnapshotNextRound(fresh);
+    if (
+      plan.status !== "blocked" ||
+      plan.reason !== "fixed_bet_shortage" ||
+      plan.continuationLineup === null ||
+      !hasSameIdSet(plan.shortageParticipantIds, expectedShortageIds)
+    ) {
+      return null;
+    }
+    return { fresh, plan, continuationLineup: plan.continuationLineup };
+  };
+
+  const continueWithShortageSpectators = () => {
+    if (!deps.isHostRef.current || deps.trackedRoundRef.current !== null) {
+      return Promise.resolve();
+    }
+    const clickedSnap = deps.snapshotRef.current;
+    if (!clickedSnap) return Promise.resolve();
+    const clickedPlan = planSnapshotNextRound(clickedSnap);
+    if (
+      clickedPlan.status !== "blocked" ||
+      clickedPlan.reason !== "fixed_bet_shortage" ||
+      clickedPlan.shortageParticipantIds.length === 0
+    ) {
+      return Promise.resolve();
+    }
+    const clickedRoundCount = clickedSnap.roundCount;
+    const expectedShortageIds = clickedPlan.shortageParticipantIds;
+
+    return deps.runHostMutation(async () => {
+      const validated = await loadValidatedShortageContinuation(
+        clickedRoundCount,
+        expectedShortageIds,
+      );
+      if (!validated) return;
+
+      const { fresh, plan, continuationLineup } = validated;
+      const mergedSpectatorIds = mergeShortageSpectatorIds({
+        participants: fresh.participants,
+        baseBet: fresh.session.settings.baseBet,
+        existingIds: fresh.session.settings.shortageSpectatorIds ?? [],
+        newlyAcknowledgedIds: plan.shortageParticipantIds,
+      });
+      const lineup = buildActiveRoundLineup(
+        fresh,
+        fresh.session.settings.gameType,
+        continuationLineup,
+        1,
+      );
+      const prepared = prepareDealtRound(fresh, lineup);
+      const updatedSession = await repository.updateSessionActiveLineup(
+        deps.sessionId,
+        {
+          ...fresh.session.settings,
+          shortageSpectatorIds: [...mergedSpectatorIds],
+        },
+        lineup,
+      );
+      await publishDealtRoundAsHost({ ...fresh, session: updatedSession }, lineup, prepared);
+    }, "観戦にして続行の開始に失敗しました");
+  };
+
   const switchGame = (gameType: GameType) =>
     deps.runHostMutation(async () => {
       const targetSnap = await loadTransitionTargetSnap();
@@ -438,7 +556,30 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
       if (!deps.isHostRef.current || deps.snapshotRef.current?.session.status !== "playing") return;
       await repository.addChipsToParticipant({ participantId, amount });
       await deps.channelRef.current?.broadcast({ type: "CHIPS_ADDED", participantId, amount });
-      await deps.refresh();
+      const fresh = await deps.refresh();
+      const existingSpectators = fresh?.session.settings.shortageSpectatorIds;
+      if (!fresh || !existingSpectators || existingSpectators.length === 0) return;
+      const pruned = pruneShortageSpectatorIds({
+        participants: fresh.participants,
+        baseBet: fresh.session.settings.baseBet,
+        acknowledgedIds: existingSpectators,
+      });
+      const hasChange =
+        pruned.length !== existingSpectators.length ||
+        pruned.some((id, index) => id !== existingSpectators[index]);
+      if (!hasChange) return;
+      try {
+        const updatedSession = await repository.updateSessionShortageSpectators(
+          deps.sessionId,
+          fresh.session.settings,
+          pruned,
+        );
+        deps.updateSnapshot({ ...fresh, session: updatedSession });
+      } catch {
+        deps.setError(
+          "チップは追加されましたが、観戦状態の更新に失敗しました。再読み込みしてください",
+        );
+      }
     }, "チップ追加に失敗しました");
 
   const finishGame = () =>
@@ -471,6 +612,7 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
     settleIfHost,
     startGame,
     nextRound,
+    continueWithShortageSpectators,
     switchGame,
     addChips,
     finishGame,
