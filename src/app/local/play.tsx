@@ -11,11 +11,8 @@ import {
   isActiveRoundSettled,
 } from "@/domain/games/activeRound";
 import { getGameCatalogEntry } from "@/domain/games/catalog.data";
-import {
-  findDefaultBetShortageChildIds,
-  findRejoinChoiceCandidateIds,
-  planNextRound,
-} from "@/domain/session/participation";
+import { findDefaultBetShortageChildIds, planNextRound } from "@/domain/session/participation";
+import { hasPendingRejoinChoice, requiredChipsToRejoin } from "@/domain/session/rejoinChoice";
 import type { SessionState } from "@/domain/session/session";
 import { AddChipsModal } from "@/features/session/AddChipsModal";
 import { confirmFinishSession } from "@/features/session/confirmFinishSession";
@@ -26,7 +23,7 @@ import type {
   LocalBetPhase,
   LocalRoundBlock,
   LocalSessionConfig,
-} from "@/features/session/localSessionReducer";
+} from "@/features/session/localRoundStart";
 import { SpectatorRejoinChoiceCard } from "@/features/session/SpectatorRejoinChoiceCard";
 
 function resolveTurnIds(
@@ -133,45 +130,11 @@ function resolveActiveLineup(
   return null;
 }
 
-function resolveRejoinChoice(input: {
-  readonly session: SessionState;
-  readonly config: LocalSessionConfig;
-  readonly shortageSpectatorIds: readonly string[];
-  readonly isSettled: boolean;
-  readonly keepSpectatingChoice: { readonly roundCount: number; readonly ids: readonly string[] };
-}) {
-  const candidateIds = input.isSettled
-    ? findRejoinChoiceCandidateIds({
-        participants: input.session.participants,
-        betMode: input.config.gameType === "blackjack" ? "fixed" : "custom",
-        baseBet: input.config.baseBet,
-        acknowledgedShortageSpectatorIds: input.shortageSpectatorIds,
-      })
-    : [];
-  const keepSpectatingIds =
-    input.keepSpectatingChoice.roundCount === input.session.rounds.length
-      ? input.keepSpectatingChoice.ids
-      : [];
-  return {
-    rejoinCandidates: input.session.participants.filter((participant) =>
-      candidateIds.includes(participant.id),
-    ),
-    keepSpectatingIds,
-    pendingRejoinChoiceCount: candidateIds.filter(
-      (participantId) => !keepSpectatingIds.includes(participantId),
-    ).length,
-  };
-}
-
 export default function LocalPlayScreen() {
   const router = useRouter();
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [addChipsTargetId, setAddChipsTargetId] = useState<string | null>(null);
   const [gameModalOpen, setGameModalOpen] = useState(false);
-  const [keepSpectatingChoice, setKeepSpectatingChoice] = useState<{
-    readonly roundCount: number;
-    readonly ids: readonly string[];
-  }>({ roundCount: -1, ids: [] });
   const {
     state,
     confirmChildBet,
@@ -181,6 +144,7 @@ export default function LocalPlayScreen() {
     switchGame,
     nextRound,
     continueWithShortageSpectators,
+    keepSpectating,
     addChips,
     finishSession,
   } = useLocalSession();
@@ -191,6 +155,7 @@ export default function LocalPlayScreen() {
     activeCycleNo,
     roundBlock,
     shortageSpectatorIds,
+    rejoinChoice,
     config,
   } = state;
 
@@ -242,28 +207,12 @@ export default function LocalPlayScreen() {
       ? roundBlock.shortageParticipantIds
       : betShortageChildIds;
   const parentDisplayName = parent?.displayName ?? (roundBlock ? "一時停止中" : "待機中");
-  const isNextRoundFixedBet = config.gameType === "blackjack";
-  const { rejoinCandidates, keepSpectatingIds, pendingRejoinChoiceCount } = resolveRejoinChoice({
-    session,
-    config,
-    shortageSpectatorIds,
-    isSettled,
-    keepSpectatingChoice,
-  });
+  const isGameSwitchLocked = hasPendingRejoinChoice(rejoinChoice);
 
   const openAddChips = (targetId: string | null) => {
     setAddChipsTargetId(targetId);
     setAddModalOpen(true);
   };
-
-  const handleKeepSpectating = (participantId: string) => {
-    const roundCount = session.rounds.length;
-    setKeepSpectatingChoice((previous) => ({
-      roundCount,
-      ids: [...(previous.roundCount === roundCount ? previous.ids : []), participantId],
-    }));
-  };
-  const isGameSwitchLocked = pendingRejoinChoiceCount > 0;
 
   const handleFinishSession = () => {
     confirmFinishSession(() => {
@@ -320,14 +269,17 @@ export default function LocalPlayScreen() {
           vitaTriggerRate={config.vitaTriggerRate}
           rejoinChoice={
             <SpectatorRejoinChoiceCard
-              candidates={rejoinCandidates}
-              keepSpectatingIds={keepSpectatingIds}
-              requiredChips={isNextRoundFixedBet ? config.baseBet : 1}
+              participants={session.participants}
+              rejoinChoice={rejoinChoice}
+              requiredChips={requiredChipsToRejoin(
+                config.gameType === "blackjack" ? "fixed" : "custom",
+                config.baseBet,
+              )}
               onRejoinWithChips={openAddChips}
-              onKeepSpectating={handleKeepSpectating}
+              onKeepSpectating={keepSpectating}
             />
           }
-          pendingRejoinChoiceCount={pendingRejoinChoiceCount}
+          pendingRejoinChoiceCount={rejoinChoice.pendingIds.length}
           onConfirmBet={confirmChildBet}
           onSkipBet={skipBetPhaseWithDefault}
           onApplyRoll={applyRoll}

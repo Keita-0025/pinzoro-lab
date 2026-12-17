@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { LocalSessionConfig } from "@/features/session/localRoundStart";
 import {
   INITIAL_LOCAL_SESSION_STATE,
-  type LocalSessionConfig,
   type LocalSessionStoreState,
   localSessionReducer,
 } from "@/features/session/localSessionReducer";
+import { keepSpectatingAll } from "@/features/session/localSessionReducer.testHelpers";
 
 const BASE_CHINCHIRO_CONFIG: LocalSessionConfig = {
   gameType: "chinchiro",
@@ -87,7 +88,7 @@ describe("localSessionReducer fixed_bet_shortage spectator continuation", () => 
       50, 1750, 1100, 1100,
     ]);
 
-    const childBlocked = localSessionReducer(childShortage, {
+    const childBlocked = localSessionReducer(keepSpectatingAll(childShortage), {
       type: "SWITCH_GAME",
       gameType: "blackjack",
     });
@@ -117,7 +118,7 @@ describe("localSessionReducer fixed_bet_shortage spectator continuation", () => 
       4950, 50, 1500, 1500,
     ]);
 
-    const parentBlocked = localSessionReducer(parentShortage, {
+    const parentBlocked = localSessionReducer(keepSpectatingAll(parentShortage), {
       type: "SWITCH_GAME",
       gameType: "blackjack",
     });
@@ -146,7 +147,10 @@ describe("localSessionReducer fixed_bet_shortage spectator continuation", () => 
       ["local-4", 100],
     ]);
     state = localSessionReducer(state, { type: "APPLY_ROLL", dice: [1, 1, 1] });
-    state = localSessionReducer(state, { type: "SWITCH_GAME", gameType: "blackjack" });
+    state = localSessionReducer(keepSpectatingAll(state), {
+      type: "SWITCH_GAME",
+      gameType: "blackjack",
+    });
 
     state = localSessionReducer(state, { type: "CONTINUE_WITH_SHORTAGE_SPECTATORS" });
     expect(state.roundBlock).toBeNull();
@@ -157,21 +161,21 @@ describe("localSessionReducer fixed_bet_shortage spectator continuation", () => 
     expect(state.activeCycleNo).toBe(1);
 
     state = finishBlackjackRound(state);
-    state = localSessionReducer(state, { type: "NEXT_ROUND" });
+    state = localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" });
     expect(state.roundBlock).toBeNull();
     expect(state.activeRound?.state.parentId).toBe("local-4");
     expect(state.activeRound?.state.childIds).toEqual(["local-1", "local-3"]);
     expect(state.activeCycleNo).toBe(1);
 
     state = finishBlackjackRound(state);
-    state = localSessionReducer(state, { type: "NEXT_ROUND" });
+    state = localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" });
     expect(state.roundBlock).toBeNull();
     expect(state.activeRound?.state.parentId).toBe("local-1");
     expect(state.activeRound?.state.childIds).toEqual(["local-3", "local-4"]);
     expect(state.activeCycleNo).toBe(2);
 
     state = finishBlackjackRound(state);
-    state = localSessionReducer(state, { type: "NEXT_ROUND" });
+    state = localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" });
     expect(state.roundBlock).toBeNull();
     expect(state.activeRound?.state.parentId).toBe("local-3");
     expect(state.activeRound?.state.childIds).toEqual(["local-1", "local-4"]);
@@ -188,7 +192,10 @@ describe("localSessionReducer fixed_bet_shortage spectator continuation", () => 
     state = localSessionReducer(state, { type: "APPLY_ROLL", dice: [1, 2, 3] });
     expect(state.session?.participants.map((p) => p.currentChips)).toEqual([50, 1750, 1200]);
 
-    state = localSessionReducer(state, { type: "SWITCH_GAME", gameType: "blackjack" });
+    state = localSessionReducer(keepSpectatingAll(state), {
+      type: "SWITCH_GAME",
+      gameType: "blackjack",
+    });
     expect(state.roundBlock?.reason).toBe("fixed_bet_shortage");
 
     mockImmediateChildNaturalBlackjackShuffle();
@@ -216,7 +223,7 @@ describe("localSessionReducer fixed_bet_shortage spectator continuation", () => 
 
     vi.restoreAllMocks();
     vi.spyOn(Math, "random").mockReturnValue(0);
-    const nextState = localSessionReducer(state, { type: "NEXT_ROUND" });
+    const nextState = localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" });
     expect(nextState.roundBlock).toBeNull();
     expect(nextState.shortageSpectatorIds).toEqual(["local-1"]);
     expect(nextState.activeRound?.gameType).toBe("blackjack");
@@ -236,7 +243,10 @@ describe("localSessionReducer fixed_bet_shortage spectator continuation", () => 
       ["local-4", 100],
     ]);
     state = localSessionReducer(state, { type: "APPLY_ROLL", dice: [1, 1, 1] });
-    state = localSessionReducer(state, { type: "SWITCH_GAME", gameType: "blackjack" });
+    state = localSessionReducer(keepSpectatingAll(state), {
+      type: "SWITCH_GAME",
+      gameType: "blackjack",
+    });
     state = localSessionReducer(state, { type: "CONTINUE_WITH_SHORTAGE_SPECTATORS" });
 
     state = localSessionReducer(state, {
@@ -248,7 +258,7 @@ describe("localSessionReducer fixed_bet_shortage spectator continuation", () => 
     expect(state.shortageSpectatorIds).toEqual(["local-2"]);
 
     state = finishBlackjackRound(state);
-    state = localSessionReducer(state, { type: "NEXT_ROUND" });
+    state = localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" });
     expect(state.roundBlock).toBeNull();
     expect(state.activeRound?.state.parentId).toBe("local-4");
     expect(state.activeRound?.state.childIds).toEqual(["local-1", "local-3"]);
@@ -264,7 +274,7 @@ describe("localSessionReducer fixed_bet_shortage spectator continuation", () => 
     expect(state.activeRound?.state.childIds).toEqual(["local-1", "local-3"]);
 
     state = finishBlackjackRound(state);
-    state = localSessionReducer(state, { type: "NEXT_ROUND" });
+    state = localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" });
     expect(state.roundBlock).toBeNull();
     expect(state.activeRound?.state.parentId).toBe("local-1");
     expect(state.activeRound?.state.childIds).toEqual(["local-2", "local-3", "local-4"]);
@@ -273,7 +283,7 @@ describe("localSessionReducer fixed_bet_shortage spectator continuation", () => 
     state = finishBlackjackRound(state, ["local-2"]);
     expect(state.session?.participants[1]?.currentChips).toBe(50);
 
-    state = localSessionReducer(state, { type: "NEXT_ROUND" });
+    state = localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" });
     expect(state.activeRound).toBeNull();
     expect(state.roundBlock).toEqual({
       reason: "fixed_bet_shortage",
@@ -294,7 +304,10 @@ describe("localSessionReducer fixed_bet_shortage spectator continuation", () => 
     let twoPlayers = startChinchiro(["アリス", "ボブ"]);
     twoPlayers = confirmBetsInOrder(twoPlayers, 0, [["local-2", 190]]);
     twoPlayers = localSessionReducer(twoPlayers, { type: "APPLY_ROLL", dice: [1, 1, 1] });
-    twoPlayers = localSessionReducer(twoPlayers, { type: "SWITCH_GAME", gameType: "blackjack" });
+    twoPlayers = localSessionReducer(keepSpectatingAll(twoPlayers), {
+      type: "SWITCH_GAME",
+      gameType: "blackjack",
+    });
 
     expect(twoPlayers.roundBlock).toEqual({
       reason: "fixed_bet_shortage",
@@ -324,7 +337,10 @@ describe("localSessionReducer fixed_bet_shortage spectator continuation", () => 
       150, 50, 50, 7750,
     ]);
 
-    fourPlayers = localSessionReducer(fourPlayers, { type: "SWITCH_GAME", gameType: "blackjack" });
+    fourPlayers = localSessionReducer(keepSpectatingAll(fourPlayers), {
+      type: "SWITCH_GAME",
+      gameType: "blackjack",
+    });
     expect(fourPlayers.roundBlock).toEqual({
       reason: "fixed_bet_shortage",
       continuationLineup: {
@@ -348,7 +364,7 @@ describe("localSessionReducer fixed_bet_shortage spectator continuation", () => 
     fourPlayers = finishBlackjackRound(fourPlayers, ["local-1"]);
     expect(fourPlayers.session?.participants[0]?.currentChips).toBe(50);
 
-    fourPlayers = localSessionReducer(fourPlayers, { type: "NEXT_ROUND" });
+    fourPlayers = localSessionReducer(keepSpectatingAll(fourPlayers), { type: "NEXT_ROUND" });
     expect(fourPlayers.roundBlock).toEqual({
       reason: "fixed_bet_shortage",
       continuationLineup: null,
@@ -372,11 +388,17 @@ describe("localSessionReducer fixed_bet_shortage spectator continuation", () => 
     state = localSessionReducer(state, { type: "APPLY_ROLL", dice: [1, 2, 3] });
     expect(state.session?.participants.map((p) => p.currentChips)).toEqual([50, 1750, 1200]);
 
-    state = localSessionReducer(state, { type: "SWITCH_GAME", gameType: "blackjack" });
+    state = localSessionReducer(keepSpectatingAll(state), {
+      type: "SWITCH_GAME",
+      gameType: "blackjack",
+    });
     state = localSessionReducer(state, { type: "CONTINUE_WITH_SHORTAGE_SPECTATORS" });
     expect(state.shortageSpectatorIds).toEqual(["local-1"]);
 
-    state = localSessionReducer(state, { type: "SWITCH_GAME", gameType: "chinchiro" });
+    state = localSessionReducer(keepSpectatingAll(state), {
+      type: "SWITCH_GAME",
+      gameType: "chinchiro",
+    });
     expect(state.shortageSpectatorIds).toEqual([]);
     expect(state.roundBlock).toBeNull();
     expect(state.betPhase).toEqual({
@@ -406,7 +428,10 @@ describe("localSessionReducer fixed_bet_shortage spectator continuation", () => 
       ["local-3", 100],
     ]);
     state = localSessionReducer(state, { type: "APPLY_ROLL", dice: [1, 2, 3] });
-    state = localSessionReducer(state, { type: "SWITCH_GAME", gameType: "blackjack" });
+    state = localSessionReducer(keepSpectatingAll(state), {
+      type: "SWITCH_GAME",
+      gameType: "blackjack",
+    });
     state = localSessionReducer(state, { type: "CONTINUE_WITH_SHORTAGE_SPECTATORS" });
     expect(state.shortageSpectatorIds).toEqual(["local-1"]);
     const roundBeforeFinish = state.activeRound;

@@ -1,24 +1,31 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { CASINO_THEME } from "@/components/casino/theme.data";
+import type { RejoinChoiceState } from "@/domain/session/rejoinChoice";
 import type { SessionState } from "@/domain/session/session";
 
 type SessionParticipant = SessionState["participants"][number];
 
 interface SpectatorRejoinChoiceCardProps {
-  readonly candidates: readonly SessionParticipant[];
-  readonly keepSpectatingIds: readonly string[];
+  readonly participants: readonly SessionParticipant[];
+  readonly rejoinChoice: RejoinChoiceState;
   readonly requiredChips: number;
   readonly onRejoinWithChips: (participantId: string) => void;
   readonly onKeepSpectating: (participantId: string) => void;
 }
 
 export function SpectatorRejoinChoiceCard({
-  candidates,
-  keepSpectatingIds,
+  participants,
+  rejoinChoice,
   requiredChips,
   onRejoinWithChips,
   onKeepSpectating,
 }: SpectatorRejoinChoiceCardProps) {
+  const keepSpectatingIds = rejoinChoice.keepSpectatingIds;
+  const candidates = participants.filter(
+    (participant) =>
+      rejoinChoice.pendingIds.includes(participant.id) ||
+      keepSpectatingIds.includes(participant.id),
+  );
   if (candidates.length === 0) {
     return null;
   }

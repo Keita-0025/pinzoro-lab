@@ -17,7 +17,7 @@ import { BlackjackTableView } from "@/features/games/blackjack/BlackjackTableVie
 import { formatHandLabel, getHandAccentColor } from "@/features/games/chinchiro/handLabel";
 import { SlotMachineRenderer } from "@/features/games/chinchiro/renderers/slot/SlotMachineRenderer";
 import { LocalPauseCard } from "@/features/session/LocalPauseCard";
-import type { LocalBetPhase, LocalRoundBlock } from "@/features/session/localSessionReducer";
+import type { LocalBetPhase, LocalRoundBlock } from "@/features/session/localRoundStart";
 
 type SessionParticipant = SessionState["participants"][number];
 

@@ -2,9 +2,9 @@ import { createContext, type ReactNode, useContext, useMemo, useReducer } from "
 import type { BlackjackAction } from "@/domain/games/blackjack/roundState";
 import type { DiceRoll } from "@/domain/games/chinchiro/rules";
 import type { GameType } from "@/domain/session/session";
+import type { LocalSessionConfig } from "@/features/session/localRoundStart";
 import {
   INITIAL_LOCAL_SESSION_STATE,
-  type LocalSessionConfig,
   type LocalSessionStoreState,
   localSessionReducer,
 } from "@/features/session/localSessionReducer";
@@ -19,6 +19,7 @@ interface LocalSessionContextValue {
   switchGame(gameType: GameType): void;
   nextRound(): void;
   continueWithShortageSpectators(): void;
+  keepSpectating(participantId: string): void;
   addChips(participantId: string, amount: number): void;
   finishSession(): void;
   resumeSession(): void;
@@ -43,6 +44,7 @@ export function LocalSessionProvider({ children }: { readonly children: ReactNod
       switchGame: (gameType) => dispatch({ type: "SWITCH_GAME", gameType }),
       nextRound: () => dispatch({ type: "NEXT_ROUND" }),
       continueWithShortageSpectators: () => dispatch({ type: "CONTINUE_WITH_SHORTAGE_SPECTATORS" }),
+      keepSpectating: (participantId) => dispatch({ type: "KEEP_SPECTATING", participantId }),
       addChips: (participantId, amount) => dispatch({ type: "ADD_CHIPS", participantId, amount }),
       finishSession: () => dispatch({ type: "FINISH_SESSION" }),
       resumeSession: () => dispatch({ type: "RESUME_SESSION" }),

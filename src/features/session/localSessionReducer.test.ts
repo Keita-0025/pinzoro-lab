@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { MAX_CUSTOM_BET_AMOUNT } from "@/domain/chips/customBetInput";
+import type { LocalSessionConfig } from "@/features/session/localRoundStart";
 import {
   INITIAL_LOCAL_SESSION_STATE,
-  type LocalSessionConfig,
   type LocalSessionStoreState,
   localSessionReducer,
 } from "@/features/session/localSessionReducer";
+import { keepSpectatingAll } from "@/features/session/localSessionReducer.testHelpers";
 
 const BASE_CHINCHIRO_CONFIG: LocalSessionConfig = {
   gameType: "chinchiro",
@@ -78,7 +79,7 @@ describe("localSessionReducer BET phase and game switching", () => {
     expect(state.roundBlock).toBeNull();
 
     expect(localSessionReducer(state, { type: "APPLY_ROLL", dice: [1, 1, 1] })).toBe(state);
-    expect(localSessionReducer(state, { type: "NEXT_ROUND" })).toBe(state);
+    expect(localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" })).toBe(state);
     for (const amount of [0, -100, 1.5, Number.NaN]) {
       expect(
         localSessionReducer(state, {
@@ -139,7 +140,7 @@ describe("localSessionReducer BET phase and game switching", () => {
       expect(state.activeRound.state.childBets).toEqual({ "local-2": 500, "local-3": 200 });
     }
 
-    expect(localSessionReducer(state, { type: "NEXT_ROUND" })).toBe(state);
+    expect(localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" })).toBe(state);
     expect(
       localSessionReducer(state, {
         type: "CONFIRM_CHILD_BET",
@@ -152,7 +153,7 @@ describe("localSessionReducer BET phase and game switching", () => {
     state = localSessionReducer(state, { type: "APPLY_ROLL", dice: [1, 1, 1] });
     expect(state.session?.participants.map((p) => p.currentChips)).toEqual([4500, -1500, 0]);
 
-    const pausedState = localSessionReducer(state, { type: "NEXT_ROUND" });
+    const pausedState = localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" });
     expect(pausedState.activeRound).toBeNull();
     expect(pausedState.betPhase).toBeNull();
     expect(pausedState.activeCycleNo).toBeNull();
@@ -176,7 +177,9 @@ describe("localSessionReducer BET phase and game switching", () => {
     expect(reboughtState.session?.currentParentIndex).toBe(1);
     expect(reboughtState.session?.cycleNo).toBe(1);
 
-    const resumedState = localSessionReducer(reboughtState, { type: "NEXT_ROUND" });
+    const resumedState = localSessionReducer(keepSpectatingAll(reboughtState), {
+      type: "NEXT_ROUND",
+    });
     expect(resumedState.activeRound).toBeNull();
     expect(resumedState.roundBlock).toBeNull();
     expect(resumedState.betPhase).toEqual({
@@ -219,7 +222,9 @@ describe("localSessionReducer BET phase and game switching", () => {
     let state = startChinchiro(["アリス", "ボブ", "チャーリー"]);
     state = confirmBetsInOrder(state, 0, [["local-2", 500]]);
 
-    expect(localSessionReducer(state, { type: "SWITCH_GAME", gameType: "chinchiro" })).toBe(state);
+    expect(
+      localSessionReducer(keepSpectatingAll(state), { type: "SWITCH_GAME", gameType: "chinchiro" }),
+    ).toBe(state);
 
     const finishedDuringBet = localSessionReducer(state, { type: "FINISH_SESSION" });
     expect(finishedDuringBet.betPhase).toBeNull();
@@ -243,7 +248,10 @@ describe("localSessionReducer BET phase and game switching", () => {
     expect(state.session?.currentParentIndex).toBe(1);
     expect(state.session?.rounds[0]?.gameType).toBe("chinchiro");
 
-    state = localSessionReducer(state, { type: "SWITCH_GAME", gameType: "blackjack" });
+    state = localSessionReducer(keepSpectatingAll(state), {
+      type: "SWITCH_GAME",
+      gameType: "blackjack",
+    });
     expect(state.config.gameType).toBe("blackjack");
     expect(state.betPhase).toBeNull();
     expect(state.activeRound?.gameType).toBe("blackjack");
@@ -254,7 +262,7 @@ describe("localSessionReducer BET phase and game switching", () => {
     expect(state.session?.rounds).toHaveLength(2);
     expect(state.session?.rounds[1]?.gameType).toBe("blackjack");
 
-    const backToChinchiro = localSessionReducer(state, {
+    const backToChinchiro = localSessionReducer(keepSpectatingAll(state), {
       type: "SWITCH_GAME",
       gameType: "chinchiro",
     });
@@ -277,7 +285,7 @@ describe("localSessionReducer spectator participation and rebuy", () => {
       6250, -1500, -1500, 750,
     ]);
 
-    state = localSessionReducer(state, { type: "NEXT_ROUND" });
+    state = localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" });
     expect(state.betPhase).toEqual({
       parentId: "local-4",
       childIds: ["local-1"],
@@ -321,7 +329,7 @@ describe("localSessionReducer spectator participation and rebuy", () => {
     ]);
     expect(state.session?.rounds[1]?.cycleNo).toBe(1);
 
-    state = localSessionReducer(state, { type: "NEXT_ROUND" });
+    state = localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" });
     expect(state.betPhase).toEqual({
       parentId: "local-2",
       childIds: ["local-3", "local-4"],
@@ -376,7 +384,7 @@ describe("localSessionReducer spectator participation and rebuy", () => {
     expect(state.activeRound?.state.phase).toBe("SETTLED");
     expect(state.session?.participants[1]?.currentChips).toBe(500);
 
-    state = localSessionReducer(state, { type: "NEXT_ROUND" });
+    state = localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" });
     expect(state.betPhase).toEqual({
       parentId: "local-2",
       childIds: ["local-1", "local-3"],
@@ -392,7 +400,7 @@ describe("localSessionReducer spectator participation and rebuy", () => {
     state = localSessionReducer(state, { type: "APPLY_ROLL", dice: [1, 1, 1] });
     expect(state.session?.participants.map((p) => p.currentChips)).toEqual([3500, -1500]);
 
-    state = localSessionReducer(state, { type: "NEXT_ROUND" });
+    state = localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" });
     expect(state.betPhase).toBeNull();
     expect(state.activeRound).toBeNull();
     expect(state.roundBlock).toEqual({
@@ -401,13 +409,16 @@ describe("localSessionReducer spectator participation and rebuy", () => {
       spectatingParticipantIds: ["local-2"],
     });
 
-    const switchedToBj = localSessionReducer(state, { type: "SWITCH_GAME", gameType: "blackjack" });
+    const switchedToBj = localSessionReducer(keepSpectatingAll(state), {
+      type: "SWITCH_GAME",
+      gameType: "blackjack",
+    });
     expect(switchedToBj.config.gameType).toBe("blackjack");
     expect(switchedToBj.activeRound).toBeNull();
     expect(switchedToBj.betPhase).toBeNull();
     expect(switchedToBj.roundBlock?.reason).toBe("insufficient_players");
 
-    const switchedBack = localSessionReducer(switchedToBj, {
+    const switchedBack = localSessionReducer(keepSpectatingAll(switchedToBj), {
       type: "SWITCH_GAME",
       gameType: "chinchiro",
     });
@@ -422,7 +433,9 @@ describe("localSessionReducer spectator participation and rebuy", () => {
     });
     expect(stillZero.session?.participants[1]?.currentChips).toBe(0);
     expect(stillZero.roundBlock?.reason).toBe("insufficient_players");
-    expect(localSessionReducer(stillZero, { type: "NEXT_ROUND" }).betPhase).toBeNull();
+    expect(
+      localSessionReducer(keepSpectatingAll(stillZero), { type: "NEXT_ROUND" }).betPhase,
+    ).toBeNull();
 
     const recovered = localSessionReducer(stillZero, {
       type: "ADD_CHIPS",
@@ -434,7 +447,7 @@ describe("localSessionReducer spectator participation and rebuy", () => {
     expect(recovered.betPhase).toBeNull();
     expect(recovered.activeRound).toBeNull();
 
-    const resumed = localSessionReducer(recovered, { type: "NEXT_ROUND" });
+    const resumed = localSessionReducer(keepSpectatingAll(recovered), { type: "NEXT_ROUND" });
     expect(resumed.roundBlock).toBeNull();
     expect(resumed.betPhase).toEqual({
       parentId: "local-2",
@@ -478,7 +491,7 @@ describe("localSessionReducer spectator participation and rebuy", () => {
     state = localSessionReducer(state, { type: "APPLY_ROLL", dice: [1, 2, 3] });
     expect(state.session?.participants[0]?.currentChips).toBe(50);
 
-    state = localSessionReducer(state, { type: "NEXT_ROUND" });
+    state = localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" });
     expect(state.betPhase).toEqual({
       parentId: "local-2",
       childIds: ["local-1", "local-3"],
@@ -518,7 +531,10 @@ describe("localSessionReducer spectator participation and rebuy", () => {
     state = localSessionReducer(state, { type: "APPLY_ROLL", dice: [1, 2, 3] });
     expect(state.session?.participants.map((p) => p.currentChips)).toEqual([50, 1750, 1200]);
 
-    const bjBlocked = localSessionReducer(state, { type: "SWITCH_GAME", gameType: "blackjack" });
+    const bjBlocked = localSessionReducer(keepSpectatingAll(state), {
+      type: "SWITCH_GAME",
+      gameType: "blackjack",
+    });
     expect(bjBlocked.config.gameType).toBe("blackjack");
     expect(bjBlocked.activeRound).toBeNull();
     expect(bjBlocked.betPhase).toBeNull();
@@ -535,7 +551,7 @@ describe("localSessionReducer spectator participation and rebuy", () => {
       spectatingParticipantIds: [],
     });
 
-    const switchedToChinchiro = localSessionReducer(bjBlocked, {
+    const switchedToChinchiro = localSessionReducer(keepSpectatingAll(bjBlocked), {
       type: "SWITCH_GAME",
       gameType: "chinchiro",
     });
@@ -556,7 +572,7 @@ describe("localSessionReducer spectator participation and rebuy", () => {
     expect(bjRebought.roundBlock).toBeNull();
     expect(bjRebought.activeRound).toBeNull();
 
-    const bjPlaying = localSessionReducer(bjRebought, { type: "NEXT_ROUND" });
+    const bjPlaying = localSessionReducer(keepSpectatingAll(bjRebought), { type: "NEXT_ROUND" });
     expect(bjPlaying.roundBlock).toBeNull();
     expect(bjPlaying.activeRound?.gameType).toBe("blackjack");
     expect(bjPlaying.activeRound?.state.parentId).toBe("local-2");
@@ -578,7 +594,10 @@ describe("localSessionReducer spectator participation and rebuy", () => {
     state = localSessionReducer(state, { type: "APPLY_ROLL", dice: [1, 1, 1] });
     expect(state.session?.participants.map((p) => p.currentChips)).toEqual([4000, -1500, 500]);
 
-    const bjStarted = localSessionReducer(state, { type: "SWITCH_GAME", gameType: "blackjack" });
+    const bjStarted = localSessionReducer(keepSpectatingAll(state), {
+      type: "SWITCH_GAME",
+      gameType: "blackjack",
+    });
     expect(bjStarted.roundBlock).toBeNull();
     expect(bjStarted.activeRound?.gameType).toBe("blackjack");
     expect(bjStarted.activeRound?.state.parentId).toBe("local-3");
@@ -611,7 +630,7 @@ describe("localSessionReducer spectator participation and rebuy", () => {
     expect(reboughtOnSettled.session?.currentParentIndex).toBe(2);
     expect(reboughtOnSettled.session?.cycleNo).toBe(1);
 
-    state = localSessionReducer(state, { type: "NEXT_ROUND" });
+    state = localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" });
     expect(state.betPhase?.parentId).toBe("local-4");
     expect(state.session?.currentParentIndex).toBe(3);
 

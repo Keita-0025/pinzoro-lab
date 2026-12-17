@@ -4,7 +4,7 @@ import { ChipStackView } from "@/components/ChipStackView";
 import { CASINO_THEME } from "@/components/casino/theme.data";
 import { GAME_CATALOG, getGameCatalogEntry } from "@/domain/games/catalog.data";
 import type { GameType } from "@/domain/session/session";
-import type { LocalSessionConfig } from "@/features/session/localSessionReducer";
+import type { LocalSessionConfig } from "@/features/session/localRoundStart";
 
 const INITIAL_CHIP_OPTIONS = [500, 1000, 2000, 5000] as const;
 const BASE_BET_OPTIONS = [50, 100, 200, 500] as const;

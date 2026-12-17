@@ -1,21 +1,21 @@
 import { MAX_CUSTOM_BET_AMOUNT } from "@/domain/chips/customBetInput";
 import { type ActiveRound, isActiveRoundSettled } from "@/domain/games/activeRound";
-import {
-  applyBlackjackAction,
-  type BlackjackAction,
-  createBlackjackRound,
-} from "@/domain/games/blackjack/roundState";
+import { applyBlackjackAction, type BlackjackAction } from "@/domain/games/blackjack/roundState";
 import { applyRollToRound, createChinchiroRound } from "@/domain/games/chinchiro/roundState";
 import type { DiceRoll } from "@/domain/games/chinchiro/rules";
 import {
   canPlaceBetAmount,
   findDefaultBetShortageChildIds,
   mergeShortageSpectatorIds,
-  planNextRound,
-  pruneShortageSpectatorIds,
-  type RoundLineup,
-  type RoundPlanResult,
 } from "@/domain/session/participation";
+import {
+  applyChipsToRejoinChoice,
+  chooseKeepSpectating,
+  EMPTY_REJOIN_CHOICE,
+  hasPendingRejoinChoice,
+  type RejoinChoiceState,
+  requiredChipsToRejoin,
+} from "@/domain/session/rejoinChoice";
 import {
   addChipsToParticipant,
   createSession,
@@ -26,38 +26,17 @@ import {
   type SessionState,
   type SessionSummaryEntry,
 } from "@/domain/session/session";
-
-export interface LocalSessionConfig {
-  readonly gameType: GameType;
-  readonly initialChips: number;
-  readonly baseBet: number;
-  readonly maxRolls: number;
-  readonly allowVita: boolean;
-  readonly vitaTriggerRate: number;
-}
-
-export interface LocalBetPhase {
-  readonly parentId: string;
-  readonly childIds: readonly string[];
-  readonly cycleNo: number;
-  readonly activeChildIndex: number;
-  readonly bets: Readonly<Record<string, number>>;
-}
-
-export type LocalRoundBlock =
-  | {
-      readonly reason: "insufficient_players";
-      readonly eligibleParticipantIds: readonly string[];
-      readonly spectatingParticipantIds: readonly string[];
-    }
-  | {
-      readonly reason: "fixed_bet_shortage";
-      readonly continuationLineup: RoundLineup | null;
-      readonly shortageParticipantIds: readonly string[];
-      readonly requiredBet: number;
-      readonly eligibleParticipantIds: readonly string[];
-      readonly spectatingParticipantIds: readonly string[];
-    };
+import {
+  type LocalBetPhase,
+  type LocalRoundBlock,
+  type LocalSessionConfig,
+  planSessionRound,
+  resolveBetMode,
+  settleRoundChoices,
+  startRoundForSession,
+  syncShortageSpectatorIds,
+  toRoundBlock,
+} from "@/features/session/localRoundStart";
 
 interface LocalResumeSnapshot {
   readonly betPhase: LocalBetPhase | null;
@@ -65,6 +44,7 @@ interface LocalResumeSnapshot {
   readonly activeCycleNo: number | null;
   readonly roundBlock: LocalRoundBlock | null;
   readonly shortageSpectatorIds: readonly string[];
+  readonly rejoinChoice: RejoinChoiceState;
 }
 
 export interface LocalSessionStoreState {
@@ -75,6 +55,7 @@ export interface LocalSessionStoreState {
   readonly activeCycleNo: number | null;
   readonly roundBlock: LocalRoundBlock | null;
   readonly shortageSpectatorIds: readonly string[];
+  readonly rejoinChoice: RejoinChoiceState;
   readonly resumeSnapshot: LocalResumeSnapshot | null;
   readonly summary: readonly SessionSummaryEntry[];
 }
@@ -97,6 +78,7 @@ export type LocalSessionAction =
   | { readonly type: "SWITCH_GAME"; readonly gameType: GameType }
   | { readonly type: "NEXT_ROUND" }
   | { readonly type: "CONTINUE_WITH_SHORTAGE_SPECTATORS" }
+  | { readonly type: "KEEP_SPECTATING"; readonly participantId: string }
   | { readonly type: "ADD_CHIPS"; readonly participantId: string; readonly amount: number }
   | { readonly type: "FINISH_SESSION" }
   | { readonly type: "RESUME_SESSION" }
@@ -117,143 +99,10 @@ export const INITIAL_LOCAL_SESSION_STATE: LocalSessionStoreState = {
   activeCycleNo: null,
   roundBlock: null,
   shortageSpectatorIds: [],
+  rejoinChoice: EMPTY_REJOIN_CHOICE,
   resumeSnapshot: null,
   summary: [],
 };
-
-function toRoundBlock(plan: Extract<RoundPlanResult, { status: "blocked" }>): LocalRoundBlock {
-  if (plan.reason === "insufficient_players") {
-    return {
-      reason: "insufficient_players",
-      eligibleParticipantIds: plan.eligibleParticipantIds,
-      spectatingParticipantIds: plan.spectatingParticipantIds,
-    };
-  }
-  return {
-    reason: "fixed_bet_shortage",
-    continuationLineup: plan.continuationLineup,
-    shortageParticipantIds: plan.shortageParticipantIds,
-    requiredBet: plan.requiredBet,
-    eligibleParticipantIds: plan.eligibleParticipantIds,
-    spectatingParticipantIds: plan.spectatingParticipantIds,
-  };
-}
-
-function syncShortageSpectatorIds(
-  session: SessionState,
-  config: LocalSessionConfig,
-  shortageSpectatorIds: readonly string[],
-): readonly string[] {
-  if (config.gameType !== "blackjack") {
-    return [];
-  }
-  return pruneShortageSpectatorIds({
-    participants: session.participants,
-    baseBet: config.baseBet,
-    acknowledgedIds: shortageSpectatorIds,
-  });
-}
-
-function planSessionRound(
-  session: SessionState,
-  config: LocalSessionConfig,
-  shortageSpectatorIds: readonly string[],
-): RoundPlanResult {
-  const lastRoundRecord = session.rounds[session.rounds.length - 1] ?? null;
-  const betMode = config.gameType === "blackjack" ? "fixed" : "custom";
-  return planNextRound({
-    participants: session.participants,
-    lastRound: lastRoundRecord
-      ? {
-          parentParticipantId: lastRoundRecord.parentParticipantId,
-          cycleNo: lastRoundRecord.cycleNo,
-        }
-      : null,
-    betMode,
-    baseBet: config.baseBet,
-    acknowledgedShortageSpectatorIds: betMode === "fixed" ? shortageSpectatorIds : [],
-  });
-}
-
-function startRoundForSession(
-  session: SessionState,
-  config: LocalSessionConfig,
-  shortageSpectatorIds: readonly string[],
-): {
-  readonly session: SessionState;
-  readonly betPhase: LocalBetPhase | null;
-  readonly activeRound: ActiveRound | null;
-  readonly activeCycleNo: number | null;
-  readonly roundBlock: LocalRoundBlock | null;
-  readonly shortageSpectatorIds: readonly string[];
-} {
-  const nextShortageSpectatorIds = syncShortageSpectatorIds(session, config, shortageSpectatorIds);
-  const plan = planSessionRound(session, config, nextShortageSpectatorIds);
-  if (plan.status === "blocked") {
-    return {
-      session,
-      betPhase: null,
-      activeRound: null,
-      activeCycleNo: null,
-      roundBlock: toRoundBlock(plan),
-      shortageSpectatorIds: nextShortageSpectatorIds,
-    };
-  }
-
-  const { parentId, childIds, cycleNo } = plan.lineup;
-
-  if (config.gameType === "blackjack") {
-    const bjState = createBlackjackRound({
-      parentId,
-      childIds,
-      baseBet: config.baseBet,
-    });
-    const activeRound: ActiveRound = { gameType: "blackjack", state: bjState };
-    if (bjState.phase === "SETTLED") {
-      const updatedSession = recordRoundAndAdvanceParent(session, {
-        gameType: "blackjack",
-        parentParticipantId: parentId,
-        cycleNo,
-        chipDeltas: bjState.chipDeltas,
-      });
-      return {
-        session: updatedSession,
-        betPhase: null,
-        activeRound,
-        activeCycleNo: cycleNo,
-        roundBlock: null,
-        shortageSpectatorIds: syncShortageSpectatorIds(
-          updatedSession,
-          config,
-          nextShortageSpectatorIds,
-        ),
-      };
-    }
-    return {
-      session,
-      betPhase: null,
-      activeRound,
-      activeCycleNo: cycleNo,
-      roundBlock: null,
-      shortageSpectatorIds: nextShortageSpectatorIds,
-    };
-  }
-
-  return {
-    session,
-    betPhase: {
-      parentId,
-      childIds,
-      cycleNo,
-      activeChildIndex: 0,
-      bets: {},
-    },
-    activeRound: null,
-    activeCycleNo: cycleNo,
-    roundBlock: null,
-    shortageSpectatorIds: nextShortageSpectatorIds,
-  };
-}
 
 function reduceConfirmChildBet(
   state: LocalSessionStoreState,
@@ -393,11 +242,7 @@ function reduceApplyRoll(
     ...state,
     session: updatedSession,
     activeRound: nextRound,
-    shortageSpectatorIds: syncShortageSpectatorIds(
-      updatedSession,
-      state.config,
-      state.shortageSpectatorIds,
-    ),
+    ...settleRoundChoices(updatedSession, state.config, state.shortageSpectatorIds),
   };
 }
 
@@ -428,11 +273,7 @@ function reduceApplyBlackjackAction(
     ...state,
     session: updatedSession,
     activeRound: nextRound,
-    shortageSpectatorIds: syncShortageSpectatorIds(
-      updatedSession,
-      state.config,
-      state.shortageSpectatorIds,
-    ),
+    ...settleRoundChoices(updatedSession, state.config, state.shortageSpectatorIds),
   };
 }
 
@@ -440,7 +281,7 @@ function reduceSwitchGame(
   state: LocalSessionStoreState,
   gameType: GameType,
 ): LocalSessionStoreState {
-  if (state.session?.status === "finished") {
+  if (state.session?.status === "finished" || hasPendingRejoinChoice(state.rejoinChoice)) {
     return state;
   }
   if (
@@ -460,12 +301,21 @@ function reduceSwitchGame(
   return {
     ...state,
     config: nextConfig,
-    ...startRoundForSession(state.session, nextConfig, nextShortageSpectatorIds),
+    ...startRoundForSession(
+      state.session,
+      nextConfig,
+      nextShortageSpectatorIds,
+      state.rejoinChoice,
+    ),
   };
 }
 
 function reduceNextRound(state: LocalSessionStoreState): LocalSessionStoreState {
-  if (state.session?.status !== "playing" || state.betPhase !== null) {
+  if (
+    state.session?.status !== "playing" ||
+    state.betPhase !== null ||
+    hasPendingRejoinChoice(state.rejoinChoice)
+  ) {
     return state;
   }
   const canStartFromSettled = state.activeRound !== null && isActiveRoundSettled(state.activeRound);
@@ -475,8 +325,26 @@ function reduceNextRound(state: LocalSessionStoreState): LocalSessionStoreState 
   }
   return {
     ...state,
-    ...startRoundForSession(state.session, state.config, state.shortageSpectatorIds),
+    ...startRoundForSession(
+      state.session,
+      state.config,
+      state.shortageSpectatorIds,
+      state.rejoinChoice,
+    ),
   };
+}
+
+function reduceKeepSpectating(
+  state: LocalSessionStoreState,
+  participantId: string,
+): LocalSessionStoreState {
+  if (state.session?.status !== "playing") {
+    return state;
+  }
+  const nextRejoinChoice = chooseKeepSpectating(state.rejoinChoice, participantId);
+  return nextRejoinChoice === state.rejoinChoice
+    ? state
+    : { ...state, rejoinChoice: nextRejoinChoice };
 }
 
 function reduceContinueWithShortageSpectators(
@@ -500,7 +368,12 @@ function reduceContinueWithShortageSpectators(
   });
   return {
     ...state,
-    ...startRoundForSession(state.session, state.config, mergedShortageSpectatorIds),
+    ...startRoundForSession(
+      state.session,
+      state.config,
+      mergedShortageSpectatorIds,
+      state.rejoinChoice,
+    ),
   };
 }
 
@@ -523,19 +396,33 @@ function reduceAddChips(
     state.config,
     state.shortageSpectatorIds,
   );
+  const nextRejoinChoice = applyChipsToRejoinChoice(state.rejoinChoice, {
+    participantId,
+    currentChips:
+      updatedSession.participants.find((participant) => participant.id === participantId)
+        ?.currentChips ?? 0,
+    requiredChips: requiredChipsToRejoin(resolveBetMode(state.config), state.config.baseBet),
+  });
   if (state.betPhase !== null || state.activeRound !== null) {
     return {
       ...state,
       session: updatedSession,
       shortageSpectatorIds: nextShortageSpectatorIds,
+      rejoinChoice: nextRejoinChoice,
     };
   }
-  const plan = planSessionRound(updatedSession, state.config, nextShortageSpectatorIds);
+  const plan = planSessionRound(
+    updatedSession,
+    state.config,
+    nextShortageSpectatorIds,
+    nextRejoinChoice,
+  );
   return {
     ...state,
     session: updatedSession,
     roundBlock: plan.status === "blocked" ? toRoundBlock(plan) : null,
     shortageSpectatorIds: nextShortageSpectatorIds,
+    rejoinChoice: nextRejoinChoice,
   };
 }
 
@@ -549,6 +436,7 @@ function reduceFinishSession(state: LocalSessionStoreState): LocalSessionStoreSt
     activeCycleNo: state.activeCycleNo,
     roundBlock: state.roundBlock,
     shortageSpectatorIds: state.shortageSpectatorIds,
+    rejoinChoice: state.rejoinChoice,
   };
   const { session, summary } = finishSession(state.session);
   return {
@@ -559,6 +447,7 @@ function reduceFinishSession(state: LocalSessionStoreState): LocalSessionStoreSt
     activeCycleNo: null,
     roundBlock: null,
     shortageSpectatorIds: [],
+    rejoinChoice: EMPTY_REJOIN_CHOICE,
     resumeSnapshot,
     summary,
   };
@@ -582,6 +471,7 @@ function reduceResumeSession(state: LocalSessionStoreState): LocalSessionStoreSt
         state.config,
         state.resumeSnapshot.shortageSpectatorIds,
       ),
+      rejoinChoice: state.resumeSnapshot.rejoinChoice,
       resumeSnapshot: null,
       summary: [],
     };
@@ -639,6 +529,9 @@ export function localSessionReducer(
 
     case "CONTINUE_WITH_SHORTAGE_SPECTATORS":
       return reduceContinueWithShortageSpectators(state);
+
+    case "KEEP_SPECTATING":
+      return reduceKeepSpectating(state, action.participantId);
 
     case "ADD_CHIPS":
       return reduceAddChips(state, action.participantId, action.amount);

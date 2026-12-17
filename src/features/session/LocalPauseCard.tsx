@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { CASINO_THEME } from "@/components/casino/theme.data";
 import type { GameType, SessionState } from "@/domain/session/session";
-import type { LocalRoundBlock } from "@/features/session/localSessionReducer";
+import type { LocalRoundBlock } from "@/features/session/localRoundStart";
 import { formatContinueWithShortageSpectatorsLabel } from "@/features/session/shortageSpectateLabel";
 
 type SessionParticipant = SessionState["participants"][number];

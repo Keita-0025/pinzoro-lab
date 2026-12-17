@@ -5,6 +5,7 @@ import {
   type LocalSessionStoreState,
   localSessionReducer,
 } from "@/features/session/localSessionReducer";
+import { keepSpectatingAll } from "@/features/session/localSessionReducer.testHelpers";
 
 const BASE_CHINCHIRO_CONFIG = {
   gameType: "chinchiro" as const,
@@ -160,7 +161,7 @@ describe("localSessionReducer finish and resume", () => {
     expect(resumed.activeRound).toEqual(settledRound);
     expect(resumed.session?.rounds).toHaveLength(1);
 
-    const next = localSessionReducer(resumed, { type: "NEXT_ROUND" });
+    const next = localSessionReducer(keepSpectatingAll(resumed), { type: "NEXT_ROUND" });
     expect(next.activeRound).toBeNull();
     expect(next.betPhase?.parentId).toBe("local-2");
   });
@@ -168,7 +169,7 @@ describe("localSessionReducer finish and resume", () => {
   it("roundBlockの一時停止中およびリバイ直後の待機中に終了して再開すると元の状態を復元する", () => {
     let state = confirmBetsInOrder(startChinchiro(["アリス", "ボブ"]), 0, [["local-2", 500]]);
     state = applyRoll(state, [1, 1, 1]);
-    state = localSessionReducer(state, { type: "NEXT_ROUND" });
+    state = localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" });
     expect(state.roundBlock?.reason).toBe("insufficient_players");
     const expectedBlock = state.roundBlock;
 
@@ -196,7 +197,9 @@ describe("localSessionReducer finish and resume", () => {
     expect(resumedWaiting.activeRound).toBeNull();
     expect(resumedWaiting.activeCycleNo).toBeNull();
 
-    const startedNext = localSessionReducer(resumedWaiting, { type: "NEXT_ROUND" });
+    const startedNext = localSessionReducer(keepSpectatingAll(resumedWaiting), {
+      type: "NEXT_ROUND",
+    });
     expect(startedNext.betPhase?.parentId).toBe("local-2");
   });
 
@@ -216,7 +219,7 @@ describe("localSessionReducer finish and resume", () => {
       participantId: "local-2",
       amount: 500,
     });
-    state = localSessionReducer(state, { type: "NEXT_ROUND" });
+    state = localSessionReducer(keepSpectatingAll(state), { type: "NEXT_ROUND" });
     state = localSessionReducer(state, { type: "SKIP_BET_PHASE_WITH_DEFAULT" });
     state = applyRoll(state, [1, 1, 1]);
 
@@ -253,7 +256,7 @@ describe("localSessionReducer finish and resume", () => {
     const finishedTwice = localSessionReducer(finishedOnce, { type: "FINISH_SESSION" });
     expect(finishedTwice).toBe(finishedOnce);
 
-    const switchedWhileFinished = localSessionReducer(finishedTwice, {
+    const switchedWhileFinished = localSessionReducer(keepSpectatingAll(finishedTwice), {
       type: "SWITCH_GAME",
       gameType: "blackjack",
     });
