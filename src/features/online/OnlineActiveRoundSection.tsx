@@ -1,6 +1,14 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { PlayerColorDot, PlayerRoleBadge } from "@/components/PlayerColorBadge";
 import type { ActiveRound } from "@/domain/games/activeRound";
 import type { BlackjackAction } from "@/domain/games/blackjack/roundState";
+import { parseChinchiroRollAttemptKey } from "@/domain/games/chinchiro/roundState";
+import { createChinchiroTurnBannerDescriptor } from "@/domain/games/chinchiro/turnBanner";
+import {
+  resolveParticipantColorById,
+  resolvePlayerColorBySeatIndex,
+} from "@/domain/session/playerColors";
+import { PARENT_GOLD_DECORATION, type PlayerColorToken } from "@/domain/session/playerColors.data";
 import { BlackjackTableView } from "@/features/games/blackjack/BlackjackTableView";
 import { formatHandLabel, getHandAccentColor } from "@/features/games/chinchiro/handLabel";
 import { SlotMachineRenderer } from "@/features/games/chinchiro/renderers/slot/SlotMachineRenderer";
@@ -74,6 +82,7 @@ function TurnCardContent({
   activeRound,
   participants,
   activePlayer,
+  activePlayerColor,
   isHost,
   isSettled,
   isSettling,
@@ -91,7 +100,9 @@ function TurnCardContent({
   | "isMutating"
   | "isMyTurn"
   | "onNextRound"
->) {
+> & {
+  readonly activePlayerColor: PlayerColorToken;
+}) {
   if (isSettled) {
     const nextDisabled = isSettling || isMutating;
     return (
@@ -118,12 +129,13 @@ function TurnCardContent({
   const turnOwnerText = `${activePlayer?.displayName ?? "-"} の番${isMyTurn ? "（あなた！）" : ""}`;
 
   if (activeRound.gameType === "chinchiro") {
-    const roleLabel = activeRound.state.phase === "PARENT_TURN" ? "親" : "子";
+    const isParent = activeRound.state.phase === "PARENT_TURN";
     const remainingRolls = activeRound.state.maxRolls - activeRound.state.rollsUsed;
     return (
       <View style={styles.compactRow}>
         <View style={styles.compactMain}>
-          <Text style={styles.compactRole}>{roleLabel}</Text>
+          <PlayerRoleBadge color={activePlayerColor} playerRole={isParent ? "parent" : "child"} />
+          <PlayerColorDot color={activePlayerColor} isParent={isParent} size={9} />
           <Text numberOfLines={1} style={styles.compactOwner}>
             {turnOwnerText}
           </Text>
@@ -151,11 +163,42 @@ function TurnCardContent({
   );
 }
 
-function resolveOnlineTableLabel(activeRound: ActiveRound): string | undefined {
-  if (activeRound.gameType !== "chinchiro" || activeRound.state.phase === "SETTLED") {
-    return undefined;
+function resolveOnlineChinchiroMeta(
+  activeRound: ActiveRound,
+  isSettled: boolean,
+  activePlayer: ParticipantRecord | undefined,
+  rollAttemptKey: string | undefined,
+) {
+  if (activeRound.gameType !== "chinchiro") {
+    return {
+      isActiveChinchiro: false,
+      isParentTurn: false,
+      remainingRolls: undefined,
+      tableLabel: undefined,
+      turnBanner: null,
+    };
   }
-  return activeRound.state.phase === "PARENT_TURN" ? "親ターン" : "子ターン";
+  const { phase, parentHand, maxRolls, rollsUsed } = activeRound.state;
+  const isActiveChinchiro = !isSettled && phase !== "SETTLED";
+  const isParentTurn = isActiveChinchiro && phase === "PARENT_TURN";
+  const roundNo = rollAttemptKey ? (parseChinchiroRollAttemptKey(rollAttemptKey)?.roundNo ?? 1) : 1;
+  let tableLabel: string | undefined;
+  if (isActiveChinchiro) {
+    tableLabel = isParentTurn ? PARENT_GOLD_DECORATION.roleLabel : "子";
+  }
+  return {
+    isActiveChinchiro,
+    isParentTurn,
+    remainingRolls: isActiveChinchiro ? maxRolls - rollsUsed : undefined,
+    tableLabel,
+    turnBanner: createChinchiroTurnBannerDescriptor({
+      roundNo,
+      phase,
+      activePlayer,
+      parentHandLabel: parentHand ? formatHandLabel(parentHand) : undefined,
+      parentHandAccentColor: parentHand ? getHandAccentColor(parentHand) : undefined,
+    }),
+  };
 }
 
 export function OnlineActiveRoundSection({
@@ -173,20 +216,34 @@ export function OnlineActiveRoundSection({
   onBlackjackAction,
   onFinishGame,
 }: OnlineActiveRoundSectionProps) {
-  const isActiveChinchiro =
-    !isSettled && activeRound.gameType === "chinchiro" && activeRound.state.phase !== "SETTLED";
-  const remainingRolls = isActiveChinchiro
-    ? activeRound.state.maxRolls - activeRound.state.rollsUsed
-    : undefined;
-  const tableLabel = resolveOnlineTableLabel(activeRound);
+  const { isActiveChinchiro, isParentTurn, remainingRolls, tableLabel, turnBanner } =
+    resolveOnlineChinchiroMeta(activeRound, isSettled, activePlayer, rollAttemptKey);
+  const activePlayerColor =
+    resolveParticipantColorById(participants, activePlayer?.id) ??
+    resolvePlayerColorBySeatIndex(activePlayer?.seatOrder ?? 0);
 
   return (
     <>
-      <View style={[styles.turnCard, isActiveChinchiro && styles.compactTurnCard]}>
+      <View
+        style={[
+          styles.turnCard,
+          isActiveChinchiro && [
+            styles.compactTurnCard,
+            {
+              borderColor: isParentTurn
+                ? PARENT_GOLD_DECORATION.outerBorder
+                : activePlayerColor.border,
+              borderLeftWidth: 4,
+              borderLeftColor: activePlayerColor.solid,
+            },
+          ],
+        ]}
+      >
         <TurnCardContent
           activeRound={activeRound}
           participants={participants}
           activePlayer={activePlayer}
+          activePlayerColor={activePlayerColor}
           isHost={isHost}
           isSettled={isSettled}
           isSettling={isSettling}
@@ -206,6 +263,8 @@ export function OnlineActiveRoundSection({
             playerName={activePlayer?.displayName}
             remainingRolls={remainingRolls}
             tableLabel={tableLabel}
+            turnBanner={turnBanner}
+            turnBannerGuideText={isMyTurn ? "タップして開始" : "タップして確認"}
             onRollComplete={onRollComplete}
           />
         </View>
@@ -264,16 +323,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-  },
-  compactRole: {
-    backgroundColor: "#4A1525",
-    color: "#F6D395",
-    fontSize: 11,
-    fontWeight: "800",
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-    overflow: "hidden",
   },
   compactOwner: {
     flexShrink: 1,

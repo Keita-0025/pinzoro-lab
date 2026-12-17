@@ -1,0 +1,182 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  canDismissTurnBanner,
+  createInitialTurnBannerState,
+  isTurnBannerBlockingSlotInput,
+  resolveTurnBannerNextWakeDelayMs,
+  shouldResetMarqueeOnTurnBannerTransition,
+  type TurnBannerDescriptor,
+  type TurnBannerState,
+  transitionTurnBanner,
+} from "@/domain/games/chinchiro/turnBanner";
+
+interface UseTurnChangeBannerParams {
+  readonly descriptor: TurnBannerDescriptor | null | undefined;
+  readonly isPresentationBusy: boolean;
+  readonly onBannerShown: () => void;
+}
+
+interface TurnChangeBannerController {
+  readonly visibleDescriptor: TurnBannerDescriptor | null;
+  readonly isDismissable: boolean;
+  readonly isInputLocked: boolean;
+  readonly handleTap: () => void;
+}
+
+function isSameTurnBannerState(prev: TurnBannerState, next: TurnBannerState): boolean {
+  if (prev === next) return true;
+  if (prev.phase !== next.phase || prev.lastTurnKey !== next.lastTurnKey) return false;
+  switch (prev.phase) {
+    case "hidden":
+    case "dismissed":
+      return true;
+    case "waiting_presentation":
+      return (
+        next.phase === "waiting_presentation" &&
+        prev.shouldLinger === next.shouldLinger &&
+        prev.descriptor === next.descriptor
+      );
+    case "linger":
+      return (
+        next.phase === "linger" &&
+        prev.showAtMs === next.showAtMs &&
+        prev.descriptor === next.descriptor
+      );
+    case "visible":
+      return (
+        next.phase === "visible" &&
+        prev.shownAtMs === next.shownAtMs &&
+        prev.dismissableAtMs === next.dismissableAtMs &&
+        prev.descriptor === next.descriptor
+      );
+  }
+}
+
+export function useTurnChangeBanner({
+  descriptor,
+  isPresentationBusy,
+  onBannerShown,
+}: UseTurnChangeBannerParams): TurnChangeBannerController {
+  const turnKey = descriptor?.turnKey;
+  const playerId = descriptor?.playerId;
+  const displayName = descriptor?.displayName;
+  const role = descriptor?.role;
+  const seatOrder = descriptor?.seatOrder;
+  const parentHandLabel = descriptor?.parentHandLabel;
+  const parentHandAccentColor = descriptor?.parentHandAccentColor;
+  const immediate = descriptor?.immediate;
+
+  const normalizedDescriptor = useMemo<TurnBannerDescriptor | null>(() => {
+    if (
+      turnKey === undefined ||
+      playerId === undefined ||
+      displayName === undefined ||
+      role === undefined ||
+      seatOrder === undefined ||
+      immediate === undefined
+    ) {
+      return null;
+    }
+    return {
+      turnKey,
+      playerId,
+      displayName,
+      role,
+      seatOrder,
+      ...(parentHandLabel !== undefined ? { parentHandLabel } : {}),
+      ...(parentHandAccentColor !== undefined ? { parentHandAccentColor } : {}),
+      immediate,
+    };
+  }, [
+    turnKey,
+    playerId,
+    displayName,
+    role,
+    seatOrder,
+    parentHandLabel,
+    parentHandAccentColor,
+    immediate,
+  ]);
+
+  const [state, setState] = useState<TurnBannerState>(() =>
+    createInitialTurnBannerState(normalizedDescriptor, isPresentationBusy, Date.now()),
+  );
+  const [guardReadyTick, setGuardReadyTick] = useState(0);
+  const stateRef = useRef<TurnBannerState>(state);
+  const onBannerShownRef = useRef<() => void>(onBannerShown);
+
+  useLayoutEffect(() => {
+    onBannerShownRef.current = onBannerShown;
+  }, [onBannerShown]);
+
+  const applyState = useCallback((next: TurnBannerState) => {
+    const prev = stateRef.current;
+    if (isSameTurnBannerState(prev, next)) return;
+    stateRef.current = next;
+    setState(next);
+    if (shouldResetMarqueeOnTurnBannerTransition(prev, next)) {
+      onBannerShownRef.current();
+    }
+  }, []);
+
+  useEffect(() => {
+    const next = transitionTurnBanner(stateRef.current, {
+      type: "SYNC",
+      descriptor: normalizedDescriptor,
+      isPresentationBusy,
+      nowMs: Date.now(),
+    });
+    applyState(next);
+  }, [applyState, isPresentationBusy, normalizedDescriptor]);
+
+  useEffect(() => {
+    void guardReadyTick;
+    const delayMs = resolveTurnBannerNextWakeDelayMs(state, Date.now());
+    if (delayMs === null) return;
+    const timer = setTimeout(() => {
+      const current = stateRef.current;
+      if (current.phase === "linger") {
+        const next = transitionTurnBanner(current, {
+          type: "LINGER_ELAPSED",
+          nowMs: Math.max(Date.now(), current.showAtMs),
+        });
+        applyState(next);
+        return;
+      }
+      if (current.phase === "visible") {
+        setGuardReadyTick((tick) => tick + 1);
+      }
+    }, delayMs);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [applyState, guardReadyTick, state]);
+
+  const handleTap = useCallback(() => {
+    const next = transitionTurnBanner(stateRef.current, {
+      type: "TAP",
+      nowMs: Date.now(),
+    });
+    applyState(next);
+  }, [applyState]);
+
+  const hasPendingTurnChange =
+    normalizedDescriptor !== null && normalizedDescriptor.turnKey !== state.lastTurnKey;
+  const isInputLocked =
+    normalizedDescriptor !== null && (isTurnBannerBlockingSlotInput(state) || hasPendingTurnChange);
+  const visibleDescriptor =
+    normalizedDescriptor !== null &&
+    !isPresentationBusy &&
+    state.phase === "visible" &&
+    state.lastTurnKey === normalizedDescriptor.turnKey
+      ? state.descriptor
+      : null;
+  const isDismissable = visibleDescriptor !== null && canDismissTurnBanner(state, Date.now());
+
+  return {
+    visibleDescriptor,
+    isDismissable,
+    isInputLocked,
+    handleTap,
+  };
+}

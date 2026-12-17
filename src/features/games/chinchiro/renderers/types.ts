@@ -1,4 +1,5 @@
 import type { DiceRoll } from "@/domain/games/chinchiro/rules";
+import type { TurnBannerDescriptor } from "@/domain/games/chinchiro/turnBanner";
 
 export type ChinchiroRollCompleteHandler =
   | ((dice: DiceRoll, attemptKey?: string) => boolean)
@@ -13,4 +14,6 @@ export interface ChinchiroRendererProps {
   readonly playerName?: string;
   readonly remainingRolls?: number;
   readonly tableLabel?: string;
+  readonly turnBanner?: TurnBannerDescriptor | null;
+  readonly turnBannerGuideText?: string;
 }

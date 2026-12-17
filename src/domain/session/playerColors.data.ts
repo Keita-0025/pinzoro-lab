@@ -1,4 +1,4 @@
-export type PlayerColorId =
+type PlayerColorId =
   | "red"
   | "blue"
   | "green"

@@ -8,16 +8,9 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  AccessibilityInfo,
-  type LayoutChangeEvent,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { type LayoutChangeEvent, Pressable, StyleSheet, Text, View } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
+import { PlayerColorDot } from "@/components/PlayerColorBadge";
 import { CUTIN_DEFINITIONS } from "@/domain/games/chinchiro/cutin.data";
 import type { PresentationCue, ReelIndex } from "@/domain/games/chinchiro/presentation";
 import type { DieValue } from "@/domain/games/chinchiro/rules";
@@ -34,6 +27,7 @@ import {
   type SlotSpinState,
   transitionSlotSpin,
 } from "@/domain/games/chinchiro/slotSession";
+import { resolvePlayerColorBySeatIndex } from "@/domain/session/playerColors";
 import { formatHandLabel } from "@/features/games/chinchiro/handLabel";
 import {
   type ActiveCutinPresentation,
@@ -46,8 +40,14 @@ import {
   resolveSlotMarqueePresentation,
 } from "@/features/games/chinchiro/renderers/slot/slotMarqueeViewModel";
 import { dismissCutinById } from "@/features/games/chinchiro/renderers/slot/slotPresentationQueue";
+import { TurnChangeBannerOverlay } from "@/features/games/chinchiro/renderers/slot/TurnChangeBannerOverlay";
 import { useFreezeOrchestrator } from "@/features/games/chinchiro/renderers/slot/useFreezeOrchestrator";
+import {
+  announceFinalHandForIos,
+  useSlotFeedback,
+} from "@/features/games/chinchiro/renderers/slot/useSlotFeedback";
 import { useSlotStageMotion } from "@/features/games/chinchiro/renderers/slot/useSlotStageMotion";
+import { useTurnChangeBanner } from "@/features/games/chinchiro/renderers/slot/useTurnChangeBanner";
 import { VitaMissStamp } from "@/features/games/chinchiro/renderers/slot/VitaMissStamp";
 import type { ChinchiroRendererProps } from "@/features/games/chinchiro/renderers/types";
 import {
@@ -57,11 +57,6 @@ import {
   playVitaMissHaptic,
   playVitaTriggerHaptic,
 } from "@/infrastructure/device/haptics";
-import {
-  createSlotSoundBank,
-  type SlotSoundBank,
-  type SlotSoundEffect,
-} from "@/infrastructure/device/slotAudio";
 
 const REEL_INDICES: readonly ReelIndex[] = [0, 1, 2];
 const SLOT_ASPECT_RATIO = SLOT_CANVAS_WIDTH / SLOT_CANVAS_HEIGHT;
@@ -75,20 +70,6 @@ function toScaledRectStyle(rect: SlotRect, scale: number) {
   };
 }
 
-function announceFinalHandForIos(announcement: string): void {
-  try {
-    if (typeof AccessibilityInfo.announceForAccessibilityWithOptions === "function") {
-      AccessibilityInfo.announceForAccessibilityWithOptions(announcement, { queue: true });
-      return;
-    }
-    if (typeof AccessibilityInfo.announceForAccessibility === "function") {
-      AccessibilityInfo.announceForAccessibility(announcement);
-    }
-  } catch {
-    return;
-  }
-}
-
 export function SlotMachineRenderer({
   disabled,
   allowVita,
@@ -98,6 +79,8 @@ export function SlotMachineRenderer({
   playerName,
   remainingRolls,
   tableLabel,
+  turnBanner,
+  turnBannerGuideText,
 }: ChinchiroRendererProps) {
   const reducedMotion = useReducedMotion();
   const [stageWidth, setStageWidth] = useState(344);
@@ -112,54 +95,16 @@ export function SlotMachineRenderer({
   const rollAttemptKeyRef = useRef<string | undefined>(rollAttemptKey);
   const cutinQueueCountRef = useRef<number>(0);
   const cutinSeqRef = useRef<number>(0);
-  const mountedRef = useRef<boolean>(true);
   const disabledRef = useRef<boolean>(disabled);
-  const soundBankRef = useRef<SlotSoundBank | null>(null);
-  const hapticCleanupsRef = useRef<Set<() => void>>(new Set());
   const startSlowRespinRef = useRef<(msPerFace: number) => void>(() => undefined);
   const autoStopReelRef = useRef<(reelIndex: ReelIndex) => void>(() => undefined);
   const announcedSpinRef = useRef<SlotSpinState | null>(null);
+  const { isMounted, clearPendingHaptics, runManagedHaptic, playSlotSound } = useSlotFeedback();
 
   useLayoutEffect(() => {
     disabledRef.current = disabled;
     rollAttemptKeyRef.current = rollAttemptKey;
   }, [disabled, rollAttemptKey]);
-
-  const clearPendingHaptics = useCallback(() => {
-    for (const cleanup of hapticCleanupsRef.current) cleanup();
-    hapticCleanupsRef.current.clear();
-  }, []);
-
-  const runManagedHaptic = useCallback((starter: (onComplete: () => void) => () => void) => {
-    let completed = false;
-    let cleanupRef: (() => void) | null = null;
-    const cleanup = starter(() => {
-      completed = true;
-      if (cleanupRef !== null) hapticCleanupsRef.current.delete(cleanupRef);
-    });
-    if (!completed) {
-      cleanupRef = cleanup;
-      hapticCleanupsRef.current.add(cleanup);
-    }
-  }, []);
-
-  const playSlotSound = useCallback((effect: SlotSoundEffect) => {
-    if (!mountedRef.current) return;
-    if (soundBankRef.current === null) {
-      soundBankRef.current = createSlotSoundBank();
-    }
-    soundBankRef.current.play(effect);
-  }, []);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      soundBankRef.current?.dispose();
-      soundBankRef.current = null;
-      clearPendingHaptics();
-    };
-  }, [clearPendingHaptics]);
 
   const freezeOrchestrator = useFreezeOrchestrator({
     stageViewRef,
@@ -177,22 +122,43 @@ export function SlotMachineRenderer({
     isInputLocked: isFreezeLocked,
   } = freezeOrchestrator;
 
+  const resetCompletedMarquee = useCallback(() => {
+    if (spinStateRef.current.phase !== "completed" && !resultCommittedRef.current) return;
+    resultCommittedRef.current = false;
+    setIsResultCommitted(false);
+    if (spinStateRef.current.phase === "completed") {
+      const idle = createInitialSlotSpinState();
+      spinStateRef.current = idle;
+      setSpinState(idle);
+    }
+  }, []);
+
+  const activeCutin = cutinQueue[0] ?? null;
+  const isCutinOpen = activeCutin !== null;
+  const turnBannerCtrl = useTurnChangeBanner({
+    descriptor: turnBanner,
+    isPresentationBusy: isCutinOpen || isFreezeLocked,
+    onBannerShown: resetCompletedMarquee,
+  });
+
   const isFreezeLockedRef = useRef<boolean>(isFreezeLocked);
+  const isTurnBannerLockedRef = useRef<boolean>(turnBannerCtrl.isInputLocked);
 
   useLayoutEffect(() => {
     isFreezeLockedRef.current = isFreezeLocked;
-  }, [isFreezeLocked]);
+    isTurnBannerLockedRef.current = turnBannerCtrl.isInputLocked;
+  }, [isFreezeLocked, turnBannerCtrl.isInputLocked]);
 
   const spinConfig = useMemo<SlotSpinConfig>(
     () => ({ allowVita, vitaTriggerRate }),
     [allowVita, vitaTriggerRate],
   );
 
-  const activeCutin = cutinQueue[0] ?? null;
-  const isCutinOpen = activeCutin !== null;
   const isSpinning = spinState.phase === "spinning";
-  const canStopReels = isSpinning && !disabled && !isCutinOpen && !isFreezeLocked;
-  const leverDisabled = disabled || isSpinning || isCutinOpen || isFreezeLocked;
+  const canStopReels =
+    isSpinning && !disabled && !isCutinOpen && !isFreezeLocked && !turnBannerCtrl.isInputLocked;
+  const leverDisabled =
+    disabled || isSpinning || isCutinOpen || isFreezeLocked || turnBannerCtrl.isInputLocked;
   const tenpai = useMemo(() => detectTenpaiPair(spinState.stoppedReels), [spinState.stoppedReels]);
   const remainingReel = useMemo(
     () => resolveRemainingReelIndex(spinState.stoppedReels),
@@ -206,6 +172,9 @@ export function SlotMachineRenderer({
     () => formatSlotTopPillText(playerName, remainingRolls, tableLabel),
     [playerName, remainingRolls, tableLabel],
   );
+  const topPillPlayerColor = turnBanner
+    ? resolvePlayerColorBySeatIndex(turnBanner.seatOrder)
+    : null;
   const isVitaPresentationActive = isSpinning && spinState.vita.active;
   const finalHandAnnouncement =
     isResultCommitted && spinState.phase === "completed" && spinState.finalHand !== null
@@ -213,7 +182,7 @@ export function SlotMachineRenderer({
       : "";
 
   useEffect(() => {
-    if (Platform.OS !== "ios" || !mountedRef.current) return;
+    if (!isMounted()) return;
     if (finalHandAnnouncement.length === 0) {
       announcedSpinRef.current = null;
       return;
@@ -221,7 +190,7 @@ export function SlotMachineRenderer({
     if (announcedSpinRef.current === spinState) return;
     announcedSpinRef.current = spinState;
     announceFinalHandForIos(finalHandAnnouncement);
-  }, [finalHandAnnouncement, spinState]);
+  }, [finalHandAnnouncement, isMounted, spinState]);
 
   const stageMotion = useSlotStageMotion({
     disabled,
@@ -424,18 +393,19 @@ export function SlotMachineRenderer({
 
   useLayoutEffect(() => {
     autoStopReelRef.current = (reelIndex: ReelIndex) => {
-      if (!mountedRef.current || disabledRef.current) return;
+      if (!isMounted() || disabledRef.current) return;
       const current = spinStateRef.current;
       if (current.phase !== "spinning" || current.stoppedReels[reelIndex] !== null) return;
       const result = transitionSlotSpin(current, { type: "REEL_STOP", reelIndex }, spinConfig);
       commitTransition(result.emittedCues, result.state, false, true);
     };
-  }, [commitTransition, spinConfig]);
+  }, [commitTransition, isMounted, spinConfig]);
 
   const startSpin = useCallback(() => {
     if (
       disabled ||
       isFreezeLockedRef.current ||
+      isTurnBannerLockedRef.current ||
       spinStateRef.current.phase === "spinning" ||
       cutinQueueCountRef.current > 0
     ) {
@@ -467,7 +437,14 @@ export function SlotMachineRenderer({
 
   const commitVitaStop = useCallback(
     (reelIndex: ReelIndex, observedFace: DieValue) => {
-      if (!mountedRef.current || disabledRef.current || isFreezeLockedRef.current) return;
+      if (
+        !isMounted() ||
+        disabledRef.current ||
+        isFreezeLockedRef.current ||
+        isTurnBannerLockedRef.current
+      ) {
+        return;
+      }
       const current = spinStateRef.current;
       if (current.phase !== "spinning" || current.stoppedReels[reelIndex] !== null) return;
       const result = transitionSlotSpin(
@@ -477,7 +454,7 @@ export function SlotMachineRenderer({
       );
       commitTransition(result.emittedCues, result.state, true);
     },
-    [commitTransition, spinConfig],
+    [commitTransition, isMounted, spinConfig],
   );
 
   const handleVitaStopPressIn = useCallback(
@@ -486,6 +463,7 @@ export function SlotMachineRenderer({
       if (
         disabled ||
         isFreezeLockedRef.current ||
+        isTurnBannerLockedRef.current ||
         cutinQueueCountRef.current > 0 ||
         current.phase !== "spinning" ||
         current.stopOrder.length < 2 ||
@@ -505,6 +483,7 @@ export function SlotMachineRenderer({
       if (
         disabled ||
         isFreezeLockedRef.current ||
+        isTurnBannerLockedRef.current ||
         cutinQueueCountRef.current > 0 ||
         current.phase !== "spinning"
       ) {
@@ -523,9 +502,7 @@ export function SlotMachineRenderer({
 
   const handleStageLayout = useCallback((event: LayoutChangeEvent) => {
     const measured = Math.round(event.nativeEvent.layout.width);
-    if (measured > 0) {
-      setStageWidth(measured);
-    }
+    if (measured > 0) setStageWidth(measured);
   }, []);
 
   const stageHeight = Math.max(1, Math.round(stageWidth / SLOT_ASPECT_RATIO));
@@ -559,6 +536,13 @@ export function SlotMachineRenderer({
 
       {topPillText.length > 0 ? (
         <View pointerEvents="none" style={[styles.topPillOverlay, topPillOverlayStyle]}>
+          {topPillPlayerColor ? (
+            <PlayerColorDot
+              color={topPillPlayerColor}
+              isParent={turnBanner?.role === "parent"}
+              size={8}
+            />
+          ) : null}
           <Text
             adjustsFontSizeToFit
             minimumFontScale={0.75}
@@ -599,7 +583,7 @@ export function SlotMachineRenderer({
 
       {REEL_INDICES.map((index) => {
         const isLocked = spinState.stoppedReels[index] !== null;
-        const buttonDisabled = disabled || !isSpinning || isCutinOpen || isFreezeLocked || isLocked;
+        const buttonDisabled = !canStopReels || isLocked;
         const isVitaTarget = !buttonDisabled && spinState.vita.active && remainingReel === index;
 
         return (
@@ -622,6 +606,13 @@ export function SlotMachineRenderer({
         );
       })}
 
+      <TurnChangeBannerOverlay
+        banner={turnBannerCtrl.visibleDescriptor}
+        guideText={turnBannerGuideText}
+        isDismissable={turnBannerCtrl.isDismissable}
+        onTap={turnBannerCtrl.handleTap}
+        reducedMotion={reducedMotion}
+      />
       <CutinPresentationLayer cutin={activeCutin} onDismiss={dismissActiveCutin} />
       <FreezePresentationLayer
         freeze={freezeOrchestrator.activeFreeze}
@@ -643,8 +634,10 @@ const styles = StyleSheet.create({
   },
   topPillOverlay: {
     position: "absolute",
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    gap: 6,
     paddingHorizontal: 14,
   },
   topPillText: {
@@ -652,23 +645,10 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     letterSpacing: 0.4,
     textAlign: "center",
+    flexShrink: 1,
   },
-  topPillTextVita: {
-    color: "#ffd1ec",
-  },
-  srOnly: {
-    position: "absolute",
-    width: 1,
-    height: 1,
-    opacity: 0,
-    overflow: "hidden",
-  },
-  hitZone: {
-    position: "absolute",
-  },
-  missOverlay: {
-    position: "absolute",
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  topPillTextVita: { color: "#ffd1ec" },
+  srOnly: { position: "absolute", width: 1, height: 1, opacity: 0, overflow: "hidden" },
+  hitZone: { position: "absolute" },
+  missOverlay: { position: "absolute", alignItems: "center", justifyContent: "center" },
 });
