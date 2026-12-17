@@ -232,3 +232,10 @@ export function finishSession(session: SessionState): {
 
   return { session: finishedSession, summary };
 }
+
+export function resumeSession(session: SessionState): SessionState {
+  if (session.status !== "finished") {
+    throw new Error("終了済みでないセッションは再開できません");
+  }
+  return { ...session, status: "playing" };
+}

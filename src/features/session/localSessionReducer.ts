@@ -22,6 +22,7 @@ import {
   finishSession,
   type GameType,
   recordRoundAndAdvanceParent,
+  resumeSession,
   type SessionState,
   type SessionSummaryEntry,
 } from "@/domain/session/session";
@@ -58,6 +59,14 @@ export type LocalRoundBlock =
       readonly spectatingParticipantIds: readonly string[];
     };
 
+interface LocalResumeSnapshot {
+  readonly betPhase: LocalBetPhase | null;
+  readonly activeRound: ActiveRound | null;
+  readonly activeCycleNo: number | null;
+  readonly roundBlock: LocalRoundBlock | null;
+  readonly shortageSpectatorIds: readonly string[];
+}
+
 export interface LocalSessionStoreState {
   readonly config: LocalSessionConfig;
   readonly session: SessionState | null;
@@ -66,6 +75,7 @@ export interface LocalSessionStoreState {
   readonly activeCycleNo: number | null;
   readonly roundBlock: LocalRoundBlock | null;
   readonly shortageSpectatorIds: readonly string[];
+  readonly resumeSnapshot: LocalResumeSnapshot | null;
   readonly summary: readonly SessionSummaryEntry[];
 }
 
@@ -89,6 +99,7 @@ export type LocalSessionAction =
   | { readonly type: "CONTINUE_WITH_SHORTAGE_SPECTATORS" }
   | { readonly type: "ADD_CHIPS"; readonly participantId: string; readonly amount: number }
   | { readonly type: "FINISH_SESSION" }
+  | { readonly type: "RESUME_SESSION" }
   | { readonly type: "RESET" };
 
 export const INITIAL_LOCAL_SESSION_STATE: LocalSessionStoreState = {
@@ -106,6 +117,7 @@ export const INITIAL_LOCAL_SESSION_STATE: LocalSessionStoreState = {
   activeCycleNo: null,
   roundBlock: null,
   shortageSpectatorIds: [],
+  resumeSnapshot: null,
   summary: [],
 };
 
@@ -428,6 +440,9 @@ function reduceSwitchGame(
   state: LocalSessionStoreState,
   gameType: GameType,
 ): LocalSessionStoreState {
+  if (state.session?.status === "finished") {
+    return state;
+  }
   if (
     gameType === state.config.gameType &&
     (state.betPhase !== null || state.activeRound !== null)
@@ -524,6 +539,61 @@ function reduceAddChips(
   };
 }
 
+function reduceFinishSession(state: LocalSessionStoreState): LocalSessionStoreState {
+  if (!state.session || state.session.status === "finished") {
+    return state;
+  }
+  const resumeSnapshot: LocalResumeSnapshot = {
+    betPhase: state.betPhase,
+    activeRound: state.activeRound,
+    activeCycleNo: state.activeCycleNo,
+    roundBlock: state.roundBlock,
+    shortageSpectatorIds: state.shortageSpectatorIds,
+  };
+  const { session, summary } = finishSession(state.session);
+  return {
+    ...state,
+    session,
+    betPhase: null,
+    activeRound: null,
+    activeCycleNo: null,
+    roundBlock: null,
+    shortageSpectatorIds: [],
+    resumeSnapshot,
+    summary,
+  };
+}
+
+function reduceResumeSession(state: LocalSessionStoreState): LocalSessionStoreState {
+  if (state.session?.status !== "finished") {
+    return state;
+  }
+  const resumedSession = resumeSession(state.session);
+  if (state.resumeSnapshot) {
+    return {
+      ...state,
+      session: resumedSession,
+      betPhase: state.resumeSnapshot.betPhase,
+      activeRound: state.resumeSnapshot.activeRound,
+      activeCycleNo: state.resumeSnapshot.activeCycleNo,
+      roundBlock: state.resumeSnapshot.roundBlock,
+      shortageSpectatorIds: syncShortageSpectatorIds(
+        resumedSession,
+        state.config,
+        state.resumeSnapshot.shortageSpectatorIds,
+      ),
+      resumeSnapshot: null,
+      summary: [],
+    };
+  }
+  return {
+    ...state,
+    ...startRoundForSession(resumedSession, state.config, []),
+    resumeSnapshot: null,
+    summary: [],
+  };
+}
+
 export function localSessionReducer(
   state: LocalSessionStoreState,
   action: LocalSessionAction,
@@ -544,6 +614,7 @@ export function localSessionReducer(
       return {
         config: action.config,
         ...startRoundForSession(baseSession, action.config, []),
+        resumeSnapshot: null,
         summary: [],
       };
     }
@@ -572,20 +643,11 @@ export function localSessionReducer(
     case "ADD_CHIPS":
       return reduceAddChips(state, action.participantId, action.amount);
 
-    case "FINISH_SESSION": {
-      if (!state.session) return state;
-      const { session, summary } = finishSession(state.session);
-      return {
-        ...state,
-        session,
-        betPhase: null,
-        activeRound: null,
-        activeCycleNo: null,
-        roundBlock: null,
-        shortageSpectatorIds: [],
-        summary,
-      };
-    }
+    case "FINISH_SESSION":
+      return reduceFinishSession(state);
+
+    case "RESUME_SESSION":
+      return reduceResumeSession(state);
 
     case "RESET": {
       return INITIAL_LOCAL_SESSION_STATE;

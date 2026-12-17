@@ -15,6 +15,7 @@ interface SessionSummaryViewProps {
   readonly rounds: readonly ReplayRound[];
   readonly settings: Record<string, unknown>;
   readonly summary: readonly SessionSummaryEntry[];
+  readonly onResumeSession?: () => void;
   readonly onFinishAndGoHome: () => void;
 }
 
@@ -22,6 +23,7 @@ export function SessionSummaryView({
   rounds,
   settings,
   summary,
+  onResumeSession,
   onFinishAndGoHome,
 }: SessionSummaryViewProps) {
   const { user } = useAuth();
@@ -145,6 +147,21 @@ export function SessionSummaryView({
       )}
 
       <View style={styles.actions}>
+        {onResumeSession && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: saving || savingHistory }}
+            disabled={saving || savingHistory}
+            onPress={onResumeSession}
+            style={({ pressed }) => [
+              styles.resumeButton,
+              (saving || savingHistory || pressed) && styles.buttonPressed,
+            ]}
+          >
+            <Text style={styles.resumeButtonText}>対局に戻る（続きから再開）</Text>
+          </Pressable>
+        )}
+
         <Pressable
           disabled={saving}
           onPress={handleSavePhoto}
@@ -278,6 +295,19 @@ const styles = StyleSheet.create({
   },
   actions: {
     gap: 10,
+  },
+  resumeButton: {
+    backgroundColor: CASINO_THEME.wineFelt,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: CASINO_THEME.goldPrimary,
+    paddingVertical: 15,
+    alignItems: "center",
+  },
+  resumeButtonText: {
+    color: CASINO_THEME.ivoryText,
+    fontSize: 16,
+    fontWeight: "900",
   },
   saveButton: {
     backgroundColor: CASINO_THEME.goldPrimary,

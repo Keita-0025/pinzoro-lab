@@ -21,6 +21,7 @@ interface LocalSessionContextValue {
   continueWithShortageSpectators(): void;
   addChips(participantId: string, amount: number): void;
   finishSession(): void;
+  resumeSession(): void;
   resetSession(): void;
 }
 
@@ -44,6 +45,7 @@ export function LocalSessionProvider({ children }: { readonly children: ReactNod
       continueWithShortageSpectators: () => dispatch({ type: "CONTINUE_WITH_SHORTAGE_SPECTATORS" }),
       addChips: (participantId, amount) => dispatch({ type: "ADD_CHIPS", participantId, amount }),
       finishSession: () => dispatch({ type: "FINISH_SESSION" }),
+      resumeSession: () => dispatch({ type: "RESUME_SESSION" }),
       resetSession: () => dispatch({ type: "RESET" }),
     }),
     [state],

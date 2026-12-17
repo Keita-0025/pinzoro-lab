@@ -8,7 +8,7 @@ import { SessionSummaryView } from "@/features/session/SessionSummaryView";
 
 export default function LocalSummaryScreen() {
   const router = useRouter();
-  const { state, resetSession } = useLocalSession();
+  const { state, resumeSession, resetSession } = useLocalSession();
 
   if (!state.session || state.summary.length === 0) {
     return (
@@ -29,6 +29,10 @@ export default function LocalSummaryScreen() {
         rounds={toReplayRounds(state.session.rounds, state.summary)}
         settings={{ ...state.config }}
         summary={state.summary}
+        onResumeSession={() => {
+          resumeSession();
+          router.replace("/local/play");
+        }}
         onFinishAndGoHome={() => {
           resetSession();
           router.replace("/");

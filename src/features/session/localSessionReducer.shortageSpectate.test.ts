@@ -397,4 +397,27 @@ describe("localSessionReducer fixed_bet_shortage spectator continuation", () => 
       expect(state.activeRound.state.childBets).toEqual({ "local-1": 50, "local-3": 100 });
     }
   });
+
+  it("観戦承認後にFINISH_SESSIONからRESUME_SESSIONで戻るとshortageSpectatorIdsと盤面を復元して続行できる", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    let state = startChinchiro(["アリス", "ボブ", "チャーリー"]);
+    state = confirmBetsInOrder(state, 0, [
+      ["local-2", 375],
+      ["local-3", 100],
+    ]);
+    state = localSessionReducer(state, { type: "APPLY_ROLL", dice: [1, 2, 3] });
+    state = localSessionReducer(state, { type: "SWITCH_GAME", gameType: "blackjack" });
+    state = localSessionReducer(state, { type: "CONTINUE_WITH_SHORTAGE_SPECTATORS" });
+    expect(state.shortageSpectatorIds).toEqual(["local-1"]);
+    const roundBeforeFinish = state.activeRound;
+
+    const finished = localSessionReducer(state, { type: "FINISH_SESSION" });
+    expect(finished.session?.status).toBe("finished");
+    expect(finished.shortageSpectatorIds).toEqual([]);
+
+    const resumed = localSessionReducer(finished, { type: "RESUME_SESSION" });
+    expect(resumed.session?.status).toBe("playing");
+    expect(resumed.shortageSpectatorIds).toEqual(["local-1"]);
+    expect(resumed.activeRound).toEqual(roundBeforeFinish);
+  });
 });
