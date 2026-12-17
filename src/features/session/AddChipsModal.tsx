@@ -13,13 +13,23 @@ interface AddChipsParticipant {
 interface AddChipsModalProps {
   readonly visible: boolean;
   readonly participants: readonly AddChipsParticipant[];
+  readonly preferredTargetId?: string | null;
   readonly onAddChips: (participantId: string, amount: number) => void;
   readonly onClose: () => void;
 }
 
-export function AddChipsModal({ visible, participants, onAddChips, onClose }: AddChipsModalProps) {
+export function AddChipsModal({
+  visible,
+  participants,
+  preferredTargetId,
+  onAddChips,
+  onClose,
+}: AddChipsModalProps) {
   const defaultTargetId =
-    participants.find((p) => p.currentChips <= 0)?.id ?? participants[0]?.id ?? "";
+    participants.find((p) => p.id === preferredTargetId)?.id ??
+    participants.find((p) => p.currentChips <= 0)?.id ??
+    participants[0]?.id ??
+    "";
   const [selectedId, setSelectedId] = useState<string>("");
   const [selectedAmount, setSelectedAmount] = useState<number>(1000);
 
