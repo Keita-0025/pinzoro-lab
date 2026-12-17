@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, {
   cancelAnimation,
@@ -20,6 +20,37 @@ interface TurnChangeBannerOverlayProps {
   readonly onTap: () => void;
 }
 
+function buildTurnBannerAccessibilityLabel(
+  banner: TurnBannerDescriptor,
+  resolvedGuide: string,
+): string {
+  const roleLabel = banner.role === "parent" ? "親" : "子";
+  const parentHandAnnouncement = banner.parentHandLabel ? `親の役 ${banner.parentHandLabel}。` : "";
+  return `${roleLabel} ${banner.displayName} の番。${parentHandAnnouncement}${resolvedGuide}`;
+}
+
+function BannerAccentEdge({
+  isParent,
+  position,
+  solidColor,
+}: {
+  readonly isParent: boolean;
+  readonly position: "top" | "bottom";
+  readonly solidColor: string;
+}) {
+  if (!isParent) {
+    return <View style={[styles.childAccentBar, { backgroundColor: solidColor }]} />;
+  }
+  const stripe = <View style={[styles.playerStripeBar, { backgroundColor: solidColor }]} />;
+  const gold = <View style={styles.goldAccentBar} />;
+  return (
+    <View style={position === "top" ? styles.dualBarTop : styles.dualBarBottom}>
+      {position === "top" ? gold : stripe}
+      {position === "top" ? stripe : gold}
+    </View>
+  );
+}
+
 export function TurnChangeBannerOverlay({
   banner,
   isDismissable,
@@ -27,26 +58,35 @@ export function TurnChangeBannerOverlay({
   reducedMotion,
   onTap,
 }: TurnChangeBannerOverlayProps) {
-  const opacityShared = useSharedValue(0);
-  const scaleShared = useSharedValue(0.94);
+  const initiallyVisible = reducedMotion && banner !== null;
+  const opacityShared = useSharedValue(initiallyVisible ? 1 : 0);
+  const scaleShared = useSharedValue(initiallyVisible ? 1 : 0.94);
   const bannerKey = banner?.turnKey ?? null;
 
-  useEffect(() => {
-    cancelAnimation(opacityShared);
-    cancelAnimation(scaleShared);
-
+  useLayoutEffect(() => {
     if (bannerKey === null) {
+      cancelAnimation(opacityShared);
+      cancelAnimation(scaleShared);
       opacityShared.value = 0;
       scaleShared.value = 0.94;
       return;
     }
 
     if (reducedMotion) {
+      cancelAnimation(opacityShared);
+      cancelAnimation(scaleShared);
       opacityShared.value = 1;
       scaleShared.value = 1;
+    }
+  }, [bannerKey, opacityShared, reducedMotion, scaleShared]);
+
+  useEffect(() => {
+    if (bannerKey === null || reducedMotion) {
       return;
     }
 
+    cancelAnimation(opacityShared);
+    cancelAnimation(scaleShared);
     opacityShared.value = 0;
     scaleShared.value = 0.94;
     opacityShared.value = withTiming(1, { duration: 180, easing: Easing.out(Easing.cubic) });
@@ -70,102 +110,97 @@ export function TurnChangeBannerOverlay({
   const playerColor = resolvePlayerColorBySeatIndex(banner.seatOrder);
   const isParent = banner.role === "parent";
   const resolvedGuide = guideText ?? "タップして開始";
-  const accessibilityRoleLabel = isParent ? "親" : "子";
+  const accessibilityLabel = buildTurnBannerAccessibilityLabel(banner, resolvedGuide);
 
   return (
-    <Pressable
-      accessibilityLabel={`${accessibilityRoleLabel} ${banner.displayName} の番。${resolvedGuide}`}
-      accessibilityRole="button"
-      onPress={onTap}
-      style={[StyleSheet.absoluteFill, styles.scrim]}
-    >
-      <Animated.View
-        style={[
-          styles.bandOuter,
-          isParent
-            ? styles.bandOuterParent
-            : {
-                borderColor: playerColor.solid,
-                shadowColor: playerColor.solid,
-              },
-          animatedBandStyle,
-        ]}
+    <View accessibilityViewIsModal style={StyleSheet.absoluteFill}>
+      <Pressable
+        accessibilityLabel={accessibilityLabel}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: !isDismissable }}
+        onPress={onTap}
+        style={[StyleSheet.absoluteFill, styles.scrim]}
       >
-        {isParent ? (
-          <View style={styles.dualBarTop}>
-            <View style={styles.goldAccentBar} />
-            <View style={[styles.playerStripeBar, { backgroundColor: playerColor.solid }]} />
-          </View>
-        ) : (
-          <View style={[styles.childAccentBar, { backgroundColor: playerColor.solid }]} />
-        )}
-
-        <View
+        <Animated.View
           style={[
-            styles.bandSurface,
-            {
-              backgroundColor: isParent ? PARENT_GOLD_DECORATION.surfaceTint : playerColor.surface,
-            },
+            styles.bandOuter,
+            isParent ? styles.bandOuterParent : { shadowColor: playerColor.solid },
+            animatedBandStyle,
           ]}
         >
           <View
             style={[
-              styles.bandInner,
-              isParent && [styles.bandInnerParent, { borderLeftColor: playerColor.solid }],
+              styles.bandClip,
+              isParent ? styles.bandClipParent : { borderColor: playerColor.solid },
             ]}
           >
-            <PlayerRoleBadge
-              color={playerColor}
-              playerRole={isParent ? "parent" : "child"}
-              size="md"
-            />
+            <BannerAccentEdge isParent={isParent} position="top" solidColor={playerColor.solid} />
 
-            <View style={styles.titleRow}>
-              <PlayerColorDot color={playerColor} isParent={isParent} size={12} />
-              <Text
-                adjustsFontSizeToFit
-                minimumFontScale={0.72}
-                numberOfLines={1}
-                style={styles.titleText}
-              >
-                {banner.displayName} の番
-              </Text>
-            </View>
-
-            {banner.parentHandLabel ? (
-              <View style={styles.parentHandPill}>
-                <Text
-                  style={[
-                    styles.parentHandText,
-                    { color: banner.parentHandAccentColor ?? PARENT_GOLD_DECORATION.outerBorder },
-                  ]}
-                >
-                  親：{banner.parentHandLabel}
-                </Text>
-              </View>
-            ) : null}
-
-            <Text
+            <View
               style={[
-                styles.guideText,
-                isDismissable ? styles.guideTextReady : styles.guideTextDim,
+                styles.bandSurface,
+                {
+                  backgroundColor: isParent
+                    ? PARENT_GOLD_DECORATION.surfaceTint
+                    : playerColor.surface,
+                },
               ]}
             >
-              {resolvedGuide}
-            </Text>
-          </View>
-        </View>
+              <View
+                style={[
+                  styles.bandInner,
+                  isParent && [styles.bandInnerParent, { borderLeftColor: playerColor.solid }],
+                ]}
+              >
+                <PlayerRoleBadge color={playerColor} playerRole={banner.role} size="md" />
 
-        {isParent ? (
-          <View style={styles.dualBarBottom}>
-            <View style={[styles.playerStripeBar, { backgroundColor: playerColor.solid }]} />
-            <View style={styles.goldAccentBar} />
+                <View style={styles.titleRow}>
+                  <PlayerColorDot color={playerColor} isParent={isParent} size={12} />
+                  <Text
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.72}
+                    numberOfLines={1}
+                    style={styles.titleText}
+                  >
+                    {banner.displayName} の番
+                  </Text>
+                </View>
+
+                {banner.parentHandLabel ? (
+                  <View style={styles.parentHandPill}>
+                    <Text
+                      style={[
+                        styles.parentHandText,
+                        {
+                          color: banner.parentHandAccentColor ?? PARENT_GOLD_DECORATION.outerBorder,
+                        },
+                      ]}
+                    >
+                      親：{banner.parentHandLabel}
+                    </Text>
+                  </View>
+                ) : null}
+
+                <Text
+                  style={[
+                    styles.guideText,
+                    isDismissable ? styles.guideTextReady : styles.guideTextDim,
+                  ]}
+                >
+                  {resolvedGuide}
+                </Text>
+              </View>
+            </View>
+
+            <BannerAccentEdge
+              isParent={isParent}
+              position="bottom"
+              solidColor={playerColor.solid}
+            />
           </View>
-        ) : (
-          <View style={[styles.childAccentBar, { backgroundColor: playerColor.solid }]} />
-        )}
-      </Animated.View>
-    </Pressable>
+        </Animated.View>
+      </Pressable>
+    </View>
   );
 }
 
@@ -181,18 +216,23 @@ const styles = StyleSheet.create({
     maxWidth: 420,
     backgroundColor: "#140A10",
     borderRadius: 16,
-    borderWidth: 2,
-    overflow: "hidden",
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.55,
     shadowRadius: 16,
     elevation: 10,
   },
   bandOuterParent: {
-    borderWidth: 2.5,
-    borderColor: PARENT_GOLD_DECORATION.outerBorder,
     shadowColor: PARENT_GOLD_DECORATION.outerBorder,
     shadowOpacity: 0.68,
+  },
+  bandClip: {
+    borderRadius: 16,
+    borderWidth: 2,
+    overflow: "hidden",
+  },
+  bandClipParent: {
+    borderWidth: 2.5,
+    borderColor: PARENT_GOLD_DECORATION.outerBorder,
   },
   dualBarTop: {
     width: "100%",

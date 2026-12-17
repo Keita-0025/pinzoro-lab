@@ -48,6 +48,7 @@ import { type RoomChannel, subscribeOnlineRoom } from "@/infrastructure/realtime
 interface OnlineRoomSessionState {
   readonly snapshot: RoomSnapshot | null;
   readonly activeRound: ActiveRound | null;
+  readonly activeRoundNo: number | undefined;
   readonly currentGameType: GameType;
   readonly lastEventText: string;
   readonly error: string | null;

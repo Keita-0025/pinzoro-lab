@@ -359,6 +359,7 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
       {status === "playing" && room.activeRound && (
         <OnlineActiveRoundSection
           activeRound={room.activeRound}
+          activeRoundNo={room.activeRoundNo}
           participants={snapshot.participants}
           activePlayer={room.activePlayer}
           rollAttemptKey={room.rollAttemptKey}

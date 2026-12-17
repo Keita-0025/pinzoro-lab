@@ -1,13 +1,13 @@
+import type { ParticipantRole } from "@/domain/session/playerColors.data";
+
 export const TURN_BANNER_LINGER_MS = 550;
 export const TURN_BANNER_INPUT_GUARD_MS = 280;
-
-export type TurnPlayerRole = "parent" | "child";
 
 export interface TurnBannerDescriptor {
   readonly turnKey: string;
   readonly playerId: string;
   readonly displayName: string;
-  readonly role: TurnPlayerRole;
+  readonly role: ParticipantRole;
   readonly seatOrder: number;
   readonly parentHandLabel?: string;
   readonly parentHandAccentColor?: string;
@@ -120,7 +120,7 @@ export function createChinchiroTurnBannerDescriptor(input: {
   if (input.phase === "SETTLED" || !input.activePlayer) {
     return null;
   }
-  const role: TurnPlayerRole = input.phase === "PARENT_TURN" ? "parent" : "child";
+  const role: ParticipantRole = input.phase === "PARENT_TURN" ? "parent" : "child";
   const immediate = input.phase === "PARENT_TURN";
   const turnKey = buildChinchiroTurnKey({
     roundNo: input.roundNo,
@@ -203,6 +203,9 @@ function transitionSyncSameTurn(
       }
       return { ...state, descriptor };
     case "visible":
+      if (isPresentationBusy) {
+        return createWaitingPresentationState(descriptor, false);
+      }
       return { ...state, descriptor };
     case "hidden":
       if (isPresentationBusy) {

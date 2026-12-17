@@ -23,17 +23,19 @@ describe("playerColors", () => {
     ]);
     expect(new Set(PLAYER_COLOR_PALETTE.map((token) => token.id)).size).toBe(8);
     expect(new Set(PLAYER_COLOR_PALETTE.map((token) => token.solid)).size).toBe(8);
-    expect(PARENT_GOLD_DECORATION.crownSymbol).toBe("♛");
     expect(PARENT_GOLD_DECORATION.roleLabel).toBe("♛ 親");
   });
 
-  it("resolvePlayerColorBySeatIndex は9人目以降の折り返し・負数・非有限値を安全に解決する", () => {
+  it("resolvePlayerColorBySeatIndex は9人目以降の折り返し・負数・小数・非有限値を安全に解決する", () => {
     expect(resolvePlayerColorBySeatIndex(0).id).toBe("red");
     expect(resolvePlayerColorBySeatIndex(4).id).toBe("cyan");
     expect(resolvePlayerColorBySeatIndex(7).id).toBe("pink");
     expect(resolvePlayerColorBySeatIndex(8).id).toBe("red");
     expect(resolvePlayerColorBySeatIndex(9).id).toBe("blue");
     expect(resolvePlayerColorBySeatIndex(16).id).toBe("red");
+    expect(resolvePlayerColorBySeatIndex(1.9).id).toBe("blue");
+    expect(resolvePlayerColorBySeatIndex(-0.5).id).toBe("red");
+    expect(resolvePlayerColorBySeatIndex(-1.9).id).toBe("pink");
     expect(resolvePlayerColorBySeatIndex(-1).id).toBe("pink");
     expect(resolvePlayerColorBySeatIndex(-8).id).toBe("red");
     expect(resolvePlayerColorBySeatIndex(-9).id).toBe("pink");
@@ -52,9 +54,14 @@ describe("playerColors", () => {
     expect(resolveParticipantColor({ seatOrder: 1.5 }, 5).id).toBe("purple");
     expect(resolveParticipantColor({ seatOrder: Number.NaN }, 6).id).toBe("orange");
     expect(resolveParticipantColor({ seatOrder: Number.POSITIVE_INFINITY }, 7).id).toBe("pink");
+    expect(resolveParticipantColor({ seatOrder: -1 }, -1).id).toBe("pink");
+    expect(resolveParticipantColor({ seatOrder: -1 }, Number.NaN).id).toBe("red");
+    expect(resolveParticipantColor({ seatOrder: -1 }, Number.POSITIVE_INFINITY).id).toBe("red");
+    expect(resolveParticipantColor({ seatOrder: -1 }, 8).id).toBe("red");
+    expect(resolveParticipantColor({ seatOrder: -1 }, 9).id).toBe("blue");
   });
 
-  it("resolveParticipantColorById は配列順が変わっても seatOrder ベースで同じ色を返し、未一致・nullish には null を返す", () => {
+  it("resolveParticipantColorById は配列順が変わっても seatOrder ベースで同じ色を返し、未一致・nullish・空配列には null を返す", () => {
     const initialOrder = [
       { id: "p-a", seatOrder: 0 },
       { id: "p-b", seatOrder: 1 },
@@ -77,6 +84,7 @@ describe("playerColors", () => {
     expect(resolveParticipantColorById(withoutSeatOrder, "p-2")?.id).toBe("blue");
     expect(resolveParticipantColorById(withoutSeatOrder, "p-3")?.id).toBe("green");
 
+    expect(resolveParticipantColorById([], "p1")).toBeNull();
     expect(resolveParticipantColorById(initialOrder, "missing")).toBeNull();
     expect(resolveParticipantColorById(initialOrder, null)).toBeNull();
     expect(resolveParticipantColorById(initialOrder, undefined)).toBeNull();

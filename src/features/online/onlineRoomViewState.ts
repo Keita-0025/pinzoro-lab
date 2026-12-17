@@ -148,6 +148,7 @@ export function deriveRoomViewState(
 
   return {
     activeRound,
+    activeRoundNo: trackedRound?.roundNo,
     currentGameType: (activeRound?.gameType ??
       snapshot?.session.settings.gameType ??
       "chinchiro") as GameType,

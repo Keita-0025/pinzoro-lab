@@ -1,8 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { PlayerColorDot, PlayerRoleBadge } from "@/components/PlayerColorBadge";
+import { PlayerRoleBadge } from "@/components/PlayerColorBadge";
 import type { ActiveRound } from "@/domain/games/activeRound";
 import type { BlackjackAction } from "@/domain/games/blackjack/roundState";
-import { parseChinchiroRollAttemptKey } from "@/domain/games/chinchiro/roundState";
 import { createChinchiroTurnBannerDescriptor } from "@/domain/games/chinchiro/turnBanner";
 import {
   resolveParticipantColorById,
@@ -17,6 +16,7 @@ import type { ParticipantRecord } from "@/infrastructure/db/mappers";
 
 interface OnlineActiveRoundSectionProps {
   readonly activeRound: ActiveRound;
+  readonly activeRoundNo: number | undefined;
   readonly participants: readonly ParticipantRecord[];
   readonly activePlayer: ParticipantRecord | undefined;
   readonly rollAttemptKey: string | undefined;
@@ -135,14 +135,16 @@ function TurnCardContent({
       <View style={styles.compactRow}>
         <View style={styles.compactMain}>
           <PlayerRoleBadge color={activePlayerColor} playerRole={isParent ? "parent" : "child"} />
-          <PlayerColorDot color={activePlayerColor} isParent={isParent} size={9} />
           <Text numberOfLines={1} style={styles.compactOwner}>
             {turnOwnerText}
           </Text>
-          <Text style={styles.compactRemain}>残り{remainingRolls}回</Text>
+          <Text numberOfLines={1} style={styles.compactRemain}>
+            残り{remainingRolls}回
+          </Text>
         </View>
         {activeRound.state.parentHand && (
           <Text
+            numberOfLines={1}
             style={[
               styles.parentHandText,
               { color: getHandAccentColor(activeRound.state.parentHand) },
@@ -165,9 +167,9 @@ function TurnCardContent({
 
 function resolveOnlineChinchiroMeta(
   activeRound: ActiveRound,
+  activeRoundNo: number | undefined,
   isSettled: boolean,
   activePlayer: ParticipantRecord | undefined,
-  rollAttemptKey: string | undefined,
 ) {
   if (activeRound.gameType !== "chinchiro") {
     return {
@@ -181,7 +183,6 @@ function resolveOnlineChinchiroMeta(
   const { phase, parentHand, maxRolls, rollsUsed } = activeRound.state;
   const isActiveChinchiro = !isSettled && phase !== "SETTLED";
   const isParentTurn = isActiveChinchiro && phase === "PARENT_TURN";
-  const roundNo = rollAttemptKey ? (parseChinchiroRollAttemptKey(rollAttemptKey)?.roundNo ?? 1) : 1;
   let tableLabel: string | undefined;
   if (isActiveChinchiro) {
     tableLabel = isParentTurn ? PARENT_GOLD_DECORATION.roleLabel : "子";
@@ -191,18 +192,21 @@ function resolveOnlineChinchiroMeta(
     isParentTurn,
     remainingRolls: isActiveChinchiro ? maxRolls - rollsUsed : undefined,
     tableLabel,
-    turnBanner: createChinchiroTurnBannerDescriptor({
-      roundNo,
-      phase,
-      activePlayer,
-      parentHandLabel: parentHand ? formatHandLabel(parentHand) : undefined,
-      parentHandAccentColor: parentHand ? getHandAccentColor(parentHand) : undefined,
-    }),
+    turnBanner: isActiveChinchiro
+      ? createChinchiroTurnBannerDescriptor({
+          roundNo: activeRoundNo ?? 1,
+          phase,
+          activePlayer,
+          parentHandLabel: parentHand ? formatHandLabel(parentHand) : undefined,
+          parentHandAccentColor: parentHand ? getHandAccentColor(parentHand) : undefined,
+        })
+      : null,
   };
 }
 
 export function OnlineActiveRoundSection({
   activeRound,
+  activeRoundNo,
   participants,
   activePlayer,
   rollAttemptKey,
@@ -217,7 +221,7 @@ export function OnlineActiveRoundSection({
   onFinishGame,
 }: OnlineActiveRoundSectionProps) {
   const { isActiveChinchiro, isParentTurn, remainingRolls, tableLabel, turnBanner } =
-    resolveOnlineChinchiroMeta(activeRound, isSettled, activePlayer, rollAttemptKey);
+    resolveOnlineChinchiroMeta(activeRound, activeRoundNo, isSettled, activePlayer);
   const activePlayerColor =
     resolveParticipantColorById(participants, activePlayer?.id) ??
     resolvePlayerColorBySeatIndex(activePlayer?.seatOrder ?? 0);
@@ -331,6 +335,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   compactRemain: {
+    flexShrink: 0,
     color: "#D4AF37",
     fontSize: 12,
     fontWeight: "700",
@@ -377,6 +382,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   parentHandText: {
+    flexShrink: 0,
     fontSize: 12,
     fontWeight: "800",
   },

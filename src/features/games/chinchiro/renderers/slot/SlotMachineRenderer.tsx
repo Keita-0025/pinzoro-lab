@@ -92,6 +92,7 @@ export function SlotMachineRenderer({
   const spinStateRef = useRef<SlotSpinState>(spinState);
   const resultCommittedRef = useRef<boolean>(false);
   const inFlightAttemptKeyRef = useRef<string | null>(null);
+  const lastCommittedAttemptKeyRef = useRef<string | null>(null);
   const rollAttemptKeyRef = useRef<string | undefined>(rollAttemptKey);
   const cutinQueueCountRef = useRef<number>(0);
   const cutinSeqRef = useRef<number>(0);
@@ -104,6 +105,9 @@ export function SlotMachineRenderer({
   useLayoutEffect(() => {
     disabledRef.current = disabled;
     rollAttemptKeyRef.current = rollAttemptKey;
+    if (rollAttemptKey !== lastCommittedAttemptKeyRef.current) {
+      lastCommittedAttemptKeyRef.current = null;
+    }
   }, [disabled, rollAttemptKey]);
 
   const freezeOrchestrator = useFreezeOrchestrator({
@@ -165,8 +169,13 @@ export function SlotMachineRenderer({
     [spinState.stoppedReels],
   );
   const marquee = useMemo(
-    () => resolveSlotMarqueePresentation(spinState, disabled, isResultCommitted),
-    [disabled, isResultCommitted, spinState],
+    () =>
+      resolveSlotMarqueePresentation(
+        spinState,
+        disabled || turnBannerCtrl.isInputLocked,
+        isResultCommitted,
+      ),
+    [disabled, isResultCommitted, spinState, turnBannerCtrl.isInputLocked],
   );
   const topPillText = useMemo(
     () => formatSlotTopPillText(playerName, remainingRolls, tableLabel),
@@ -215,6 +224,7 @@ export function SlotMachineRenderer({
     cancelFreeze();
     isFreezeLockedRef.current = false;
     inFlightAttemptKeyRef.current = null;
+    lastCommittedAttemptKeyRef.current = null;
     resultCommittedRef.current = false;
     setIsResultCommitted(false);
     const reset = createInitialSlotSpinState();
@@ -344,6 +354,7 @@ export function SlotMachineRenderer({
         resetUncommittedSpin();
         return false;
       }
+      lastCommittedAttemptKeyRef.current = capturedKey;
       inFlightAttemptKeyRef.current = null;
       resultCommittedRef.current = true;
       setIsResultCommitted(true);
@@ -407,7 +418,9 @@ export function SlotMachineRenderer({
       isFreezeLockedRef.current ||
       isTurnBannerLockedRef.current ||
       spinStateRef.current.phase === "spinning" ||
-      cutinQueueCountRef.current > 0
+      cutinQueueCountRef.current > 0 ||
+      (rollAttemptKeyRef.current !== undefined &&
+        rollAttemptKeyRef.current === lastCommittedAttemptKeyRef.current)
     ) {
       return;
     }
@@ -510,6 +523,8 @@ export function SlotMachineRenderer({
   const missOverlayStyle = toScaledRectStyle(SLOT_LAYOUT.reelWindow, canvasScale);
   const topPillOverlayStyle = toScaledRectStyle(SLOT_LAYOUT.topPill, canvasScale);
   const topPillFontSize = Math.max(10, Math.round(18 * canvasScale));
+  const topPillPaddingH = Math.max(14, Math.round(22 * canvasScale));
+  const topPillDotSize = Math.max(7, Math.round(10 * canvasScale));
 
   return (
     <View
@@ -535,16 +550,24 @@ export function SlotMachineRenderer({
       />
 
       {topPillText.length > 0 ? (
-        <View pointerEvents="none" style={[styles.topPillOverlay, topPillOverlayStyle]}>
+        <View
+          pointerEvents="none"
+          style={[
+            styles.topPillOverlay,
+            topPillOverlayStyle,
+            { paddingHorizontal: topPillPaddingH },
+          ]}
+        >
           {topPillPlayerColor ? (
             <PlayerColorDot
               color={topPillPlayerColor}
               isParent={turnBanner?.role === "parent"}
-              size={8}
+              size={topPillDotSize}
             />
           ) : null}
           <Text
             adjustsFontSizeToFit
+            maxFontSizeMultiplier={1.15}
             minimumFontScale={0.75}
             numberOfLines={1}
             style={[
@@ -638,7 +661,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    paddingHorizontal: 14,
   },
   topPillText: {
     color: "#fff5d6",

@@ -419,4 +419,215 @@ describe("turnBanner", () => {
     expect(dismissedChild2.phase).toBe("dismissed");
     expect(isTurnBannerBlockingSlotInput(dismissedChild2)).toBe(false);
   });
+
+  it("初期 hidden から immediate=false の子ターンを SYNC すると余韻なしで即 visible になり、activePlayer 未定義は null を返す", () => {
+    expect(
+      createChinchiroTurnBannerDescriptor({
+        roundNo: 1,
+        phase: "PARENT_TURN",
+        activePlayer: undefined,
+      }),
+    ).toBeNull();
+
+    const initialHidden = createInitialTurnBannerState(null, false, Date.now());
+    expect(initialHidden).toEqual({ phase: "hidden", lastTurnKey: null });
+    expect(isTurnBannerBlockingSlotInput(initialHidden)).toBe(false);
+    expect(resolveTurnBannerNextWakeDelayMs(initialHidden, Date.now())).toBeNull();
+
+    const child1Descriptor = createChinchiroTurnBannerDescriptor({
+      roundNo: 1,
+      phase: "CHILD_TURNS",
+      activePlayer: CHILD_1,
+      parentHandLabel: "4の目",
+    });
+    expect(child1Descriptor?.immediate).toBe(false);
+
+    const visibleImmediately = transitionTurnBanner(initialHidden, {
+      type: "SYNC",
+      descriptor: child1Descriptor,
+      isPresentationBusy: false,
+      nowMs: Date.now(),
+    });
+    expect(visibleImmediately.phase).toBe("visible");
+    expect(shouldResetMarqueeOnTurnBannerTransition(initialHidden, visibleImmediately)).toBe(true);
+  });
+
+  it("shouldLinger=false の waiting_presentation は演出終了で直接 visible に遷移する", () => {
+    const parentDescriptor = createChinchiroTurnBannerDescriptor({
+      roundNo: 1,
+      phase: "PARENT_TURN",
+      activePlayer: PARENT,
+    });
+    const waitingParent = createInitialTurnBannerState(parentDescriptor, true, Date.now());
+    expect(waitingParent.phase).toBe("waiting_presentation");
+    if (waitingParent.phase === "waiting_presentation") {
+      expect(waitingParent.shouldLinger).toBe(false);
+    }
+
+    vi.advanceTimersByTime(1_000);
+    const visibleParent = transitionTurnBanner(waitingParent, {
+      type: "SYNC",
+      descriptor: parentDescriptor,
+      isPresentationBusy: false,
+      nowMs: Date.now(),
+    });
+    expect(visibleParent.phase).toBe("visible");
+    expect(shouldResetMarqueeOnTurnBannerTransition(waitingParent, visibleParent)).toBe(true);
+    expect(resolveTurnBannerNextWakeDelayMs(visibleParent, Date.now())).toBe(
+      TURN_BANNER_INPUT_GUARD_MS,
+    );
+  });
+
+  it("visible 中に演出が割り込むと waiting_presentation へ退避し、再表示時に280ms入力ガードを再設定する", () => {
+    const parentDescriptor = createChinchiroTurnBannerDescriptor({
+      roundNo: 1,
+      phase: "PARENT_TURN",
+      activePlayer: PARENT,
+    });
+    const visible = createInitialTurnBannerState(parentDescriptor, false, Date.now());
+    vi.advanceTimersByTime(TURN_BANNER_INPUT_GUARD_MS);
+    expect(canDismissTurnBanner(visible, Date.now())).toBe(true);
+
+    const deferred = transitionTurnBanner(visible, {
+      type: "SYNC",
+      descriptor: parentDescriptor,
+      isPresentationBusy: true,
+      nowMs: Date.now(),
+    });
+    expect(deferred.phase).toBe("waiting_presentation");
+    if (deferred.phase === "waiting_presentation") {
+      expect(deferred.shouldLinger).toBe(false);
+    }
+    expect(isTurnBannerBlockingSlotInput(deferred)).toBe(true);
+
+    vi.advanceTimersByTime(1_200);
+    const reopened = transitionTurnBanner(deferred, {
+      type: "SYNC",
+      descriptor: parentDescriptor,
+      isPresentationBusy: false,
+      nowMs: Date.now(),
+    });
+    expect(reopened.phase).toBe("visible");
+    expect(shouldResetMarqueeOnTurnBannerTransition(deferred, reopened)).toBe(true);
+    expect(canDismissTurnBanner(reopened, Date.now())).toBe(false);
+    expect(resolveTurnBannerNextWakeDelayMs(reopened, Date.now())).toBe(TURN_BANNER_INPUT_GUARD_MS);
+
+    vi.advanceTimersByTime(TURN_BANNER_INPUT_GUARD_MS - 1);
+    const blockedEarlyTap = transitionTurnBanner(reopened, { type: "TAP", nowMs: Date.now() });
+    expect(blockedEarlyTap.phase).toBe("visible");
+
+    vi.advanceTimersByTime(1);
+    const dismissed = transitionTurnBanner(blockedEarlyTap, { type: "TAP", nowMs: Date.now() });
+    expect(dismissed.phase).toBe("dismissed");
+  });
+
+  it("linger 中に showAtMs 以降の SYNC が来れば即 visible に昇格し、別プレイヤーへの連続切替時は新しい余韻タイマーへ張り替える", () => {
+    const parentDescriptor = createChinchiroTurnBannerDescriptor({
+      roundNo: 1,
+      phase: "PARENT_TURN",
+      activePlayer: PARENT,
+    });
+    const initial = createInitialTurnBannerState(parentDescriptor, false, Date.now());
+    const child1Descriptor = createChinchiroTurnBannerDescriptor({
+      roundNo: 1,
+      phase: "CHILD_TURNS",
+      activePlayer: CHILD_1,
+      parentHandLabel: "5の目",
+    });
+    const child2Descriptor = createChinchiroTurnBannerDescriptor({
+      roundNo: 1,
+      phase: "CHILD_TURNS",
+      activePlayer: CHILD_2,
+      parentHandLabel: "5の目",
+    });
+
+    const lingerChild1 = transitionTurnBanner(initial, {
+      type: "SYNC",
+      descriptor: child1Descriptor,
+      isPresentationBusy: false,
+      nowMs: Date.now(),
+    });
+    expect(lingerChild1.phase).toBe("linger");
+
+    vi.advanceTimersByTime(TURN_BANNER_LINGER_MS);
+    const promotedBySync = transitionTurnBanner(lingerChild1, {
+      type: "SYNC",
+      descriptor: child1Descriptor,
+      isPresentationBusy: false,
+      nowMs: Date.now(),
+    });
+    expect(promotedBySync.phase).toBe("visible");
+
+    const lingerAgain = transitionTurnBanner(initial, {
+      type: "SYNC",
+      descriptor: child1Descriptor,
+      isPresentationBusy: false,
+      nowMs: Date.now(),
+    });
+    vi.advanceTimersByTime(300);
+    const switchedDuringLinger = transitionTurnBanner(lingerAgain, {
+      type: "SYNC",
+      descriptor: child2Descriptor,
+      isPresentationBusy: false,
+      nowMs: Date.now(),
+    });
+    expect(switchedDuringLinger.phase).toBe("linger");
+    if (switchedDuringLinger.phase === "linger") {
+      expect(switchedDuringLinger.descriptor.playerId).toBe(CHILD_2.id);
+      expect(switchedDuringLinger.showAtMs).toBe(Date.now() + TURN_BANNER_LINGER_MS);
+    }
+
+    vi.advanceTimersByTime(TURN_BANNER_LINGER_MS - 1);
+    expect(
+      transitionTurnBanner(switchedDuringLinger, { type: "LINGER_ELAPSED", nowMs: Date.now() })
+        .phase,
+    ).toBe("linger");
+    vi.advanceTimersByTime(1);
+    const visibleChild2 = transitionTurnBanner(switchedDuringLinger, {
+      type: "LINGER_ELAPSED",
+      nowMs: Date.now(),
+    });
+    expect(visibleChild2.phase).toBe("visible");
+  });
+
+  it("対象外フェーズの TAP と LINGER_ELAPSED は状態を変更しない厳密な no-op になる", () => {
+    const parentDescriptor = createChinchiroTurnBannerDescriptor({
+      roundNo: 1,
+      phase: "PARENT_TURN",
+      activePlayer: PARENT,
+    });
+    const child1Descriptor = createChinchiroTurnBannerDescriptor({
+      roundNo: 1,
+      phase: "CHILD_TURNS",
+      activePlayer: CHILD_1,
+      parentHandLabel: "2の目",
+    });
+
+    const hiddenState = createInitialTurnBannerState(null, false, Date.now());
+    const waitingState = createInitialTurnBannerState(parentDescriptor, true, Date.now());
+    const visibleState = createInitialTurnBannerState(parentDescriptor, false, Date.now());
+    const dismissedState = transitionTurnBanner(visibleState, {
+      type: "TAP",
+      nowMs: Date.now() + TURN_BANNER_INPUT_GUARD_MS,
+    });
+    const lingerState = transitionTurnBanner(dismissedState, {
+      type: "SYNC",
+      descriptor: child1Descriptor,
+      isPresentationBusy: false,
+      nowMs: Date.now(),
+    });
+
+    const futureMs = Date.now() + 10_000;
+    for (const nonTappableState of [hiddenState, lingerState, waitingState, dismissedState]) {
+      expect(transitionTurnBanner(nonTappableState, { type: "TAP", nowMs: futureMs })).toBe(
+        nonTappableState,
+      );
+    }
+
+    for (const nonLingerState of [hiddenState, visibleState, waitingState, dismissedState]) {
+      expect(
+        transitionTurnBanner(nonLingerState, { type: "LINGER_ELAPSED", nowMs: futureMs }),
+      ).toBe(nonLingerState);
+    }
+  });
 });

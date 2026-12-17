@@ -104,10 +104,12 @@ export function useTurnChangeBanner({
   const [guardReadyTick, setGuardReadyTick] = useState(0);
   const stateRef = useRef<TurnBannerState>(state);
   const onBannerShownRef = useRef<() => void>(onBannerShown);
+  const isPresentationBusyRef = useRef<boolean>(isPresentationBusy);
 
   useLayoutEffect(() => {
     onBannerShownRef.current = onBannerShown;
-  }, [onBannerShown]);
+    isPresentationBusyRef.current = isPresentationBusy;
+  }, [isPresentationBusy, onBannerShown]);
 
   const applyState = useCallback((next: TurnBannerState) => {
     const prev = stateRef.current;
@@ -136,6 +138,7 @@ export function useTurnChangeBanner({
     const timer = setTimeout(() => {
       const current = stateRef.current;
       if (current.phase === "linger") {
+        if (isPresentationBusyRef.current) return;
         const next = transitionTurnBanner(current, {
           type: "LINGER_ELAPSED",
           nowMs: Math.max(Date.now(), current.showAtMs),

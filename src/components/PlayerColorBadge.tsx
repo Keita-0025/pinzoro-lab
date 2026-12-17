@@ -1,6 +1,9 @@
 import { StyleSheet, Text, View } from "react-native";
-import type { TurnPlayerRole } from "@/domain/games/chinchiro/turnBanner";
-import { PARENT_GOLD_DECORATION, type PlayerColorToken } from "@/domain/session/playerColors.data";
+import {
+  PARENT_GOLD_DECORATION,
+  type ParticipantRole,
+  type PlayerColorToken,
+} from "@/domain/session/playerColors.data";
 
 interface PlayerColorDotProps {
   readonly color: PlayerColorToken;
@@ -27,7 +30,7 @@ export function PlayerColorDot({ color, isParent = false, size = 10 }: PlayerCol
 }
 
 interface PlayerRoleBadgeProps {
-  readonly playerRole: TurnPlayerRole;
+  readonly playerRole: ParticipantRole;
   readonly color: PlayerColorToken;
   readonly size?: "sm" | "md";
 }
@@ -35,7 +38,7 @@ interface PlayerRoleBadgeProps {
 export function PlayerRoleBadge({ playerRole, color, size = "sm" }: PlayerRoleBadgeProps) {
   const isMedium = size === "md";
   if (playerRole === "parent") {
-    const dotSize = isMedium ? 9 : 7;
+    const dotSize = isMedium ? 10 : 8;
     return (
       <View style={[styles.parentPill, isMedium ? styles.pillMd : styles.pillSm]}>
         <View
@@ -105,8 +108,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   parentColorPip: {
-    borderWidth: 1,
-    borderColor: "rgba(29, 18, 6, 0.45)",
+    borderWidth: 1.5,
+    borderColor: "#1D1206",
     flexShrink: 0,
   },
   parentText: {

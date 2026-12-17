@@ -13,7 +13,11 @@ import {
   type RoundLineup,
   resolveParticipantTableStatus,
 } from "@/domain/session/participation";
-import { resolveParticipantColor } from "@/domain/session/playerColors";
+import {
+  resolveParticipantColor,
+  resolveParticipantColorById,
+  resolvePlayerColorBySeatIndex,
+} from "@/domain/session/playerColors";
 import { PARENT_GOLD_DECORATION } from "@/domain/session/playerColors.data";
 import type { SessionState } from "@/domain/session/session";
 import { BlackjackTableView } from "@/features/games/blackjack/BlackjackTableView";
@@ -95,13 +99,9 @@ function TurnStatusCard({
   if (activeRound.gameType === "chinchiro") {
     const remainingRolls = activeRound.state.maxRolls - activeRound.state.rollsUsed;
     const isParent = activeRound.state.phase === "PARENT_TURN";
-    const activeIndex = activePlayer
-      ? participants.findIndex((participant) => participant.id === activePlayer.id)
-      : 0;
-    const playerColor = resolveParticipantColor(
-      activePlayer ?? { seatOrder: 0 },
-      Math.max(activeIndex, 0),
-    );
+    const playerColor =
+      resolveParticipantColorById(participants, activePlayer?.id) ??
+      resolvePlayerColorBySeatIndex(activePlayer?.seatOrder ?? 0);
     return (
       <View
         style={[
@@ -116,14 +116,16 @@ function TurnStatusCard({
       >
         <View style={styles.compactTurnMain}>
           <PlayerRoleBadge color={playerColor} playerRole={isParent ? "parent" : "child"} />
-          <PlayerColorDot color={playerColor} isParent={isParent} size={9} />
           <Text numberOfLines={1} style={styles.compactTurnPlayer}>
             {activePlayer?.displayName}
           </Text>
-          <Text style={styles.compactRemaining}>残り{remainingRolls}回</Text>
+          <Text numberOfLines={1} style={styles.compactRemaining}>
+            残り{remainingRolls}回
+          </Text>
         </View>
         {activeRound.state.parentHand && (
           <Text
+            numberOfLines={1}
             style={[
               styles.compactParentHand,
               { color: getHandAccentColor(activeRound.state.parentHand) },
@@ -536,12 +538,13 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   compactRemaining: {
+    flexShrink: 0,
     color: CASINO_THEME.goldPrimary,
     fontSize: 12,
     fontWeight: "700",
     fontVariant: ["tabular-nums"],
   },
-  compactParentHand: { fontSize: 12, fontWeight: "800" },
+  compactParentHand: { flexShrink: 0, fontSize: 12, fontWeight: "800" },
   slotStageExpand: { marginHorizontal: -8 },
   turnBadge: { color: CASINO_THEME.goldPrimary, fontSize: 12, fontWeight: "700" },
   turnHeading: { color: CASINO_THEME.ivoryText, fontSize: 20, fontWeight: "900" },
