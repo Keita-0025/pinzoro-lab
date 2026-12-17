@@ -131,9 +131,23 @@ export function useTurnChangeBanner({
     applyState(next);
   }, [applyState, isPresentationBusy, normalizedDescriptor]);
 
+  const hasPendingTurnChange =
+    normalizedDescriptor !== null && normalizedDescriptor.turnKey !== state.lastTurnKey;
+  const isInputLocked =
+    normalizedDescriptor !== null && (isTurnBannerBlockingSlotInput(state) || hasPendingTurnChange);
+  const visibleDescriptor =
+    normalizedDescriptor !== null &&
+    !isPresentationBusy &&
+    state.phase === "visible" &&
+    state.lastTurnKey === normalizedDescriptor.turnKey
+      ? state.descriptor
+      : null;
+  const isDismissable = visibleDescriptor !== null && canDismissTurnBanner(state, Date.now());
+
   useEffect(() => {
     void guardReadyTick;
-    const delayMs = resolveTurnBannerNextWakeDelayMs(state, Date.now());
+    const rawDelayMs = resolveTurnBannerNextWakeDelayMs(state, Date.now());
+    const delayMs = rawDelayMs ?? (visibleDescriptor !== null && !isDismissable ? 0 : null);
     if (delayMs === null) return;
     const timer = setTimeout(() => {
       const current = stateRef.current;
@@ -153,7 +167,7 @@ export function useTurnChangeBanner({
     return () => {
       clearTimeout(timer);
     };
-  }, [applyState, guardReadyTick, state]);
+  }, [applyState, guardReadyTick, isDismissable, state, visibleDescriptor]);
 
   const handleTap = useCallback(() => {
     const next = transitionTurnBanner(stateRef.current, {
@@ -162,19 +176,6 @@ export function useTurnChangeBanner({
     });
     applyState(next);
   }, [applyState]);
-
-  const hasPendingTurnChange =
-    normalizedDescriptor !== null && normalizedDescriptor.turnKey !== state.lastTurnKey;
-  const isInputLocked =
-    normalizedDescriptor !== null && (isTurnBannerBlockingSlotInput(state) || hasPendingTurnChange);
-  const visibleDescriptor =
-    normalizedDescriptor !== null &&
-    !isPresentationBusy &&
-    state.phase === "visible" &&
-    state.lastTurnKey === normalizedDescriptor.turnKey
-      ? state.descriptor
-      : null;
-  const isDismissable = visibleDescriptor !== null && canDismissTurnBanner(state, Date.now());
 
   return {
     visibleDescriptor,

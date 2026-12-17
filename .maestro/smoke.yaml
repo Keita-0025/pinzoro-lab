@@ -3,6 +3,7 @@ appId: com.ku74n1.pinzorolab
 - evalScript: ${output.deadline = Date.now() + 10 * 60 * 1000}
 - runFlow: open-local-table.yaml
 - evalScript: ${output.bet = true}
+- evalScript: ${output.capturedTurnBanner = false}
 - evalScript: ${output.spins = 0}
 - evalScript: ${output.completedSpins = 0}
 - evalScript: ${output.inSpin = false}
@@ -23,18 +24,43 @@ appId: com.ku74n1.pinzorolab
                 direction: DOWN
                 timeout: 15000
             - tapOn: "全員デフォルトBET.*で即開始"
+            # TurnChangeBannerOverlay は accessibilityViewIsModal かつ 280ms ガード後に enabled: true となるため先に閉じる
+            - extendedWaitUntil:
+                visible:
+                  text: "(親|子) .+ の番。.*タップして(開始|確認)"
+                  enabled: true
+                timeout: 15000
+            - runFlow:
+                when:
+                  true: ${!output.capturedTurnBanner}
+                commands:
+                  - takeScreenshot: 04-turn-banner
+                  - evalScript: ${output.capturedTurnBanner = true}
+            - tapOn:
+                text: "(親|子) .+ の番。.*タップして(開始|確認)"
+                enabled: true
+                point: "50%,50%"
+                waitToSettleTimeoutMs: 500
+            - extendedWaitUntil:
+                notVisible: "(親|子) .+ の番。.*タップして(開始|確認)"
+                timeout: 10000
             - scrollUntilVisible:
                 element: ".*親：.*"
                 direction: UP
                 timeout: 10000
-            - assertVisible: "スタートレバーを引く"
+            - extendedWaitUntil:
+                visible:
+                  text: "スタートレバーを引く"
+                  enabled: true
+                timeout: 10000
             - evalScript: ${output.bet = false}
       - copyTextFrom:
-          text: "スタートレバーを引く|リール[1-3]を(ビタ押し)?停止|次の局へ（親交代）|カットイン演出: .+|プレミアムフリーズ演出"
+          text: "スタートレバーを引く|リール[1-3]を(ビタ押し)?停止|次の局へ（親交代）|カットイン演出: .+|プレミアムフリーズ演出|(親|子) .+ の番。.*タップして(開始|確認)"
           enabled: true
           index: 0
       - evalScript: "${output.same = output.action === maestro.copiedText ? output.same + 1 : 0}"
       - evalScript: ${output.action = maestro.copiedText}
+      - evalScript: ${output.isTurnBanner = output.action.includes(" の番。")}
       - evalScript: ${output.isCutin = output.action.startsWith("カットイン演出")}
       - evalScript: ${output.isFreeze = output.action === "プレミアムフリーズ演出"}
       - evalScript: ${output.isReelStop = output.action.startsWith("リール")}
@@ -49,6 +75,20 @@ appId: com.ku74n1.pinzorolab
             - evalScript: ${output.inSpin = false}
             - evalScript: ${output.sawSpinProgress = false}
             - evalScript: ${console.log("completedSpins=" + output.completedSpins + " spins=" + output.spins)}
+      - runFlow:
+          when:
+            true: ${output.isTurnBanner && output.completedSpins < 5 && Date.now() < output.deadline}
+          commands:
+            - assertTrue: ${output.same < 4}
+            - tapOn:
+                text: "(親|子) .+ の番。.*タップして(開始|確認)"
+                enabled: true
+                point: "50%,50%"
+                waitToSettleTimeoutMs: 500
+            - extendedWaitUntil:
+                notVisible: "(親|子) .+ の番。.*タップして(開始|確認)"
+                timeout: 10000
+            - evalScript: ${console.log("dismissedTurnBanner=" + output.action)}
       - runFlow:
           when:
             true: ${output.isFreeze && output.completedSpins < 5 && Date.now() < output.deadline}
@@ -69,7 +109,7 @@ appId: com.ku74n1.pinzorolab
                 optional: true
       - runFlow:
           when:
-            true: ${!output.isCutin && !output.isFreeze && output.completedSpins < 5 && Date.now() < output.deadline}
+            true: ${!output.isTurnBanner && !output.isCutin && !output.isFreeze && output.completedSpins < 5 && Date.now() < output.deadline}
           commands:
             - assertTrue: ${output.same < 4}
             - tapOn:
@@ -86,6 +126,9 @@ appId: com.ku74n1.pinzorolab
 - assertTrue:
     condition: ${output.completedSpins >= 5}
     label: "スロットを5回以上連続回転し全リール停止まで完走"
+- assertTrue:
+    condition: ${output.capturedTurnBanner}
+    label: "プレイヤー交代バナーの表示と撮影を確認"
 - assertNotVisible: "表示エラーが発生しました"
 - extendedWaitUntil:
     visible:
