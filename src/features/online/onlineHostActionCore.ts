@@ -444,7 +444,7 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
     expectedShortageIds: readonly string[],
   ) => {
     if (!deps.isHostRef.current || deps.trackedRoundRef.current !== null) return null;
-    const fresh = (await deps.refresh()) ?? deps.snapshotRef.current;
+    const fresh = await deps.refresh();
     if (!fresh || deps.trackedRoundRef.current !== null) return null;
     if (
       fresh.session.status !== "playing" ||

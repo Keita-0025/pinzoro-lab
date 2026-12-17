@@ -629,4 +629,20 @@ describe("onlineHostActionCore shortage spectate", () => {
     await bjHarness.actions.continueWithShortageSpectators();
     expect(bjHarness.lastEventTexts).toContain("1周目・2局目 ブラックジャック配札完了！");
   });
+
+  it("continueWithShortageSpectators は refresh() が null を返した場合に古いキャッシュで続行しない", async () => {
+    const harness = createHarness({
+      initialSnapshot: createFourPlayerSnapshot({
+        gameType: "blackjack",
+        chips: { [P4]: 50 },
+      }),
+      refreshImpl: async () => null,
+    });
+
+    await harness.actions.continueWithShortageSpectators();
+
+    expect(harness.repository.updateSessionActiveLineup).not.toHaveBeenCalled();
+    expect(harness.broadcasted).toHaveLength(0);
+    expect(harness.trackedRoundRef.current).toBeNull();
+  });
 });
