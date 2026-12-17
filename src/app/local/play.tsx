@@ -11,12 +11,18 @@ import {
   isActiveRoundSettled,
 } from "@/domain/games/activeRound";
 import { getGameCatalogEntry } from "@/domain/games/catalog.data";
-import { findDefaultBetShortageChildIds } from "@/domain/session/participation";
+import { findDefaultBetShortageChildIds, planNextRound } from "@/domain/session/participation";
+import type { SessionState } from "@/domain/session/session";
 import { AddChipsModal } from "@/features/session/AddChipsModal";
+import { confirmFinishSession } from "@/features/session/confirmFinishSession";
 import { GameSwitcherModal } from "@/features/session/GameSwitcherModal";
 import { ActiveGameStageSection, MemberRosterSection } from "@/features/session/LocalPlaySections";
 import { useLocalSession } from "@/features/session/LocalSessionContext";
-import type { LocalBetPhase } from "@/features/session/localSessionReducer";
+import type {
+  LocalBetPhase,
+  LocalRoundBlock,
+  LocalSessionConfig,
+} from "@/features/session/localSessionReducer";
 
 function resolveTurnIds(
   betPhase: LocalBetPhase | null,
@@ -44,24 +50,68 @@ function resolveTurnIds(
   return { parentId: "", activeBetChildId: null, activePlayerId: null };
 }
 
+function resolvePausedCycleNo(input: {
+  readonly session: SessionState;
+  readonly config: LocalSessionConfig;
+  readonly roundBlock: LocalRoundBlock | null;
+  readonly shortageSpectatorIds: readonly string[];
+  readonly lastRoundRecord: SessionState["rounds"][number] | null;
+}): number {
+  if (
+    input.roundBlock?.reason === "fixed_bet_shortage" &&
+    input.roundBlock.continuationLineup !== null
+  ) {
+    return input.roundBlock.continuationLineup.cycleNo;
+  }
+  const isFixedBet = input.config.gameType === "blackjack";
+  const plan = planNextRound({
+    participants: input.session.participants,
+    lastRound: input.lastRoundRecord
+      ? {
+          parentParticipantId: input.lastRoundRecord.parentParticipantId,
+          cycleNo: input.lastRoundRecord.cycleNo,
+        }
+      : null,
+    betMode: isFixedBet ? "fixed" : "custom",
+    baseBet: input.config.baseBet,
+    acknowledgedShortageSpectatorIds: isFixedBet ? input.shortageSpectatorIds : undefined,
+  });
+  if (plan.status === "ready") {
+    return plan.lineup.cycleNo;
+  }
+  if (plan.reason === "fixed_bet_shortage" && plan.continuationLineup !== null) {
+    return plan.continuationLineup.cycleNo;
+  }
+  return input.lastRoundRecord?.cycleNo ?? input.session.cycleNo;
+}
+
 function resolveDisplayCycleNo(input: {
+  readonly session: SessionState;
+  readonly config: LocalSessionConfig;
   readonly betPhase: LocalBetPhase | null;
   readonly activeRound: ActiveRound | null;
+  readonly roundBlock: LocalRoundBlock | null;
+  readonly shortageSpectatorIds: readonly string[];
   readonly isSettled: boolean;
   readonly activeCycleNo: number | null;
-  readonly sessionCycleNo: number;
-  readonly lastRecordedCycleNo: number | undefined;
 }): number {
   if (input.betPhase) {
     return input.betPhase.cycleNo;
   }
+  const lastRoundRecord = input.session.rounds[input.session.rounds.length - 1] ?? null;
   if (!input.activeRound) {
-    return input.sessionCycleNo;
+    return resolvePausedCycleNo({
+      session: input.session,
+      config: input.config,
+      roundBlock: input.roundBlock,
+      shortageSpectatorIds: input.shortageSpectatorIds,
+      lastRoundRecord,
+    });
   }
   if (input.isSettled) {
-    return input.lastRecordedCycleNo ?? input.activeCycleNo ?? input.sessionCycleNo;
+    return lastRoundRecord?.cycleNo ?? input.activeCycleNo ?? input.session.cycleNo;
   }
-  return input.activeCycleNo ?? input.sessionCycleNo;
+  return input.activeCycleNo ?? input.session.cycleNo;
 }
 
 function resolveActiveLineup(
@@ -90,10 +140,19 @@ export default function LocalPlayScreen() {
     applyBlackjackAction,
     switchGame,
     nextRound,
+    continueWithShortageSpectators,
     addChips,
     finishSession,
   } = useLocalSession();
-  const { session, betPhase, activeRound, activeCycleNo, roundBlock, config } = state;
+  const {
+    session,
+    betPhase,
+    activeRound,
+    activeCycleNo,
+    roundBlock,
+    shortageSpectatorIds,
+    config,
+  } = state;
 
   if (session?.status !== "playing") {
     return (
@@ -116,12 +175,14 @@ export default function LocalPlayScreen() {
   const isSettled = activeRound ? isActiveRoundSettled(activeRound) : false;
   const chipDeltas = activeRound ? getActiveRoundChipDeltas(activeRound) : {};
   const displayCycleNo = resolveDisplayCycleNo({
+    session,
+    config,
     betPhase,
     activeRound,
+    roundBlock,
+    shortageSpectatorIds,
     isSettled,
     activeCycleNo,
-    sessionCycleNo: session.cycleNo,
-    lastRecordedCycleNo: session.rounds[session.rounds.length - 1]?.cycleNo,
   });
   const currentGameType = activeRound ? activeRound.gameType : config.gameType;
   const currentGame = getGameCatalogEntry(currentGameType);
@@ -143,8 +204,10 @@ export default function LocalPlayScreen() {
   const parentDisplayName = parent?.displayName ?? (roundBlock ? "一時停止中" : "待機中");
 
   const handleFinishSession = () => {
-    finishSession();
-    router.replace("/local/summary");
+    confirmFinishSession(() => {
+      finishSession();
+      router.replace("/local/summary");
+    });
   };
 
   return (
@@ -176,6 +239,7 @@ export default function LocalPlayScreen() {
         </View>
 
         <ActiveGameStageSection
+          gameType={currentGameType}
           betPhase={betPhase}
           activeRound={activeRound}
           roundBlock={roundBlock}
@@ -193,6 +257,7 @@ export default function LocalPlayScreen() {
           onApplyRoll={applyRoll}
           onApplyBlackjackAction={applyBlackjackAction}
           onNextRound={nextRound}
+          onContinueWithShortageSpectators={continueWithShortageSpectators}
           onOpenAddChips={() => setAddModalOpen(true)}
           onSwitchToChinchiro={() => switchGame("chinchiro")}
           onFinishSession={handleFinishSession}
@@ -206,6 +271,9 @@ export default function LocalPlayScreen() {
           childBetsMap={childBetsMap}
           activeLineup={activeLineup}
           shortageIds={rosterShortageIds}
+          betMode={currentGameType === "blackjack" ? "fixed" : "custom"}
+          baseBet={config.baseBet}
+          acknowledgedShortageSpectatorIds={shortageSpectatorIds}
         />
       </ScrollView>
 
