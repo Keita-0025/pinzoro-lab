@@ -2,7 +2,7 @@ appId: com.ku74n1.pinzorolab
 ---
 # 連続回転時に画面ブラックアウトや操作不能が起きないことを5スピン完走で検証する
 - evalScript: ${output.deadline = Date.now() + 10 * 60 * 1000}
-- runFlow: smoke.yaml
+- runFlow: open-local-table.yaml
 - evalScript: ${output.needBet = true}
 - evalScript: ${output.startedSpins = 0}
 - evalScript: ${output.completedSpins = 0}

@@ -38,6 +38,7 @@ import {
   buildBannerStackPlan,
   evaluateBannerTextOcclusionOpacity,
   isBannerCutinKind,
+  resolveBannerStackFailsafeMs,
 } from "@/features/games/chinchiro/renderers/slot/cutinBannerStackModel";
 import {
   CUTIN_VISUAL_SPECS,
@@ -45,6 +46,7 @@ import {
   VIP_CUTIN_ASSETS,
 } from "@/features/games/chinchiro/renderers/slot/cutinVisuals.data";
 import { FullscreenPresentationOverlay } from "@/features/games/chinchiro/renderers/slot/FullscreenPresentationOverlay";
+import { PresentationErrorBoundary } from "@/features/games/chinchiro/renderers/slot/PresentationErrorBoundary";
 import { useCutinStackPlayback } from "@/features/games/chinchiro/renderers/slot/useCutinStackPlayback";
 import { playCutinHaptic } from "@/infrastructure/device/haptics";
 
@@ -294,43 +296,57 @@ function BannerStack({
   const { started, state, end, onTap } = useCutinStackPlayback(cutin, reducedMotion, handleDismiss);
   const latest = cutin.steps[state.revealedCount - 1];
 
+  const cutinId = cutin.id;
   const anchorTimestampShared = useSharedValue(-1);
   const anchorElapsedShared = useSharedValue(0);
   const stackElapsedMsShared = useSharedValue(0);
   const anchorKeyShared = useSharedValue(-1);
   const safeMaxDuration = end < 0 ? Number.MAX_SAFE_INTEGER : Math.max(1, end);
+  const safeMaxDurationShared = useSharedValue(safeMaxDuration);
+  const failsafeDurationMs = useMemo(
+    () => resolveBannerStackFailsafeMs(cutin.steps.length, cutin.durationMs),
+    [cutin.durationMs, cutin.steps.length],
+  );
 
   useEffect(() => {
     scheduleOnUI(() => {
-      if (anchorKeyShared.value !== cutin.id) {
+      safeMaxDurationShared.value = safeMaxDuration;
+    });
+  }, [safeMaxDuration, safeMaxDurationShared]);
+
+  useEffect(() => {
+    scheduleOnUI(() => {
+      if (anchorKeyShared.value !== cutinId) {
         anchorTimestampShared.value = -1;
         anchorElapsedShared.value = 0;
         stackElapsedMsShared.value = 0;
-        anchorKeyShared.value = cutin.id;
+        anchorKeyShared.value = cutinId;
       }
     });
-  }, [anchorElapsedShared, anchorKeyShared, anchorTimestampShared, cutin.id, stackElapsedMsShared]);
+  }, [anchorElapsedShared, anchorKeyShared, anchorTimestampShared, cutinId, stackElapsedMsShared]);
 
   const handleFrame = useCallback(
     (frameInfo: FrameInfo) => {
       "worklet";
       if (!Number.isFinite(frameInfo.timestamp)) return;
-      const shouldFreezeReduced = (elapsed: number) =>
-        reducedMotion && elapsed < safeMaxDuration - 160;
-      if (anchorKeyShared.value !== cutin.id || anchorTimestampShared.value < 0) {
-        const initialElapsed = clampFiniteElapsed(Date.now() - started, safeMaxDuration, 0);
+      const maxDuration = safeMaxDurationShared.value;
+      if (anchorKeyShared.value !== cutinId || anchorTimestampShared.value < 0) {
+        const initialElapsed = clampFiniteElapsed(Date.now() - started, maxDuration, 0);
         anchorTimestampShared.value = frameInfo.timestamp;
         anchorElapsedShared.value = initialElapsed;
-        stackElapsedMsShared.value = shouldFreezeReduced(initialElapsed) ? 0 : initialElapsed;
-        anchorKeyShared.value = cutin.id;
+        stackElapsedMsShared.value =
+          reducedMotion && initialElapsed < maxDuration - 160 ? 0 : initialElapsed;
+        anchorKeyShared.value = cutinId;
         return;
       }
       const nextElapsed = clampFiniteElapsed(
         anchorElapsedShared.value + Math.max(0, frameInfo.timestamp - anchorTimestampShared.value),
-        safeMaxDuration,
-        safeMaxDuration,
+        maxDuration,
+        maxDuration,
       );
-      if (shouldFreezeReduced(nextElapsed)) return;
+      if (reducedMotion && nextElapsed < maxDuration - 160) {
+        return;
+      }
       if (stackElapsedMsShared.value !== nextElapsed) {
         stackElapsedMsShared.value = nextElapsed;
       }
@@ -339,9 +355,9 @@ function BannerStack({
       anchorElapsedShared,
       anchorKeyShared,
       anchorTimestampShared,
-      cutin.id,
+      cutinId,
       reducedMotion,
-      safeMaxDuration,
+      safeMaxDurationShared,
       stackElapsedMsShared,
       started,
     ],
@@ -369,7 +385,7 @@ function BannerStack({
     <FullscreenPresentationOverlay
       accessibilityLabel={`カットイン演出: ${latest?.message ?? ""}`}
       allowSkip
-      durationMs={null}
+      durationMs={failsafeDurationMs}
       fadeInMs={0}
       inputGuardMs={0}
       mode="cutin"
@@ -453,15 +469,22 @@ export function CutinPresentationLayer({ cutin, onDismiss }: CutinPresentationLa
 
   if (isBannerCutinKind(cutin.kind)) {
     return (
-      <BannerStack
-        cutin={cutin}
-        height={height}
-        key={cutin.id}
-        onDismiss={onDismiss}
-        onLayout={handleStageLayout}
-        reducedMotion={reducedMotion}
-        width={width}
-      />
+      <PresentationErrorBoundary
+        onRecover={handleSingleDismiss}
+        presentationId={cutin.id}
+        presentationKind={cutin.kind}
+        presentationType="cutin"
+      >
+        <BannerStack
+          cutin={cutin}
+          height={height}
+          key={cutin.id}
+          onDismiss={onDismiss}
+          onLayout={handleStageLayout}
+          reducedMotion={reducedMotion}
+          width={width}
+        />
+      </PresentationErrorBoundary>
     );
   }
 
@@ -473,38 +496,45 @@ export function CutinPresentationLayer({ cutin, onDismiss }: CutinPresentationLa
   const preloadedVipImage = spec.vipAssetKey !== null ? vipImages[spec.vipAssetKey] : null;
 
   return (
-    <FullscreenPresentationOverlay
-      accessibilityLabel={`カットイン演出: ${cutin.message}`}
-      allowSkip
-      durationMs={cutin.durationMs}
-      inputGuardMs={CUTIN_INPUT_GUARD_MS}
-      key={cutin.id}
-      mode="cutin"
-      onDismiss={handleSingleDismiss}
-      presentationKey={cutin.id}
-      visible
+    <PresentationErrorBoundary
+      onRecover={handleSingleDismiss}
+      presentationId={cutin.id}
+      presentationKind={cutin.kind}
+      presentationType="cutin"
     >
-      <View onLayout={handleStageLayout} style={styles.stage}>
-        <CutinSkiaBackdrop
-          bottomInset={insets.bottom}
-          durationMs={cutin.durationMs}
-          height={height}
-          kind={cutin.kind}
-          preloadedVipImage={preloadedVipImage}
-          presentationKey={cutin.id}
-          reducedMotion={reducedMotion}
-          topInset={insets.top}
-          width={width}
-        />
-        <CutinTypographyStage
-          bottomInset={insets.bottom}
-          message={cutin.message}
-          presentationKey={cutin.id}
-          reducedMotion={reducedMotion}
-          spec={spec}
-        />
-      </View>
-    </FullscreenPresentationOverlay>
+      <FullscreenPresentationOverlay
+        accessibilityLabel={`カットイン演出: ${cutin.message}`}
+        allowSkip
+        durationMs={cutin.durationMs}
+        inputGuardMs={CUTIN_INPUT_GUARD_MS}
+        key={cutin.id}
+        mode="cutin"
+        onDismiss={handleSingleDismiss}
+        presentationKey={cutin.id}
+        visible
+      >
+        <View onLayout={handleStageLayout} style={styles.stage}>
+          <CutinSkiaBackdrop
+            bottomInset={insets.bottom}
+            durationMs={cutin.durationMs}
+            height={height}
+            kind={cutin.kind}
+            preloadedVipImage={preloadedVipImage}
+            presentationKey={cutin.id}
+            reducedMotion={reducedMotion}
+            topInset={insets.top}
+            width={width}
+          />
+          <CutinTypographyStage
+            bottomInset={insets.bottom}
+            message={cutin.message}
+            presentationKey={cutin.id}
+            reducedMotion={reducedMotion}
+            spec={spec}
+          />
+        </View>
+      </FullscreenPresentationOverlay>
+    </PresentationErrorBoundary>
   );
 }
 

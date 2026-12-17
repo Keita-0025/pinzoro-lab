@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatRuntimeErrorSummary } from "@/components/errorBoundaryModel";
 import {
   type FullscreenOverlayEntry,
   MAX_OVERLAY_AUTO_DISMISS_MS,
@@ -28,15 +29,44 @@ describe("fullscreenOverlayState", () => {
 
   it("複数オーバーレイの順序を維持し同一参照更新と未登録ID削除を冪等に扱う", () => {
     let entries: readonly FullscreenOverlayEntry<string>[] = [];
-    entries = upsertFullscreenOverlayEntry(entries, "a", "node-a", "/local/play");
+    const onErrorA = () => undefined;
+    entries = upsertFullscreenOverlayEntry(entries, "a", "node-a", "/local/play", {
+      label: "カットイン演出",
+      onError: onErrorA,
+    });
     entries = upsertFullscreenOverlayEntry(entries, "b", "node-b", "/local/play");
 
-    const sameRef = upsertFullscreenOverlayEntry(entries, "a", "node-a", "/local/play");
+    const sameRef = upsertFullscreenOverlayEntry(entries, "a", "node-a", "/local/play", {
+      label: "カットイン演出",
+      onError: onErrorA,
+    });
     expect(sameRef).toBe(entries);
 
-    const updated = upsertFullscreenOverlayEntry(entries, "a", "node-a2", "/local/play");
+    const optionsOnlyUpdated = upsertFullscreenOverlayEntry(entries, "a", "node-a", "/local/play", {
+      label: "カットイン演出(更新)",
+      onError: onErrorA,
+    });
+    expect(optionsOnlyUpdated).not.toBe(entries);
+    expect(optionsOnlyUpdated[0]).toEqual({
+      id: "a",
+      node: "node-a",
+      scope: "/local/play",
+      label: "カットイン演出(更新)",
+      onError: onErrorA,
+    });
+
+    const updated = upsertFullscreenOverlayEntry(entries, "a", "node-a2", "/local/play", {
+      label: "カットイン演出2",
+      onError: onErrorA,
+    });
     expect(updated).toEqual([
-      { id: "a", node: "node-a2", scope: "/local/play" },
+      {
+        id: "a",
+        node: "node-a2",
+        scope: "/local/play",
+        label: "カットイン演出2",
+        onError: onErrorA,
+      },
       { id: "b", node: "node-b", scope: "/local/play" },
     ]);
 
@@ -50,17 +80,30 @@ describe("fullscreenOverlayState", () => {
 
   it("別画面へ遷移した際に背面画面のオーバーレイが前面画面の入力を遮断せずスコープも乗っ取らない", () => {
     let entries: readonly FullscreenOverlayEntry<string>[] = [];
-    entries = upsertFullscreenOverlayEntry(entries, "slot-cutin", "cutin-v1", "/local/play");
+    const onError = () => undefined;
+    entries = upsertFullscreenOverlayEntry(entries, "slot-cutin", "cutin-v1", "/local/play", {
+      label: "カットイン",
+      onError,
+    });
 
     expect(resolveVisibleFullscreenOverlayEntries(entries, "/local/play")).toHaveLength(1);
     expect(resolveVisibleFullscreenOverlayEntries(entries, "/auth/callback")).toEqual([]);
     expect(resolveVisibleFullscreenOverlayEntries(entries, "/profile")).toEqual([]);
 
-    entries = upsertFullscreenOverlayEntry(entries, "slot-cutin", "cutin-v2", "/auth/callback");
+    entries = upsertFullscreenOverlayEntry(entries, "slot-cutin", "cutin-v2", "/auth/callback", {
+      label: "カットイン更新",
+      onError,
+    });
     expect(entries[0]?.scope).toBe("/local/play");
     expect(resolveVisibleFullscreenOverlayEntries(entries, "/auth/callback")).toEqual([]);
     expect(resolveVisibleFullscreenOverlayEntries(entries, "/local/play")).toEqual([
-      { id: "slot-cutin", node: "cutin-v2", scope: "/local/play" },
+      {
+        id: "slot-cutin",
+        node: "cutin-v2",
+        scope: "/local/play",
+        label: "カットイン更新",
+        onError,
+      },
     ]);
 
     entries = removeFullscreenOverlayEntry(entries, "slot-cutin");
@@ -81,5 +124,19 @@ describe("fullscreenOverlayState", () => {
     expect(resolveSafeOverlayAutoDismissMs(MAX_OVERLAY_AUTO_DISMISS_MS)).toBe(
       MAX_OVERLAY_AUTO_DISMISS_MS,
     );
+  });
+
+  it("formatRuntimeErrorSummaryはエラー詳細を安全な短い要約へ整形する", () => {
+    expect(formatRuntimeErrorSummary(new TypeError("fn is not a function"))).toBe(
+      "TypeError: fn is not a function",
+    );
+    expect(formatRuntimeErrorSummary("  行1\n  行2  ")).toBe("行1 行2");
+    expect(formatRuntimeErrorSummary(new Error("   "))).toBe("Error:");
+    expect(formatRuntimeErrorSummary(null)).toBe("予期しない表示エラーが発生しました");
+
+    const longMessage = "x".repeat(220);
+    const formatted = formatRuntimeErrorSummary(longMessage);
+    expect(formatted.length).toBe(160);
+    expect(formatted.endsWith("…")).toBe(true);
   });
 });

@@ -1,7 +1,8 @@
 import { usePathname } from "expo-router";
 import {
+  Component,
   createContext,
-  Fragment,
+  type ErrorInfo,
   type ReactNode,
   useCallback,
   useContext,
@@ -9,21 +10,78 @@ import {
   useState,
 } from "react";
 import { StyleSheet, View } from "react-native";
+import { formatRuntimeErrorSummary } from "@/components/errorBoundaryModel";
 import {
   type FullscreenOverlayEntry,
+  type FullscreenOverlayEntryOptions,
   removeFullscreenOverlayEntry,
   resolveVisibleFullscreenOverlayEntries,
   upsertFullscreenOverlayEntry,
 } from "@/components/fullscreenOverlayState";
+import { appLogger } from "@/infrastructure/logger/appLogger";
 
 interface FullscreenOverlayPortalContextValue {
-  readonly mount: (id: string, node: ReactNode, scope: string | null) => void;
+  readonly mount: (
+    id: string,
+    node: ReactNode,
+    scope: string | null,
+    options?: FullscreenOverlayEntryOptions,
+  ) => void;
   readonly unmount: (id: string) => void;
 }
 
 const FullscreenOverlayPortalContext = createContext<FullscreenOverlayPortalContextValue | null>(
   null,
 );
+
+interface OverlayEntryErrorBoundaryProps {
+  readonly entryId: string;
+  readonly label?: string;
+  readonly onError?: (error: Error) => void;
+  readonly onUnmount: (id: string) => void;
+  readonly children: ReactNode;
+}
+
+interface OverlayEntryErrorBoundaryState {
+  readonly hasError: boolean;
+}
+
+class OverlayEntryErrorBoundary extends Component<
+  OverlayEntryErrorBoundaryProps,
+  OverlayEntryErrorBoundaryState
+> {
+  override state: OverlayEntryErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): OverlayEntryErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  override componentDidCatch(error: Error, info: ErrorInfo): void {
+    try {
+      appLogger.error("全画面演出オーバーレイの描画でエラーが発生しました", error, {
+        overlayId: this.props.entryId,
+        label: this.props.label,
+        summary: formatRuntimeErrorSummary(error),
+        componentStack: info.componentStack ?? undefined,
+      });
+    } catch {
+      void 0;
+    }
+    this.props.onUnmount(this.props.entryId);
+    try {
+      this.props.onError?.(error);
+    } catch {
+      return;
+    }
+  }
+
+  override render(): ReactNode {
+    if (this.state.hasError) {
+      return null;
+    }
+    return this.props.children;
+  }
+}
 
 interface FullscreenOverlayHostProps {
   readonly children: ReactNode;
@@ -33,9 +91,17 @@ export function FullscreenOverlayHost({ children }: FullscreenOverlayHostProps) 
   const activeRoute = usePathname();
   const [entries, setEntries] = useState<readonly FullscreenOverlayEntry<ReactNode>[]>([]);
 
-  const mount = useCallback((id: string, node: ReactNode, scope: string | null) => {
-    setEntries((prev) => upsertFullscreenOverlayEntry(prev, id, node, scope));
-  }, []);
+  const mount = useCallback(
+    (
+      id: string,
+      node: ReactNode,
+      scope: string | null,
+      options?: FullscreenOverlayEntryOptions,
+    ) => {
+      setEntries((prev) => upsertFullscreenOverlayEntry(prev, id, node, scope, options));
+    },
+    [],
+  );
 
   const unmount = useCallback((id: string) => {
     setEntries((prev) => removeFullscreenOverlayEntry(prev, id));
@@ -72,7 +138,15 @@ export function FullscreenOverlayHost({ children }: FullscreenOverlayHostProps) 
             style={[StyleSheet.absoluteFill, styles.overlayLayer]}
           >
             {visibleEntries.map((entry) => (
-              <Fragment key={entry.id}>{entry.node}</Fragment>
+              <OverlayEntryErrorBoundary
+                entryId={entry.id}
+                key={entry.id}
+                label={entry.label}
+                onError={entry.onError}
+                onUnmount={unmount}
+              >
+                {entry.node}
+              </OverlayEntryErrorBoundary>
             ))}
           </View>
         ) : null}

@@ -1,7 +1,14 @@
+export interface FullscreenOverlayEntryOptions {
+  readonly label?: string;
+  readonly onError?: (error: Error) => void;
+}
+
 export interface FullscreenOverlayEntry<T> {
   readonly id: string;
   readonly node: T;
   readonly scope: string | null;
+  readonly label?: string;
+  readonly onError?: (error: Error) => void;
 }
 
 export const MIN_OVERLAY_AUTO_DISMISS_MS = 100;
@@ -12,19 +19,30 @@ export function upsertFullscreenOverlayEntry<T>(
   id: string,
   node: T,
   scope: string | null = null,
+  options?: FullscreenOverlayEntryOptions,
 ): readonly FullscreenOverlayEntry<T>[] {
   const existingIndex = entries.findIndex((entry) => entry.id === id);
+  const resolvedScope = existingIndex < 0 ? scope : (entries[existingIndex]?.scope ?? scope);
+  const nextEntry: FullscreenOverlayEntry<T> = {
+    id,
+    node,
+    scope: resolvedScope,
+    ...(options?.label !== undefined ? { label: options.label } : {}),
+    ...(options?.onError !== undefined ? { onError: options.onError } : {}),
+  };
   if (existingIndex < 0) {
-    return [...entries, { id, node, scope }];
+    return [...entries, nextEntry];
   }
   const existing = entries[existingIndex];
-  const resolvedScope = existing?.scope ?? scope;
-  if (existing?.node === node && existing.scope === resolvedScope) {
+  if (
+    existing?.node === node &&
+    existing.scope === resolvedScope &&
+    existing.label === nextEntry.label &&
+    existing.onError === nextEntry.onError
+  ) {
     return entries;
   }
-  return entries.map((entry, index) =>
-    index === existingIndex ? { id, node, scope: resolvedScope } : entry,
-  );
+  return entries.map((entry, index) => (index === existingIndex ? nextEntry : entry));
 }
 
 export function removeFullscreenOverlayEntry<T>(
