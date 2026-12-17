@@ -39,7 +39,7 @@ export type RoundPlanResult =
   | {
       readonly status: "blocked";
       readonly reason: "fixed_bet_shortage";
-      readonly candidateLineup: RoundLineup;
+      readonly continuationLineup: RoundLineup | null;
       readonly shortageParticipantIds: readonly string[];
       readonly requiredBet: number;
       readonly eligibleParticipantIds: readonly string[];
@@ -47,6 +47,47 @@ export type RoundPlanResult =
     };
 
 export type ParticipantTableStatus = "active" | "spectating" | "pending_return" | "bet_shortage";
+
+export function isFixedBetShortageAmount(currentChips: number, baseBet: number): boolean {
+  return currentChips > 0 && currentChips < baseBet;
+}
+
+export function pruneShortageSpectatorIds(input: {
+  readonly participants: readonly Pick<RoomMemberChipSnapshot, "id" | "currentChips">[];
+  readonly baseBet: number;
+  readonly acknowledgedIds: readonly string[];
+}): readonly string[] {
+  const acknowledgedSet = new Set(input.acknowledgedIds);
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  for (const participant of input.participants) {
+    if (
+      seen.has(participant.id) ||
+      !acknowledgedSet.has(participant.id) ||
+      !isFixedBetShortageAmount(participant.currentChips, input.baseBet)
+    ) {
+      continue;
+    }
+    seen.add(participant.id);
+    result.push(participant.id);
+  }
+
+  return result;
+}
+
+export function mergeShortageSpectatorIds(input: {
+  readonly participants: readonly Pick<RoomMemberChipSnapshot, "id" | "currentChips">[];
+  readonly baseBet: number;
+  readonly existingIds: readonly string[];
+  readonly newlyAcknowledgedIds: readonly string[];
+}): readonly string[] {
+  return pruneShortageSpectatorIds({
+    participants: input.participants,
+    baseBet: input.baseBet,
+    acknowledgedIds: [...input.existingIds, ...input.newlyAcknowledgedIds],
+  });
+}
 
 export function evaluateParticipantEligibility(
   participant: Pick<RoomMemberChipSnapshot, "id" | "currentChips">,
@@ -97,19 +138,38 @@ function selectNextParent(
   return { parent: firstEligible, cycleNo: lastRound.cycleNo + 1 };
 }
 
-export function planNextRound(input: {
-  readonly participants: readonly RoomMemberChipSnapshot[];
-  readonly lastRound: RoundParentRecord | null;
-  readonly betMode: "custom" | "fixed";
-  readonly baseBet: number;
-  readonly policy?: ParticipationPolicyContext;
-}): RoundPlanResult {
-  const sorted = sortParticipantsBySeat(input.participants);
+function buildLineup(
+  sorted: readonly RoomMemberChipSnapshot[],
+  readyEligible: readonly RoomMemberChipSnapshot[],
+  lastRound: RoundParentRecord | null,
+): RoundLineup | null {
+  const firstEligible = readyEligible[0];
+  if (readyEligible.length < 2 || !firstEligible) {
+    return null;
+  }
+
+  const { parent, cycleNo } = selectNextParent(sorted, readyEligible, firstEligible, lastRound);
+  const childIds = readyEligible
+    .filter((participant) => participant.id !== parent.id)
+    .map((participant) => participant.id);
+
+  return {
+    parentId: parent.id,
+    childIds,
+    cycleNo,
+  };
+}
+
+function planCustomBetRound(
+  sorted: readonly RoomMemberChipSnapshot[],
+  lastRound: RoundParentRecord | null,
+  policy?: ParticipationPolicyContext,
+): RoundPlanResult {
   const eligible: RoomMemberChipSnapshot[] = [];
   const spectating: RoomMemberChipSnapshot[] = [];
 
   for (const participant of sorted) {
-    if (evaluateParticipantEligibility(participant, input.policy).eligible) {
+    if (evaluateParticipantEligibility(participant, policy).eligible) {
       eligible.push(participant);
     } else {
       spectating.push(participant);
@@ -118,9 +178,9 @@ export function planNextRound(input: {
 
   const eligibleParticipantIds = eligible.map((participant) => participant.id);
   const spectatingParticipantIds = spectating.map((participant) => participant.id);
-  const firstEligible = eligible[0];
+  const lineup = buildLineup(sorted, eligible, lastRound);
 
-  if (eligible.length < 2 || !firstEligible) {
+  if (!lineup) {
     return {
       status: "blocked",
       reason: "insufficient_players",
@@ -129,31 +189,90 @@ export function planNextRound(input: {
     };
   }
 
-  const { parent, cycleNo } = selectNextParent(sorted, eligible, firstEligible, input.lastRound);
-  const children = eligible.filter((participant) => participant.id !== parent.id);
-  const childIds = children.map((participant) => participant.id);
-  const lineup: RoundLineup = {
-    parentId: parent.id,
-    childIds,
-    cycleNo,
+  return {
+    status: "ready",
+    lineup,
+    eligibleParticipantIds,
+    spectatingParticipantIds,
   };
+}
 
-  if (input.betMode === "fixed") {
-    const shortageParticipantIds = children
-      .filter((participant) => participant.currentChips < input.baseBet)
-      .map((participant) => participant.id);
+function classifyFixedBetParticipants(
+  sorted: readonly RoomMemberChipSnapshot[],
+  baseBet: number,
+  acknowledgedSet: ReadonlySet<string>,
+  policy?: ParticipationPolicyContext,
+): {
+  readonly readyEligible: readonly RoomMemberChipSnapshot[];
+  readonly spectating: readonly RoomMemberChipSnapshot[];
+  readonly unacknowledgedShortage: readonly RoomMemberChipSnapshot[];
+} {
+  const readyEligible: RoomMemberChipSnapshot[] = [];
+  const spectating: RoomMemberChipSnapshot[] = [];
+  const unacknowledgedShortage: RoomMemberChipSnapshot[] = [];
 
-    if (shortageParticipantIds.length > 0) {
-      return {
-        status: "blocked",
-        reason: "fixed_bet_shortage",
-        candidateLineup: lineup,
-        shortageParticipantIds,
-        requiredBet: input.baseBet,
-        eligibleParticipantIds,
-        spectatingParticipantIds,
-      };
+  for (const participant of sorted) {
+    if (!evaluateParticipantEligibility(participant, policy).eligible) {
+      spectating.push(participant);
+      continue;
     }
+    if (participant.currentChips < baseBet) {
+      if (acknowledgedSet.has(participant.id)) {
+        spectating.push(participant);
+      } else {
+        unacknowledgedShortage.push(participant);
+      }
+      continue;
+    }
+    readyEligible.push(participant);
+  }
+
+  return { readyEligible, spectating, unacknowledgedShortage };
+}
+
+export function planNextRound(input: {
+  readonly participants: readonly RoomMemberChipSnapshot[];
+  readonly lastRound: RoundParentRecord | null;
+  readonly betMode: "custom" | "fixed";
+  readonly baseBet: number;
+  readonly policy?: ParticipationPolicyContext;
+  readonly acknowledgedShortageSpectatorIds?: readonly string[];
+}): RoundPlanResult {
+  const sorted = sortParticipantsBySeat(input.participants);
+
+  if (input.betMode === "custom") {
+    return planCustomBetRound(sorted, input.lastRound, input.policy);
+  }
+
+  const { readyEligible, spectating, unacknowledgedShortage } = classifyFixedBetParticipants(
+    sorted,
+    input.baseBet,
+    new Set(input.acknowledgedShortageSpectatorIds),
+    input.policy,
+  );
+  const eligibleParticipantIds = readyEligible.map((participant) => participant.id);
+  const spectatingParticipantIds = spectating.map((participant) => participant.id);
+
+  if (unacknowledgedShortage.length > 0) {
+    return {
+      status: "blocked",
+      reason: "fixed_bet_shortage",
+      continuationLineup: buildLineup(sorted, readyEligible, input.lastRound),
+      shortageParticipantIds: unacknowledgedShortage.map((participant) => participant.id),
+      requiredBet: input.baseBet,
+      eligibleParticipantIds,
+      spectatingParticipantIds,
+    };
+  }
+
+  const lineup = buildLineup(sorted, readyEligible, input.lastRound);
+  if (!lineup) {
+    return {
+      status: "blocked",
+      reason: "insufficient_players",
+      eligibleParticipantIds,
+      spectatingParticipantIds,
+    };
   }
 
   return {
@@ -192,8 +311,16 @@ export function resolveParticipantTableStatus(input: {
   readonly activeLineup: Pick<RoundLineup, "parentId" | "childIds"> | null;
   readonly fixedBetShortageIds?: readonly string[];
   readonly policy?: ParticipationPolicyContext;
+  readonly acknowledgedShortageSpectatorIds?: readonly string[];
+  readonly betMode?: "custom" | "fixed";
+  readonly baseBet?: number;
 }): ParticipantTableStatus {
   const eligible = isParticipantEligible(input.participant, input.policy);
+  const isAcknowledgedSpectator =
+    input.betMode === "fixed" &&
+    input.baseBet !== undefined &&
+    isFixedBetShortageAmount(input.participant.currentChips, input.baseBet) &&
+    Boolean(input.acknowledgedShortageSpectatorIds?.includes(input.participant.id));
 
   if (input.activeLineup !== null) {
     const inLineup =
@@ -202,10 +329,10 @@ export function resolveParticipantTableStatus(input: {
     if (inLineup) {
       return "active";
     }
-    return eligible ? "pending_return" : "spectating";
+    return !eligible || isAcknowledgedSpectator ? "spectating" : "pending_return";
   }
 
-  if (!eligible) {
+  if (!eligible || isAcknowledgedSpectator) {
     return "spectating";
   }
   if (input.fixedBetShortageIds?.includes(input.participant.id)) {

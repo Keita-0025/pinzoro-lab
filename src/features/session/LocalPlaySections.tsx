@@ -11,7 +11,7 @@ import {
   type RoundLineup,
   resolveParticipantTableStatus,
 } from "@/domain/session/participation";
-import type { SessionState } from "@/domain/session/session";
+import type { GameType, SessionState } from "@/domain/session/session";
 import { BlackjackTableView } from "@/features/games/blackjack/BlackjackTableView";
 import { formatHandLabel, getHandAccentColor } from "@/features/games/chinchiro/handLabel";
 import { SlotMachineRenderer } from "@/features/games/chinchiro/renderers/slot/SlotMachineRenderer";
@@ -188,6 +188,7 @@ function resolveQuickStartShortage(
 }
 
 export function ActiveGameStageSection({
+  gameType,
   betPhase,
   activeRound,
   roundBlock,
@@ -205,10 +206,12 @@ export function ActiveGameStageSection({
   onApplyRoll,
   onApplyBlackjackAction,
   onNextRound,
+  onContinueWithShortageSpectators,
   onOpenAddChips,
   onSwitchToChinchiro,
   onFinishSession,
 }: {
+  readonly gameType: GameType;
   readonly betPhase: LocalBetPhase | null;
   readonly activeRound: ActiveRound | null;
   readonly roundBlock: LocalRoundBlock | null;
@@ -226,6 +229,7 @@ export function ActiveGameStageSection({
   readonly onApplyRoll: (dice: DiceRoll) => void;
   readonly onApplyBlackjackAction: (action: BlackjackAction) => void;
   readonly onNextRound: () => void;
+  readonly onContinueWithShortageSpectators: () => void;
   readonly onOpenAddChips: () => void;
   readonly onSwitchToChinchiro: () => void;
   readonly onFinishSession: () => void;
@@ -261,9 +265,12 @@ export function ActiveGameStageSection({
   if (!activeRound) {
     return (
       <LocalPauseCard
+        gameType={gameType}
+        baseBet={baseBet}
         roundBlock={roundBlock}
         participants={participants}
         onNextRound={onNextRound}
+        onContinueWithShortageSpectators={onContinueWithShortageSpectators}
         onOpenAddChips={onOpenAddChips}
         onSwitchToChinchiro={onSwitchToChinchiro}
         onFinishSession={onFinishSession}
@@ -324,6 +331,9 @@ export function MemberRosterSection({
   childBetsMap,
   activeLineup,
   shortageIds,
+  betMode,
+  baseBet,
+  acknowledgedShortageSpectatorIds,
 }: {
   readonly participants: readonly SessionParticipant[];
   readonly parentId: string;
@@ -332,6 +342,9 @@ export function MemberRosterSection({
   readonly childBetsMap: Readonly<Record<string, number>> | undefined;
   readonly activeLineup: Pick<RoundLineup, "parentId" | "childIds"> | null;
   readonly shortageIds: readonly string[];
+  readonly betMode: "custom" | "fixed";
+  readonly baseBet: number;
+  readonly acknowledgedShortageSpectatorIds: readonly string[];
 }) {
   return (
     <View style={styles.roster}>
@@ -344,6 +357,9 @@ export function MemberRosterSection({
           participant,
           activeLineup,
           fixedBetShortageIds: shortageIds,
+          acknowledgedShortageSpectatorIds,
+          betMode,
+          baseBet,
         });
         const isSpectating = tableStatus === "spectating";
         const isPendingReturn = tableStatus === "pending_return";

@@ -4,8 +4,11 @@ import {
   canPlaceBetAmount,
   evaluateParticipantEligibility,
   findDefaultBetShortageChildIds,
+  isFixedBetShortageAmount,
   isParticipantEligible,
+  mergeShortageSpectatorIds,
   planNextRound,
+  pruneShortageSpectatorIds,
   type RoomMemberChipSnapshot,
   resolveParticipantTableStatus,
   sortParticipantsBySeat,
@@ -223,7 +226,141 @@ describe("participation", () => {
     });
   });
 
-  it("固定BETモードで所持チップが baseBet 未満の子がいる場合は fixed_bet_shortage でブロックし、テーブル状態を判定できる", () => {
+  it("固定BETモードで4人中1人（子・親それぞれ）が基本BET未満のときは fixed_bet_shortage と3人の continuationLineup を返す", () => {
+    const childShortage: readonly RoomMemberChipSnapshot[] = [
+      { id: "p1", seatOrder: 0, currentChips: 500 },
+      { id: "p2", seatOrder: 1, currentChips: 80 },
+      { id: "p3", seatOrder: 2, currentChips: 300 },
+      { id: "p4", seatOrder: 3, currentChips: 400 },
+    ];
+
+    expect(
+      planNextRound({
+        participants: childShortage,
+        lastRound: null,
+        betMode: "fixed",
+        baseBet: 100,
+      }),
+    ).toEqual({
+      status: "blocked",
+      reason: "fixed_bet_shortage",
+      continuationLineup: {
+        parentId: "p1",
+        childIds: ["p3", "p4"],
+        cycleNo: 1,
+      },
+      shortageParticipantIds: ["p2"],
+      requiredBet: 100,
+      eligibleParticipantIds: ["p1", "p3", "p4"],
+      spectatingParticipantIds: [],
+    });
+
+    const parentShortage: readonly RoomMemberChipSnapshot[] = [
+      { id: "p1", seatOrder: 0, currentChips: 50 },
+      { id: "p2", seatOrder: 1, currentChips: 300 },
+      { id: "p3", seatOrder: 2, currentChips: 400 },
+      { id: "p4", seatOrder: 3, currentChips: 500 },
+    ];
+
+    expect(
+      planNextRound({
+        participants: parentShortage,
+        lastRound: { parentParticipantId: "p4", cycleNo: 1 },
+        betMode: "fixed",
+        baseBet: 100,
+      }),
+    ).toEqual({
+      status: "blocked",
+      reason: "fixed_bet_shortage",
+      continuationLineup: {
+        parentId: "p2",
+        childIds: ["p3", "p4"],
+        cycleNo: 2,
+      },
+      shortageParticipantIds: ["p1"],
+      requiredBet: 100,
+      eligibleParticipantIds: ["p2", "p3", "p4"],
+      spectatingParticipantIds: [],
+    });
+  });
+
+  it("acknowledgedShortageSpectatorIds に含まれる不足メンバーは毎局止まらず観戦除外し、親スキップと周数を保つ", () => {
+    const participants: readonly RoomMemberChipSnapshot[] = [
+      { id: "p1", seatOrder: 0, currentChips: 50 },
+      { id: "p2", seatOrder: 1, currentChips: 300 },
+      { id: "p3", seatOrder: 2, currentChips: 400 },
+      { id: "p4", seatOrder: 3, currentChips: 500 },
+    ];
+
+    const round1 = planNextRound({
+      participants,
+      lastRound: { parentParticipantId: "p2", cycleNo: 1 },
+      betMode: "fixed",
+      baseBet: 100,
+      acknowledgedShortageSpectatorIds: ["p1"],
+    });
+    expect(round1).toEqual({
+      status: "ready",
+      lineup: {
+        parentId: "p3",
+        childIds: ["p2", "p4"],
+        cycleNo: 1,
+      },
+      eligibleParticipantIds: ["p2", "p3", "p4"],
+      spectatingParticipantIds: ["p1"],
+    });
+
+    const roundWrap = planNextRound({
+      participants,
+      lastRound: { parentParticipantId: "p4", cycleNo: 1 },
+      betMode: "fixed",
+      baseBet: 100,
+      acknowledgedShortageSpectatorIds: ["p1"],
+    });
+    expect(roundWrap).toEqual({
+      status: "ready",
+      lineup: {
+        parentId: "p2",
+        childIds: ["p3", "p4"],
+        cycleNo: 2,
+      },
+      eligibleParticipantIds: ["p2", "p3", "p4"],
+      spectatingParticipantIds: ["p1"],
+    });
+  });
+
+  it("承認済み観戦者がいる状態で別メンバーが新たに不足した場合は新規不足者だけを shortageParticipantIds に入れ、残り2人の continuationLineup を返す", () => {
+    const participants: readonly RoomMemberChipSnapshot[] = [
+      { id: "p1", seatOrder: 0, currentChips: 50 },
+      { id: "p2", seatOrder: 1, currentChips: 80 },
+      { id: "p3", seatOrder: 2, currentChips: 300 },
+      { id: "p4", seatOrder: 3, currentChips: 400 },
+    ];
+
+    expect(
+      planNextRound({
+        participants,
+        lastRound: { parentParticipantId: "p1", cycleNo: 1 },
+        betMode: "fixed",
+        baseBet: 100,
+        acknowledgedShortageSpectatorIds: ["p1"],
+      }),
+    ).toEqual({
+      status: "blocked",
+      reason: "fixed_bet_shortage",
+      continuationLineup: {
+        parentId: "p3",
+        childIds: ["p4"],
+        cycleNo: 1,
+      },
+      shortageParticipantIds: ["p2"],
+      requiredBet: 100,
+      eligibleParticipantIds: ["p3", "p4"],
+      spectatingParticipantIds: ["p1"],
+    });
+  });
+
+  it("固定BETで基本BET以上の参加者が2名未満のときは continuationLineup が null、未承認不足者がいなければ insufficient_players になる", () => {
     const participants: readonly RoomMemberChipSnapshot[] = [
       { id: "p1", seatOrder: 0, currentChips: 50 },
       { id: "p2", seatOrder: 1, currentChips: 80 },
@@ -231,48 +368,152 @@ describe("participation", () => {
       { id: "p4", seatOrder: 3, currentChips: 0 },
     ];
 
-    const blocked = planNextRound({
-      participants,
-      lastRound: null,
-      betMode: "fixed",
-      baseBet: 100,
-    });
-
-    expect(blocked).toEqual({
+    expect(
+      planNextRound({
+        participants,
+        lastRound: null,
+        betMode: "fixed",
+        baseBet: 100,
+      }),
+    ).toEqual({
       status: "blocked",
       reason: "fixed_bet_shortage",
-      candidateLineup: {
-        parentId: "p1",
-        childIds: ["p2", "p3"],
-        cycleNo: 1,
-      },
-      shortageParticipantIds: ["p2"],
+      continuationLineup: null,
+      shortageParticipantIds: ["p1", "p2"],
       requiredBet: 100,
-      eligibleParticipantIds: ["p1", "p2", "p3"],
+      eligibleParticipantIds: ["p3"],
       spectatingParticipantIds: ["p4"],
     });
 
     expect(
-      resolveParticipantTableStatus({
-        participant: participants[0] as RoomMemberChipSnapshot,
-        activeLineup: null,
-        fixedBetShortageIds: ["p2"],
+      planNextRound({
+        participants,
+        lastRound: null,
+        betMode: "fixed",
+        baseBet: 100,
+        acknowledgedShortageSpectatorIds: ["p1", "p2"],
       }),
-    ).toBe("active");
+    ).toEqual({
+      status: "blocked",
+      reason: "insufficient_players",
+      eligibleParticipantIds: ["p3"],
+      spectatingParticipantIds: ["p1", "p2", "p4"],
+    });
+  });
+
+  it("customモードでは acknowledgedShortageSpectatorIds を無視して基本BET未満の正残高も参加可能とする", () => {
+    const plan = planNextRound({
+      participants: [
+        { id: "p1", seatOrder: 0, currentChips: 50 },
+        { id: "p2", seatOrder: 1, currentChips: 300 },
+      ],
+      lastRound: null,
+      betMode: "custom",
+      baseBet: 100,
+      acknowledgedShortageSpectatorIds: ["p1"],
+    });
+
+    expect(plan).toEqual({
+      status: "ready",
+      lineup: {
+        parentId: "p1",
+        childIds: ["p2"],
+        cycleNo: 1,
+      },
+      eligibleParticipantIds: ["p1", "p2"],
+      spectatingParticipantIds: [],
+    });
+  });
+
+  it("isFixedBetShortageAmount / pruneShortageSpectatorIds / mergeShortageSpectatorIds が残高変化に応じて観戦IDを整理する", () => {
+    expect(isFixedBetShortageAmount(0, 100)).toBe(false);
+    expect(isFixedBetShortageAmount(-10, 100)).toBe(false);
+    expect(isFixedBetShortageAmount(1, 100)).toBe(true);
+    expect(isFixedBetShortageAmount(99, 100)).toBe(true);
+    expect(isFixedBetShortageAmount(100, 100)).toBe(false);
+
+    expect(
+      pruneShortageSpectatorIds({
+        participants: [
+          { id: "p1", currentChips: 80 },
+          { id: "p2", currentChips: 100 },
+          { id: "p3", currentChips: 0 },
+          { id: "p4", currentChips: 50 },
+        ],
+        baseBet: 100,
+        acknowledgedIds: ["p4", "p1", "p2", "p3", "missing", "p1"],
+      }),
+    ).toEqual(["p1", "p4"]);
+
+    expect(
+      mergeShortageSpectatorIds({
+        participants: [
+          { id: "p1", currentChips: 80 },
+          { id: "p2", currentChips: 120 },
+          { id: "p3", currentChips: 40 },
+          { id: "p4", currentChips: 0 },
+        ],
+        baseBet: 100,
+        existingIds: ["p1", "p2", "p4"],
+        newlyAcknowledgedIds: ["p3", "p1"],
+      }),
+    ).toEqual(["p1", "p3"]);
+  });
+
+  it("resolveParticipantTableStatus は観戦承認済みの不足メンバーを局中・局間とも spectating とし、基本BET以上補充後は復帰状態へ戻す", () => {
+    const activeLineup = { parentId: "p2", childIds: ["p3"] };
+
     expect(
       resolveParticipantTableStatus({
-        participant: participants[1] as RoomMemberChipSnapshot,
-        activeLineup: null,
-        fixedBetShortageIds: ["p2"],
-      }),
-    ).toBe("bet_shortage");
-    expect(
-      resolveParticipantTableStatus({
-        participant: participants[3] as RoomMemberChipSnapshot,
-        activeLineup: null,
-        fixedBetShortageIds: ["p2"],
+        participant: { id: "p1", seatOrder: 0, currentChips: 50 },
+        activeLineup,
+        betMode: "fixed",
+        baseBet: 100,
+        acknowledgedShortageSpectatorIds: ["p1"],
       }),
     ).toBe("spectating");
+
+    expect(
+      resolveParticipantTableStatus({
+        participant: { id: "p1", seatOrder: 0, currentChips: 50 },
+        activeLineup: null,
+        fixedBetShortageIds: ["p1"],
+        betMode: "fixed",
+        baseBet: 100,
+        acknowledgedShortageSpectatorIds: ["p1"],
+      }),
+    ).toBe("spectating");
+
+    expect(
+      resolveParticipantTableStatus({
+        participant: { id: "p1", seatOrder: 0, currentChips: 50 },
+        activeLineup: null,
+        fixedBetShortageIds: ["p1"],
+        betMode: "fixed",
+        baseBet: 100,
+        acknowledgedShortageSpectatorIds: [],
+      }),
+    ).toBe("bet_shortage");
+
+    expect(
+      resolveParticipantTableStatus({
+        participant: { id: "p1", seatOrder: 0, currentChips: 150 },
+        activeLineup,
+        betMode: "fixed",
+        baseBet: 100,
+        acknowledgedShortageSpectatorIds: ["p1"],
+      }),
+    ).toBe("pending_return");
+
+    expect(
+      resolveParticipantTableStatus({
+        participant: { id: "p1", seatOrder: 0, currentChips: 150 },
+        activeLineup: null,
+        betMode: "fixed",
+        baseBet: 100,
+        acknowledgedShortageSpectatorIds: ["p1"],
+      }),
+    ).toBe("active");
   });
 
   it("未確定の子の中から baseBet 未満の参加者だけを抽出し、確定済みの子は除外する", () => {

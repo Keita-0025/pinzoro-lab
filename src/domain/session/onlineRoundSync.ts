@@ -96,6 +96,7 @@ export function resolveOnlineChinchiroRoundFromSnapshot(input: {
   readonly participants: readonly RoomMemberChipSnapshot[];
   readonly lastRound: RoundParentRecord | null;
   readonly persistedLineup: OnlineActiveRoundLineup | null | undefined;
+  readonly acknowledgedShortageSpectatorIds?: readonly string[];
 }): TrackedActiveRound | null {
   if (input.sessionStatus !== "playing" || input.gameType !== "chinchiro") {
     return null;
@@ -141,6 +142,7 @@ export function resolveOnlineChinchiroRoundFromSnapshot(input: {
     lastRound: input.lastRound,
     betMode: "fixed",
     baseBet: input.baseBet,
+    acknowledgedShortageSpectatorIds: input.acknowledgedShortageSpectatorIds,
   });
   if (plan.status !== "ready") {
     return null;
@@ -172,6 +174,7 @@ function resolveEventLineup(input: {
   readonly participants: readonly RoomMemberChipSnapshot[];
   readonly lastRound: RoundParentRecord | null;
   readonly persistedLineup: OnlineActiveRoundLineup | null | undefined;
+  readonly acknowledgedShortageSpectatorIds?: readonly string[];
 }): {
   readonly parentId: string;
   readonly childIds: readonly string[];
@@ -226,6 +229,7 @@ function resolveEventLineup(input: {
     lastRound: input.lastRound,
     betMode: "fixed",
     baseBet,
+    acknowledgedShortageSpectatorIds: input.acknowledgedShortageSpectatorIds,
   });
   if (plan.status !== "ready") {
     return null;
@@ -249,6 +253,7 @@ export function resolveOnlineChinchiroRoundFromEvent(input: {
   readonly lastRound: RoundParentRecord | null;
   readonly persistedLineup: OnlineActiveRoundLineup | null | undefined;
   readonly event: OnlineChinchiroStartEvent;
+  readonly acknowledgedShortageSpectatorIds?: readonly string[];
 }): TrackedActiveRound | null {
   if (
     input.sessionStatus !== "playing" ||
@@ -269,6 +274,7 @@ export function resolveOnlineChinchiroRoundFromEvent(input: {
     participants: input.participants,
     lastRound: input.lastRound,
     persistedLineup: input.persistedLineup,
+    acknowledgedShortageSpectatorIds: input.acknowledgedShortageSpectatorIds,
   });
   if (!lineup) return null;
 
@@ -296,6 +302,7 @@ export function resolveOnlineBlackjackRoundFromEvent(input: {
   readonly lastRound: RoundParentRecord | null;
   readonly persistedLineup: OnlineActiveRoundLineup | null | undefined;
   readonly event: OnlineBlackjackStartEvent;
+  readonly acknowledgedShortageSpectatorIds?: readonly string[];
 }): TrackedActiveRound | null {
   if (
     input.sessionStatus !== "playing" ||
@@ -326,6 +333,7 @@ export function resolveOnlineBlackjackRoundFromEvent(input: {
     participants: input.participants,
     lastRound: input.lastRound,
     persistedLineup: input.persistedLineup,
+    acknowledgedShortageSpectatorIds: input.acknowledgedShortageSpectatorIds,
   });
   if (!lineup) return null;
 
@@ -428,7 +436,9 @@ export function applyOnlineBlackjackActionEvent(
 
 export function resolveOnlinePlanCycleNo(plan: RoundPlanResult | null, fallback: number): number {
   if (plan?.status === "ready") return plan.lineup.cycleNo;
-  if (plan?.reason === "fixed_bet_shortage") return plan.candidateLineup.cycleNo;
+  if (plan?.reason === "fixed_bet_shortage" && plan.continuationLineup !== null) {
+    return plan.continuationLineup.cycleNo;
+  }
   return fallback;
 }
 
@@ -441,6 +451,7 @@ export interface OnlineRoundSnapshotSyncInput {
   readonly participants: readonly RoomMemberChipSnapshot[];
   readonly lastRound: RoundParentRecord | null;
   readonly persistedLineup: OnlineActiveRoundLineup | null | undefined;
+  readonly acknowledgedShortageSpectatorIds?: readonly string[];
 }
 
 export function reconcileTrackedRoundWithSnapshot(

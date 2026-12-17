@@ -28,7 +28,11 @@ import {
   reconcileTrackedRoundWithSnapshot,
   resolveSubmittedBlackjackAttempt,
 } from "@/domain/session/onlineRoundSync";
-import type { ParticipantTableStatus, RoundLineup } from "@/domain/session/participation";
+import {
+  isFixedBetShortageAmount,
+  type ParticipantTableStatus,
+  type RoundLineup,
+} from "@/domain/session/participation";
 import type { GameType } from "@/domain/session/session";
 import { useAuth } from "@/features/auth/AuthContext";
 import { formatBlackjackActionEventText } from "@/features/online/onlineRoomHelpers";
@@ -44,6 +48,23 @@ import {
   supabaseSessionRepository,
 } from "@/infrastructure/db/sessionRepository";
 import { type RoomChannel, subscribeOnlineRoom } from "@/infrastructure/realtime/roomChannel";
+
+function needsShortageSpectatorsSyncOnStart(
+  currentSnap: RoomSnapshot | null,
+  trackedRound: TrackedActiveRound,
+): boolean {
+  if (!currentSnap) return false;
+  const { parentId, childIds } = trackedRound.round.state;
+  const lineupIds = new Set([parentId, ...childIds]);
+  const acknowledgedSet = new Set(currentSnap.session.settings.shortageSpectatorIds ?? []);
+  const { baseBet } = currentSnap.session.settings;
+  return currentSnap.participants.some(
+    (participant) =>
+      !lineupIds.has(participant.id) &&
+      isFixedBetShortageAmount(participant.currentChips, baseBet) &&
+      !acknowledgedSet.has(participant.id),
+  );
+}
 
 interface OnlineRoomSessionState {
   readonly snapshot: RoomSnapshot | null;
@@ -61,12 +82,15 @@ interface OnlineRoomSessionState {
   readonly rollAttemptKey: string | undefined;
   readonly cycleNo: number;
   readonly roundBlock: OnlineRoundBlock | null;
+  readonly selfParticipant: ParticipantRecord | undefined;
   readonly selfTableStatus: ParticipantTableStatus | null;
   readonly selfNextRoundBetShortage: boolean;
   readonly activeLineup: Pick<RoundLineup, "parentId" | "childIds"> | null;
   readonly shortageParticipantIds: readonly string[];
+  readonly shortageSpectatorIds: readonly string[];
   startGame(): Promise<void>;
   nextRound(): Promise<void>;
+  continueWithShortageSpectators(): Promise<void>;
   switchGame(gameType: GameType): Promise<void>;
   submitMyRoll(dice: DiceRoll, attemptKey?: string): boolean;
   submitBlackjackAction(action: BlackjackAction): boolean;
@@ -343,6 +367,9 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
       if (result.action === "apply") {
         pendingStartRef.current = null;
         applyDrainedBlackjackState(result.trackedRound, currentSnap);
+        if (needsShortageSpectatorsSyncOnStart(currentSnap, result.trackedRound)) {
+          void refresh();
+        }
         return;
       }
       pendingStartRef.current = result.pending;
@@ -482,6 +509,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
     isMutating: hostActions.isMutating,
     startGame: hostActions.startGame,
     nextRound: hostActions.nextRound,
+    continueWithShortageSpectators: hostActions.continueWithShortageSpectators,
     switchGame: hostActions.switchGame,
     submitMyRoll,
     submitBlackjackAction,

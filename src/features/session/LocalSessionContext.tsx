@@ -18,6 +18,7 @@ interface LocalSessionContextValue {
   applyBlackjackAction(action: BlackjackAction): void;
   switchGame(gameType: GameType): void;
   nextRound(): void;
+  continueWithShortageSpectators(): void;
   addChips(participantId: string, amount: number): void;
   finishSession(): void;
   resumeSession(): void;
@@ -41,6 +42,7 @@ export function LocalSessionProvider({ children }: { readonly children: ReactNod
       applyBlackjackAction: (action) => dispatch({ type: "APPLY_BLACKJACK_ACTION", action }),
       switchGame: (gameType) => dispatch({ type: "SWITCH_GAME", gameType }),
       nextRound: () => dispatch({ type: "NEXT_ROUND" }),
+      continueWithShortageSpectators: () => dispatch({ type: "CONTINUE_WITH_SHORTAGE_SPECTATORS" }),
       addChips: (participantId, amount) => dispatch({ type: "ADD_CHIPS", participantId, amount }),
       finishSession: () => dispatch({ type: "FINISH_SESSION" }),
       resumeSession: () => dispatch({ type: "RESUME_SESSION" }),

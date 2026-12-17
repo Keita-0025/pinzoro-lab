@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 import { MAX_CUSTOM_BET_AMOUNT } from "@/domain/chips/customBetInput";
 import {
   INITIAL_LOCAL_SESSION_STATE,
+  type LocalSessionConfig,
   type LocalSessionStoreState,
   localSessionReducer,
 } from "@/features/session/localSessionReducer";
 
-const BASE_CHINCHIRO_CONFIG = {
-  gameType: "chinchiro" as const,
+const BASE_CHINCHIRO_CONFIG: LocalSessionConfig = {
+  gameType: "chinchiro",
   initialChips: 1000,
   baseBet: 100,
   maxRolls: 3,
@@ -15,11 +16,14 @@ const BASE_CHINCHIRO_CONFIG = {
   vitaTriggerRate: 0,
 };
 
-function startChinchiro(playerNames: readonly string[]): LocalSessionStoreState {
+function startChinchiro(
+  playerNames: readonly string[],
+  overrides?: Partial<LocalSessionConfig>,
+): LocalSessionStoreState {
   return localSessionReducer(INITIAL_LOCAL_SESSION_STATE, {
     type: "START_SESSION",
     playerNames,
-    config: BASE_CHINCHIRO_CONFIG,
+    config: { ...BASE_CHINCHIRO_CONFIG, ...overrides },
   });
 }
 
@@ -40,13 +44,20 @@ function confirmBetsInOrder(
   );
 }
 
-function finishBlackjackRound(initial: LocalSessionStoreState): LocalSessionStoreState {
+function finishBlackjackRound(
+  initial: LocalSessionStoreState,
+  bustChildIds: readonly string[] = [],
+): LocalSessionStoreState {
+  const bustSet = new Set(bustChildIds);
   let state = initial;
   while (
     state.activeRound?.gameType === "blackjack" &&
     state.activeRound.state.phase !== "SETTLED"
   ) {
-    state = localSessionReducer(state, { type: "APPLY_BLACKJACK_ACTION", action: "STAND" });
+    const activeChildId =
+      state.activeRound.state.childIds[state.activeRound.state.activeChildIndex];
+    const action = activeChildId && bustSet.has(activeChildId) ? "HIT" : "STAND";
+    state = localSessionReducer(state, { type: "APPLY_BLACKJACK_ACTION", action });
   }
   return state;
 }
@@ -513,9 +524,14 @@ describe("localSessionReducer spectator participation and rebuy", () => {
     expect(bjBlocked.betPhase).toBeNull();
     expect(bjBlocked.roundBlock).toEqual({
       reason: "fixed_bet_shortage",
+      continuationLineup: {
+        parentId: "local-2",
+        childIds: ["local-3"],
+        cycleNo: 1,
+      },
       shortageParticipantIds: ["local-1"],
       requiredBet: 100,
-      eligibleParticipantIds: ["local-1", "local-2", "local-3"],
+      eligibleParticipantIds: ["local-2", "local-3"],
       spectatingParticipantIds: [],
     });
 

@@ -374,6 +374,25 @@ it("updateSessionActiveLineup と updateSessionGameType が確定メンバーを
   );
   expect(switched.settings.gameType).toBe("blackjack");
   expect(switched.settings.activeRoundLineup).toBeNull();
+
+  const withShortageSpectators = await supabaseSessionRepository.updateSessionShortageSpectators(
+    id,
+    switched.settings,
+    [other],
+  );
+  expect(withShortageSpectators.settings.gameType).toBe("blackjack");
+  expect(withShortageSpectators.settings.shortageSpectatorIds).toEqual([other]);
+  expect(lastPatchedSettings).toMatchObject({
+    gameType: "blackjack",
+    shortageSpectatorIds: [other],
+  });
+
+  const clearedShortageSpectators = await supabaseSessionRepository.updateSessionShortageSpectators(
+    id,
+    withShortageSpectators.settings,
+    [],
+  );
+  expect(clearedShortageSpectators.settings.shortageSpectatorIds).toEqual([]);
 });
 
 it("recordOnlineRound は途中失敗後に再実行しても適用済み参加者を二重更新せず完走する", async () => {

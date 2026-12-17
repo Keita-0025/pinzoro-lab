@@ -135,6 +135,77 @@ describe("onlineRoomHelpers", () => {
     });
   });
 
+  it("resolveDealLineupForHost はshortageSpectatorIdsに含まれる不足メンバーを除外して次局編成を作成する", () => {
+    const participants = [
+      {
+        id: "p1",
+        sessionId: "s1",
+        userId: "u1",
+        displayName: "A",
+        seatOrder: 0,
+        initialChips: 1000,
+        addedChips: 0,
+        currentChips: 1000,
+      },
+      {
+        id: "p2",
+        sessionId: "s1",
+        userId: "u2",
+        displayName: "B",
+        seatOrder: 1,
+        initialChips: 1000,
+        addedChips: 0,
+        currentChips: 50,
+      },
+      {
+        id: "p3",
+        sessionId: "s1",
+        userId: "u3",
+        displayName: "C",
+        seatOrder: 2,
+        initialChips: 1000,
+        addedChips: 0,
+        currentChips: 1000,
+      },
+      {
+        id: "p4",
+        sessionId: "s1",
+        userId: "u4",
+        displayName: "D",
+        seatOrder: 3,
+        initialChips: 1000,
+        addedChips: 0,
+        currentChips: 1000,
+      },
+    ];
+    const snap = makeSnap({
+      participants,
+      roundCount: 1,
+      lastRound: { roundNo: 1, cycleNo: 1, parentParticipantId: "p1" },
+      session: {
+        ...makeSnap().session,
+        settings: {
+          ...makeSnap().session.settings,
+          gameType: "chinchiro",
+          shortageSpectatorIds: ["p2"],
+        },
+      },
+    });
+
+    expect(resolveDealLineupForHost(snap, "chinchiro")).toEqual({
+      status: "new",
+      lineup: {
+        roundNo: 2,
+        cycleNo: 1,
+        gameType: "chinchiro",
+        parentId: "p3",
+        childIds: ["p1", "p4"],
+        baseBet: 100,
+        dealVersion: 1,
+      },
+    });
+  });
+
   it("shouldPreserveActiveChinchiroRound は同一lineupで進行済みチンチロ局のみ保護する", () => {
     const lineup = {
       roundNo: 1,

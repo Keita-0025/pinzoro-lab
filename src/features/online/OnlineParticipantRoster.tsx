@@ -13,6 +13,8 @@ interface OnlineParticipantRosterProps {
   readonly parentId: string | null;
   readonly activeLineup: Pick<RoundLineup, "parentId" | "childIds"> | null;
   readonly shortageParticipantIds: readonly string[];
+  readonly baseBet: number;
+  readonly shortageSpectatorIds: readonly string[];
 }
 
 function StatusBadge({ status }: { readonly status: ParticipantTableStatus }) {
@@ -34,6 +36,8 @@ export function OnlineParticipantRoster({
   parentId,
   activeLineup,
   shortageParticipantIds,
+  baseBet,
+  shortageSpectatorIds,
 }: OnlineParticipantRosterProps) {
   return (
     <View style={styles.roster}>
@@ -45,6 +49,9 @@ export function OnlineParticipantRoster({
           participant,
           activeLineup,
           fixedBetShortageIds: shortageParticipantIds,
+          acknowledgedShortageSpectatorIds: shortageSpectatorIds,
+          betMode: "fixed",
+          baseBet,
         });
         return (
           <View

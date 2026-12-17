@@ -224,7 +224,7 @@ export function OnlineActiveRoundSection({
           style={[styles.finishButton, isMutating && styles.disabledButton]}
           onPress={onFinishGame}
         >
-          <Text style={styles.finishText}>セッション終了（履歴へ確定）</Text>
+          <Text style={styles.finishText}>終了</Text>
         </Pressable>
       )}
     </>
