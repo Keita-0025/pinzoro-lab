@@ -89,6 +89,33 @@ export function mergeShortageSpectatorIds(input: {
   });
 }
 
+export function findRejoinChoiceCandidateIds(input: {
+  readonly participants: readonly Pick<RoomMemberChipSnapshot, "id" | "currentChips">[];
+  readonly betMode: "custom" | "fixed";
+  readonly baseBet: number;
+  readonly acknowledgedShortageSpectatorIds: readonly string[];
+}): readonly string[] {
+  const acknowledgedShortageIds = new Set(
+    input.betMode === "fixed"
+      ? pruneShortageSpectatorIds({
+          participants: input.participants,
+          baseBet: input.baseBet,
+          acknowledgedIds: input.acknowledgedShortageSpectatorIds,
+        })
+      : [],
+  );
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const participant of input.participants) {
+    if (seen.has(participant.id)) continue;
+    if (participant.currentChips <= 0 || acknowledgedShortageIds.has(participant.id)) {
+      seen.add(participant.id);
+      result.push(participant.id);
+    }
+  }
+  return result;
+}
+
 export function evaluateParticipantEligibility(
   participant: Pick<RoomMemberChipSnapshot, "id" | "currentChips">,
   policy?: ParticipationPolicyContext,

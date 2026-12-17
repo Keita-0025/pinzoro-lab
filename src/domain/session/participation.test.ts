@@ -4,6 +4,7 @@ import {
   canPlaceBetAmount,
   evaluateParticipantEligibility,
   findDefaultBetShortageChildIds,
+  findRejoinChoiceCandidateIds,
   isFixedBetShortageAmount,
   isParticipantEligible,
   mergeShortageSpectatorIds,
@@ -458,6 +459,46 @@ describe("participation", () => {
         newlyAcknowledgedIds: ["p3", "p1"],
       }),
     ).toEqual(["p1", "p3"]);
+  });
+
+  it("findRejoinChoiceCandidateIds は残高0以下と観戦承認済みの基本BET不足者だけを席順で返し、未承認の不足者と補充済みの人は含めない", () => {
+    const participants = [
+      { id: "p1", currentChips: 50 },
+      { id: "p2", currentChips: 0 },
+      { id: "p3", currentChips: 40 },
+      { id: "p4", currentChips: 300 },
+      { id: "p5", currentChips: -20 },
+    ];
+
+    expect(
+      findRejoinChoiceCandidateIds({
+        participants,
+        betMode: "fixed",
+        baseBet: 100,
+        acknowledgedShortageSpectatorIds: ["p1", "p4"],
+      }),
+    ).toEqual(["p1", "p2", "p5"]);
+
+    expect(
+      findRejoinChoiceCandidateIds({
+        participants,
+        betMode: "custom",
+        baseBet: 100,
+        acknowledgedShortageSpectatorIds: ["p1"],
+      }),
+    ).toEqual(["p2", "p5"]);
+
+    expect(
+      findRejoinChoiceCandidateIds({
+        participants: [
+          { id: "p1", currentChips: 100 },
+          { id: "p2", currentChips: 500 },
+        ],
+        betMode: "fixed",
+        baseBet: 100,
+        acknowledgedShortageSpectatorIds: ["p1"],
+      }),
+    ).toEqual([]);
   });
 
   it("resolveParticipantTableStatus は観戦承認済みの不足メンバーを局中・局間とも spectating とし、基本BET以上補充後は復帰状態へ戻す", () => {
