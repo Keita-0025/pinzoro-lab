@@ -4,6 +4,7 @@ import {
   createSession,
   finishSession,
   recordRoundAndAdvanceParent,
+  resumeSession,
 } from "@/domain/session/session";
 
 const basePlayers = [
@@ -201,5 +202,52 @@ describe("session", () => {
     const betweenRounds = addChipsToParticipant(session, "p2", 500);
     expect(betweenRounds.currentParentIndex).toBe(1);
     expect(betweenRounds.cycleNo).toBe(1);
+  });
+
+  it("終了済みセッションを再開すると所持チップ・追加チップ・親順・周数・履歴を維持したまま続行できる", () => {
+    let session = createSession({
+      id: "s-8",
+      mode: "local",
+      initialChips: 1000,
+      players: basePlayers,
+    });
+    session = addChipsToParticipant(session, "p2", 500);
+    session = recordRoundAndAdvanceParent(session, {
+      gameType: "chinchiro",
+      chipDeltas: { p1: 300, p2: -200, p3: -100 },
+    });
+
+    const { session: finished } = finishSession(session);
+    expect(finished.status).toBe("finished");
+
+    const resumed = resumeSession(finished);
+    expect(resumed).toEqual({
+      ...session,
+      status: "playing",
+    });
+
+    const afterAdd = addChipsToParticipant(resumed, "p3", 400);
+    expect(afterAdd.participants[2]?.addedChips).toBe(400);
+    expect(afterAdd.participants[2]?.currentChips).toBe(1300);
+
+    const afterNextRound = recordRoundAndAdvanceParent(afterAdd, {
+      gameType: "blackjack",
+      chipDeltas: { p1: -100, p2: 200, p3: -100 },
+    });
+    expect(afterNextRound.rounds).toHaveLength(2);
+    expect(afterNextRound.currentParentIndex).toBe(2);
+    expect(afterNextRound.cycleNo).toBe(1);
+    expect(afterNextRound.participants.map((p) => p.currentChips)).toEqual([1200, 1500, 1200]);
+  });
+
+  it("未終了のセッションに対するresumeSessionはエラーを投げる", () => {
+    const playing = createSession({
+      id: "s-9",
+      mode: "local",
+      initialChips: 1000,
+      players: basePlayers,
+    });
+
+    expect(() => resumeSession(playing)).toThrow("終了済みでないセッションは再開できません");
   });
 });
