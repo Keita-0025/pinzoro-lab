@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { ChipStackView } from "@/components/ChipStackView";
 import { BetTableStage } from "@/components/casino/BetTableStage";
@@ -36,6 +37,8 @@ function TurnStatusCard({
   activePlayer,
   isSettled,
   chipDeltas,
+  rejoinChoice,
+  pendingRejoinChoiceCount,
   onNextRound,
 }: {
   readonly activeRound: ActiveRound;
@@ -43,6 +46,8 @@ function TurnStatusCard({
   readonly activePlayer: SessionParticipant | undefined;
   readonly isSettled: boolean;
   readonly chipDeltas: Readonly<Record<string, number>>;
+  readonly rejoinChoice: ReactNode;
+  readonly pendingRejoinChoiceCount: number;
   readonly onNextRound: () => void;
 }) {
   if (isSettled) {
@@ -50,6 +55,7 @@ function TurnStatusCard({
       activeRound.state.parentId,
       ...activeRound.state.childIds,
     ]);
+    const isWaitingRejoinChoice = pendingRejoinChoiceCount > 0;
     return (
       <View style={styles.turnCard}>
         <Text style={styles.turnBadge}>SETTLED</Text>
@@ -81,8 +87,17 @@ function TurnStatusCard({
             );
           })}
         </View>
-        <Pressable style={styles.nextRoundButton} onPress={onNextRound}>
-          <Text style={styles.nextRoundText}>次の局へ（親交代）</Text>
+        {rejoinChoice}
+        <Pressable
+          disabled={isWaitingRejoinChoice}
+          style={[styles.nextRoundButton, isWaitingRejoinChoice && styles.nextRoundDisabled]}
+          onPress={onNextRound}
+        >
+          <Text style={styles.nextRoundText}>
+            {isWaitingRejoinChoice
+              ? `観戦中メンバーの選択待ち（残り${pendingRejoinChoiceCount}名）`
+              : "次の局へ（親交代）"}
+          </Text>
         </Pressable>
       </View>
     );
@@ -201,6 +216,8 @@ export function ActiveGameStageSection({
   baseBet,
   allowVita,
   vitaTriggerRate,
+  rejoinChoice,
+  pendingRejoinChoiceCount,
   onConfirmBet,
   onSkipBet,
   onApplyRoll,
@@ -224,6 +241,8 @@ export function ActiveGameStageSection({
   readonly baseBet: number;
   readonly allowVita: boolean;
   readonly vitaTriggerRate: number;
+  readonly rejoinChoice: ReactNode;
+  readonly pendingRejoinChoiceCount: number;
   readonly onConfirmBet: (childId: string, roundIndex: number, amount: number) => void;
   readonly onSkipBet: () => void;
   readonly onApplyRoll: (dice: DiceRoll) => void;
@@ -295,6 +314,8 @@ export function ActiveGameStageSection({
         activePlayer={activePlayer}
         isSettled={isSettled}
         chipDeltas={chipDeltas}
+        rejoinChoice={rejoinChoice}
+        pendingRejoinChoiceCount={pendingRejoinChoiceCount}
         onNextRound={onNextRound}
       />
 
@@ -510,6 +531,7 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     alignItems: "center",
   },
+  nextRoundDisabled: { opacity: 0.5 },
   nextRoundText: { color: CASINO_THEME.inkOnGold, fontSize: 15, fontWeight: "900" },
   roster: { gap: 10 },
   rosterTitle: {

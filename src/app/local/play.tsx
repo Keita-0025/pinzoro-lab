@@ -11,7 +11,11 @@ import {
   isActiveRoundSettled,
 } from "@/domain/games/activeRound";
 import { getGameCatalogEntry } from "@/domain/games/catalog.data";
-import { findDefaultBetShortageChildIds, planNextRound } from "@/domain/session/participation";
+import {
+  findDefaultBetShortageChildIds,
+  findRejoinChoiceCandidateIds,
+  planNextRound,
+} from "@/domain/session/participation";
 import type { SessionState } from "@/domain/session/session";
 import { AddChipsModal } from "@/features/session/AddChipsModal";
 import { confirmFinishSession } from "@/features/session/confirmFinishSession";
@@ -23,6 +27,7 @@ import type {
   LocalRoundBlock,
   LocalSessionConfig,
 } from "@/features/session/localSessionReducer";
+import { SpectatorRejoinChoiceCard } from "@/features/session/SpectatorRejoinChoiceCard";
 
 function resolveTurnIds(
   betPhase: LocalBetPhase | null,
@@ -128,10 +133,45 @@ function resolveActiveLineup(
   return null;
 }
 
+function resolveRejoinChoice(input: {
+  readonly session: SessionState;
+  readonly config: LocalSessionConfig;
+  readonly shortageSpectatorIds: readonly string[];
+  readonly isSettled: boolean;
+  readonly keepSpectatingChoice: { readonly roundCount: number; readonly ids: readonly string[] };
+}) {
+  const candidateIds = input.isSettled
+    ? findRejoinChoiceCandidateIds({
+        participants: input.session.participants,
+        betMode: input.config.gameType === "blackjack" ? "fixed" : "custom",
+        baseBet: input.config.baseBet,
+        acknowledgedShortageSpectatorIds: input.shortageSpectatorIds,
+      })
+    : [];
+  const keepSpectatingIds =
+    input.keepSpectatingChoice.roundCount === input.session.rounds.length
+      ? input.keepSpectatingChoice.ids
+      : [];
+  return {
+    rejoinCandidates: input.session.participants.filter((participant) =>
+      candidateIds.includes(participant.id),
+    ),
+    keepSpectatingIds,
+    pendingRejoinChoiceCount: candidateIds.filter(
+      (participantId) => !keepSpectatingIds.includes(participantId),
+    ).length,
+  };
+}
+
 export default function LocalPlayScreen() {
   const router = useRouter();
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [addChipsTargetId, setAddChipsTargetId] = useState<string | null>(null);
   const [gameModalOpen, setGameModalOpen] = useState(false);
+  const [keepSpectatingChoice, setKeepSpectatingChoice] = useState<{
+    readonly roundCount: number;
+    readonly ids: readonly string[];
+  }>({ roundCount: -1, ids: [] });
   const {
     state,
     confirmChildBet,
@@ -202,6 +242,28 @@ export default function LocalPlayScreen() {
       ? roundBlock.shortageParticipantIds
       : betShortageChildIds;
   const parentDisplayName = parent?.displayName ?? (roundBlock ? "一時停止中" : "待機中");
+  const isNextRoundFixedBet = config.gameType === "blackjack";
+  const { rejoinCandidates, keepSpectatingIds, pendingRejoinChoiceCount } = resolveRejoinChoice({
+    session,
+    config,
+    shortageSpectatorIds,
+    isSettled,
+    keepSpectatingChoice,
+  });
+
+  const openAddChips = (targetId: string | null) => {
+    setAddChipsTargetId(targetId);
+    setAddModalOpen(true);
+  };
+
+  const handleKeepSpectating = (participantId: string) => {
+    const roundCount = session.rounds.length;
+    setKeepSpectatingChoice((previous) => ({
+      roundCount,
+      ids: [...(previous.roundCount === roundCount ? previous.ids : []), participantId],
+    }));
+  };
+  const isGameSwitchLocked = pendingRejoinChoiceCount > 0;
 
   const handleFinishSession = () => {
     confirmFinishSession(() => {
@@ -226,10 +288,14 @@ export default function LocalPlayScreen() {
             <Text style={styles.parentLabel}>親：{parentDisplayName}</Text>
           </View>
           <View style={styles.topActions}>
-            <Pressable style={styles.switchButton} onPress={() => setGameModalOpen(true)}>
+            <Pressable
+              disabled={isGameSwitchLocked}
+              style={[styles.switchButton, isGameSwitchLocked && styles.disabledButton]}
+              onPress={() => setGameModalOpen(true)}
+            >
               <Text style={styles.switchButtonText}>ゲーム切替</Text>
             </Pressable>
-            <Pressable style={styles.addChipsButton} onPress={() => setAddModalOpen(true)}>
+            <Pressable style={styles.addChipsButton} onPress={() => openAddChips(null)}>
               <Text style={styles.addChipsButtonText}>＋チップ</Text>
             </Pressable>
             <Pressable style={styles.endButton} onPress={handleFinishSession}>
@@ -252,13 +318,23 @@ export default function LocalPlayScreen() {
           baseBet={config.baseBet}
           allowVita={config.allowVita}
           vitaTriggerRate={config.vitaTriggerRate}
+          rejoinChoice={
+            <SpectatorRejoinChoiceCard
+              candidates={rejoinCandidates}
+              keepSpectatingIds={keepSpectatingIds}
+              requiredChips={isNextRoundFixedBet ? config.baseBet : 1}
+              onRejoinWithChips={openAddChips}
+              onKeepSpectating={handleKeepSpectating}
+            />
+          }
+          pendingRejoinChoiceCount={pendingRejoinChoiceCount}
           onConfirmBet={confirmChildBet}
           onSkipBet={skipBetPhaseWithDefault}
           onApplyRoll={applyRoll}
           onApplyBlackjackAction={applyBlackjackAction}
           onNextRound={nextRound}
           onContinueWithShortageSpectators={continueWithShortageSpectators}
-          onOpenAddChips={() => setAddModalOpen(true)}
+          onOpenAddChips={() => openAddChips(null)}
           onSwitchToChinchiro={() => switchGame("chinchiro")}
           onFinishSession={handleFinishSession}
         />
@@ -280,6 +356,7 @@ export default function LocalPlayScreen() {
       <AddChipsModal
         visible={addModalOpen}
         participants={session.participants}
+        preferredTargetId={addChipsTargetId}
         onAddChips={addChips}
         onClose={() => setAddModalOpen(false)}
       />
@@ -341,6 +418,9 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 10,
     borderRadius: 10,
+  },
+  disabledButton: {
+    opacity: 0.5,
   },
   switchButtonText: {
     color: CASINO_THEME.goldWarmText,
