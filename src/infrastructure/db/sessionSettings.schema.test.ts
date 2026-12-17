@@ -89,4 +89,18 @@ describe("parseSessionSettings", () => {
       parseSessionSettings({}),
     );
   });
+
+  it("shortageSpectatorIdsの正常値・省略・不正値を検証する", () => {
+    expect(
+      parseSessionSettings({ shortageSpectatorIds: ["p1", "p2"] }).shortageSpectatorIds,
+    ).toEqual(["p1", "p2"]);
+    expect(parseSessionSettings({ shortageSpectatorIds: [] }).shortageSpectatorIds).toEqual([]);
+    expect(parseSessionSettings({}).shortageSpectatorIds).toBeUndefined();
+
+    expect(() => parseSessionSettings({ shortageSpectatorIds: [""] })).toThrow();
+    expect(() => parseSessionSettings({ shortageSpectatorIds: ["p1", ""] })).toThrow();
+    expect(safeParseSessionSettings({ shortageSpectatorIds: [""] })).toEqual(
+      parseSessionSettings({}),
+    );
+  });
 });

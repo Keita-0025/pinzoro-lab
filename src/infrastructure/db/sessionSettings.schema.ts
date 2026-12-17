@@ -33,6 +33,7 @@ const SessionSettingsSchema = z.object({
   chipTheme: z.enum(["classic"]).default("classic"),
   activeRoundLineup: ActiveRoundLineupSchema.nullable().optional(),
   pendingSettlement: PendingSettlementSchema.nullable().optional(),
+  shortageSpectatorIds: z.array(z.string().min(1)).optional(),
 });
 
 export type SessionSettings = z.infer<typeof SessionSettingsSchema>;
