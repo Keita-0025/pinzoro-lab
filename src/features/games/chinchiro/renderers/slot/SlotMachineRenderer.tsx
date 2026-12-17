@@ -10,7 +10,6 @@ import {
 } from "react";
 import { type LayoutChangeEvent, Pressable, StyleSheet, Text, View } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
-import { PlayerColorDot } from "@/components/PlayerColorBadge";
 import { CUTIN_DEFINITIONS } from "@/domain/games/chinchiro/cutin.data";
 import type { PresentationCue, ReelIndex } from "@/domain/games/chinchiro/presentation";
 import type { DieValue } from "@/domain/games/chinchiro/rules";
@@ -35,6 +34,7 @@ import {
 } from "@/features/games/chinchiro/renderers/slot/CutinPresentationLayer";
 import { FreezePresentationLayer } from "@/features/games/chinchiro/renderers/slot/FreezePresentationLayer";
 import { FreezeRespinAuraOverlay } from "@/features/games/chinchiro/renderers/slot/FreezeRespinAuraOverlay";
+import { SlotTopPillOverlay } from "@/features/games/chinchiro/renderers/slot/SlotTopPillOverlay";
 import {
   formatSlotTopPillText,
   resolveSlotMarqueePresentation,
@@ -177,13 +177,20 @@ export function SlotMachineRenderer({
       ),
     [disabled, isResultCommitted, spinState, turnBannerCtrl.isInputLocked],
   );
-  const topPillText = useMemo(
-    () => formatSlotTopPillText(playerName, remainingRolls, tableLabel),
-    [playerName, remainingRolls, tableLabel],
-  );
   const topPillPlayerColor = turnBanner
     ? resolvePlayerColorBySeatIndex(turnBanner.seatOrder)
     : null;
+  const isTopPillParent = turnBanner?.role === "parent";
+  const topPillText = useMemo(
+    () =>
+      formatSlotTopPillText(
+        playerName,
+        remainingRolls,
+        topPillPlayerColor ? undefined : tableLabel,
+      ),
+    [playerName, remainingRolls, tableLabel, topPillPlayerColor],
+  );
+  const hasTopPill = topPillText.length > 0 || topPillPlayerColor !== null;
   const isVitaPresentationActive = isSpinning && spinState.vita.active;
   const finalHandAnnouncement =
     isResultCommitted && spinState.phase === "completed" && spinState.finalHand !== null
@@ -210,7 +217,7 @@ export function SlotMachineRenderer({
     remainingReel,
     tenpai,
     marquee,
-    hasTopPill: topPillText.length > 0,
+    hasTopPill,
     reducedMotion,
   });
 
@@ -521,10 +528,6 @@ export function SlotMachineRenderer({
   const stageHeight = Math.max(1, Math.round(stageWidth / SLOT_ASPECT_RATIO));
   const canvasScale = stageWidth / SLOT_CANVAS_WIDTH;
   const missOverlayStyle = toScaledRectStyle(SLOT_LAYOUT.reelWindow, canvasScale);
-  const topPillOverlayStyle = toScaledRectStyle(SLOT_LAYOUT.topPill, canvasScale);
-  const topPillFontSize = Math.max(10, Math.round(18 * canvasScale));
-  const topPillPaddingH = Math.max(14, Math.round(22 * canvasScale));
-  const topPillDotSize = Math.max(7, Math.round(10 * canvasScale));
 
   return (
     <View
@@ -549,37 +552,14 @@ export function SlotMachineRenderer({
         stopPulses={freezeOrchestrator.stopPulses}
       />
 
-      {topPillText.length > 0 ? (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.topPillOverlay,
-            topPillOverlayStyle,
-            { paddingHorizontal: topPillPaddingH },
-          ]}
-        >
-          {topPillPlayerColor ? (
-            <PlayerColorDot
-              color={topPillPlayerColor}
-              isParent={turnBanner?.role === "parent"}
-              size={topPillDotSize}
-            />
-          ) : null}
-          <Text
-            adjustsFontSizeToFit
-            maxFontSizeMultiplier={1.15}
-            minimumFontScale={0.75}
-            numberOfLines={1}
-            style={[
-              styles.topPillText,
-              { fontSize: topPillFontSize },
-              isVitaPresentationActive && styles.topPillTextVita,
-            ]}
-          >
-            {topPillText}
-          </Text>
-        </View>
-      ) : null}
+      <SlotTopPillOverlay
+        canvasScale={canvasScale}
+        isParent={isTopPillParent}
+        isVitaPresentationActive={isVitaPresentationActive}
+        playerColor={topPillPlayerColor}
+        rect={SLOT_LAYOUT.topPill}
+        text={topPillText}
+      />
 
       <View
         accessibilityLiveRegion="polite"
@@ -655,21 +635,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#0a0205",
     position: "relative",
   },
-  topPillOverlay: {
-    position: "absolute",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-  },
-  topPillText: {
-    color: "#fff5d6",
-    fontWeight: "700",
-    letterSpacing: 0.4,
-    textAlign: "center",
-    flexShrink: 1,
-  },
-  topPillTextVita: { color: "#ffd1ec" },
   srOnly: { position: "absolute", width: 1, height: 1, opacity: 0, overflow: "hidden" },
   hitZone: { position: "absolute" },
   missOverlay: { position: "absolute", alignItems: "center", justifyContent: "center" },

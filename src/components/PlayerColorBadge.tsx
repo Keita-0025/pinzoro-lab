@@ -5,54 +5,25 @@ import {
   type PlayerColorToken,
 } from "@/domain/session/playerColors.data";
 
-interface PlayerColorDotProps {
-  readonly color: PlayerColorToken;
-  readonly isParent?: boolean;
-  readonly size?: number;
-}
-
-export function PlayerColorDot({ color, isParent = false, size = 10 }: PlayerColorDotProps) {
-  const diameter = isParent ? size + 2 : size;
-  return (
-    <View
-      style={[
-        styles.dot,
-        {
-          width: diameter,
-          height: diameter,
-          borderRadius: diameter / 2,
-          backgroundColor: color.solid,
-        },
-        isParent && styles.dotParentRing,
-      ]}
-    />
-  );
-}
-
 interface PlayerRoleBadgeProps {
   readonly playerRole: ParticipantRole;
   readonly color: PlayerColorToken;
-  readonly size?: "sm" | "md";
+  readonly size?: "xs" | "sm" | "md";
+}
+
+function resolveBadgeSizeStyle(size: "xs" | "sm" | "md") {
+  if (size === "md") return { pill: styles.pillMd, text: styles.textMd };
+  if (size === "xs") return { pill: styles.pillXs, text: styles.textXs };
+  return { pill: styles.pillSm, text: styles.textSm };
 }
 
 export function PlayerRoleBadge({ playerRole, color, size = "sm" }: PlayerRoleBadgeProps) {
-  const isMedium = size === "md";
+  const { pill, text } = resolveBadgeSizeStyle(size);
+  const maxFontSizeMultiplier = size === "xs" ? 1.1 : 1.25;
   if (playerRole === "parent") {
-    const dotSize = isMedium ? 10 : 8;
     return (
-      <View style={[styles.parentPill, isMedium ? styles.pillMd : styles.pillSm]}>
-        <View
-          style={[
-            styles.parentColorPip,
-            {
-              width: dotSize,
-              height: dotSize,
-              borderRadius: dotSize / 2,
-              backgroundColor: color.solid,
-            },
-          ]}
-        />
-        <Text style={[styles.parentText, isMedium ? styles.textMd : styles.textSm]}>
+      <View style={[styles.parentPill, pill, size === "xs" && styles.parentPillXs]}>
+        <Text maxFontSizeMultiplier={maxFontSizeMultiplier} style={[styles.parentText, text]}>
           {PARENT_GOLD_DECORATION.roleLabel}
         </Text>
       </View>
@@ -63,16 +34,13 @@ export function PlayerRoleBadge({ playerRole, color, size = "sm" }: PlayerRoleBa
     <View
       style={[
         styles.childPill,
-        isMedium ? styles.pillMd : styles.pillSm,
-        { backgroundColor: color.solid },
+        pill,
+        { backgroundColor: color.badgeBg, borderColor: color.badgeBorder },
       ]}
     >
       <Text
-        style={[
-          styles.childText,
-          isMedium ? styles.textMd : styles.textSm,
-          { color: color.onSolid },
-        ]}
+        maxFontSizeMultiplier={maxFontSizeMultiplier}
+        style={[styles.childText, text, { color: color.onSolid }]}
       >
         子
       </Text>
@@ -81,48 +49,54 @@ export function PlayerRoleBadge({ playerRole, color, size = "sm" }: PlayerRoleBa
 }
 
 const styles = StyleSheet.create({
-  dot: {
-    flexShrink: 0,
-  },
-  dotParentRing: {
-    borderWidth: 1.5,
-    borderColor: PARENT_GOLD_DECORATION.outerBorder,
+  pillXs: {
+    paddingHorizontal: 6,
+    paddingVertical: 0,
+    borderRadius: 999,
   },
   pillSm: {
-    paddingHorizontal: 7,
+    paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
-    gap: 4,
   },
   pillMd: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     paddingVertical: 4,
     borderRadius: 999,
-    gap: 6,
   },
   parentPill: {
-    flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
     backgroundColor: PARENT_GOLD_DECORATION.badgeBg,
     borderColor: PARENT_GOLD_DECORATION.badgeBorder,
-    borderWidth: 1,
-  },
-  parentColorPip: {
     borderWidth: 1.5,
-    borderColor: "#1D1206",
-    flexShrink: 0,
+    shadowColor: "#1A0D02",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.45,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  parentPillXs: {
+    borderWidth: 1,
   },
   parentText: {
     color: PARENT_GOLD_DECORATION.badgeText,
     fontWeight: "900",
-    letterSpacing: 0.4,
+    letterSpacing: 0.6,
   },
   childPill: {
     alignItems: "center",
     justifyContent: "center",
+    borderWidth: 1,
   },
   childText: {
     fontWeight: "900",
+    letterSpacing: 0.4,
+  },
+  textXs: {
+    fontSize: 10,
+    lineHeight: 12,
+    includeFontPadding: false,
   },
   textSm: {
     fontSize: 11,

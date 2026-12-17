@@ -275,3 +275,12 @@ export function shouldResetMarqueeOnTurnBannerTransition(
 ): boolean {
   return next.phase === "visible" && prev.phase !== "visible";
 }
+
+export function formatTurnBannerAccessibilityLabel(
+  banner: Pick<TurnBannerDescriptor, "role" | "displayName" | "parentHandLabel">,
+  resolvedGuide: string,
+): string {
+  const roleLabel = banner.role === "parent" ? "親" : "子";
+  const parentHandAnnouncement = banner.parentHandLabel ? `親の役 ${banner.parentHandLabel}。` : "";
+  return `NEXT PLAYER ${roleLabel} ${banner.displayName}。${parentHandAnnouncement}${resolvedGuide}`;
+}

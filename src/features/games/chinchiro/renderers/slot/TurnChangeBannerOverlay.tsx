@@ -7,10 +7,14 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
-import { PlayerColorDot, PlayerRoleBadge } from "@/components/PlayerColorBadge";
-import type { TurnBannerDescriptor } from "@/domain/games/chinchiro/turnBanner";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import { PlayerRoleBadge } from "@/components/PlayerColorBadge";
+import {
+  formatTurnBannerAccessibilityLabel,
+  type TurnBannerDescriptor,
+} from "@/domain/games/chinchiro/turnBanner";
 import { resolvePlayerColorBySeatIndex } from "@/domain/session/playerColors";
-import { PARENT_GOLD_DECORATION } from "@/domain/session/playerColors.data";
+import { PARENT_GOLD_DECORATION, type PlayerColorToken } from "@/domain/session/playerColors.data";
 
 interface TurnChangeBannerOverlayProps {
   readonly banner: TurnBannerDescriptor | null;
@@ -20,34 +24,77 @@ interface TurnChangeBannerOverlayProps {
   readonly onTap: () => void;
 }
 
-function buildTurnBannerAccessibilityLabel(
-  banner: TurnBannerDescriptor,
-  resolvedGuide: string,
-): string {
-  const roleLabel = banner.role === "parent" ? "親" : "子";
-  const parentHandAnnouncement = banner.parentHandLabel ? `親の役 ${banner.parentHandLabel}。` : "";
-  return `${roleLabel} ${banner.displayName} の番。${parentHandAnnouncement}${resolvedGuide}`;
+const PARENT_GOLD_GRADIENT_ID = "turn-banner-parent-gold-frame";
+const PARENT_GOLD_STOPS = [
+  { offset: "0%", color: PARENT_GOLD_DECORATION.frameGradientStops[0] },
+  { offset: "20%", color: PARENT_GOLD_DECORATION.frameGradientStops[1] },
+  { offset: "45%", color: PARENT_GOLD_DECORATION.frameGradientStops[2] },
+  { offset: "68%", color: PARENT_GOLD_DECORATION.frameGradientStops[3] },
+  { offset: "85%", color: PARENT_GOLD_DECORATION.frameGradientStops[4] },
+  { offset: "100%", color: PARENT_GOLD_DECORATION.frameGradientStops[5] },
+] as const;
+
+function ParentGoldCorners() {
+  return (
+    <>
+      <View pointerEvents="none" style={[styles.cornerBracket, styles.cornerTopLeft]} />
+      <View pointerEvents="none" style={[styles.cornerBracket, styles.cornerTopRight]} />
+      <View pointerEvents="none" style={[styles.cornerBracket, styles.cornerBottomLeft]} />
+      <View pointerEvents="none" style={[styles.cornerBracket, styles.cornerBottomRight]} />
+    </>
+  );
 }
 
-function BannerAccentEdge({
-  isParent,
-  position,
-  solidColor,
+function TurnBannerContent({
+  banner,
+  playerColor,
+  isDismissable,
+  resolvedGuide,
 }: {
-  readonly isParent: boolean;
-  readonly position: "top" | "bottom";
-  readonly solidColor: string;
+  readonly banner: TurnBannerDescriptor;
+  readonly playerColor: PlayerColorToken;
+  readonly isDismissable: boolean;
+  readonly resolvedGuide: string;
 }) {
-  if (!isParent) {
-    return <View style={[styles.childAccentBar, { backgroundColor: solidColor }]} />;
-  }
-  const stripe = <View style={[styles.playerStripeBar, { backgroundColor: solidColor }]} />;
-  const gold = <View style={styles.goldAccentBar} />;
   return (
-    <View style={position === "top" ? styles.dualBarTop : styles.dualBarBottom}>
-      {position === "top" ? gold : stripe}
-      {position === "top" ? stripe : gold}
-    </View>
+    <>
+      <Text style={[styles.eyebrowText, { color: playerColor.onSolidMuted }]}>NEXT PLAYER</Text>
+
+      <PlayerRoleBadge color={playerColor} playerRole={banner.role} size="md" />
+
+      <Text
+        adjustsFontSizeToFit
+        minimumFontScale={0.68}
+        numberOfLines={1}
+        style={[styles.titleText, { color: playerColor.onSolid }]}
+      >
+        {banner.displayName}
+      </Text>
+
+      {banner.parentHandLabel ? (
+        <View style={styles.parentHandPill}>
+          <Text
+            style={[
+              styles.parentHandText,
+              {
+                color: banner.parentHandAccentColor ?? "#FFF6E5",
+              },
+            ]}
+          >
+            親：{banner.parentHandLabel}
+          </Text>
+        </View>
+      ) : null}
+
+      <Text
+        style={[
+          styles.guideText,
+          { color: isDismissable ? playerColor.onSolidMuted : playerColor.onSolidDim },
+        ]}
+      >
+        {resolvedGuide}
+      </Text>
+    </>
   );
 }
 
@@ -109,8 +156,8 @@ export function TurnChangeBannerOverlay({
 
   const playerColor = resolvePlayerColorBySeatIndex(banner.seatOrder);
   const isParent = banner.role === "parent";
-  const resolvedGuide = guideText ?? "タップして開始";
-  const accessibilityLabel = buildTurnBannerAccessibilityLabel(banner, resolvedGuide);
+  const resolvedGuide = guideText ?? "TAP TO START";
+  const accessibilityLabel = formatTurnBannerAccessibilityLabel(banner, resolvedGuide);
 
   return (
     <View accessibilityViewIsModal style={StyleSheet.absoluteFill}>
@@ -124,80 +171,82 @@ export function TurnChangeBannerOverlay({
         <Animated.View
           style={[
             styles.bandOuter,
-            isParent ? styles.bandOuterParent : { shadowColor: playerColor.solid },
+            isParent
+              ? styles.bandOuterParent
+              : {
+                  backgroundColor: playerColor.solid,
+                  shadowColor: playerColor.solid,
+                },
             animatedBandStyle,
           ]}
         >
-          <View
-            style={[
-              styles.bandClip,
-              isParent ? styles.bandClipParent : { borderColor: playerColor.solid },
-            ]}
-          >
-            <BannerAccentEdge isParent={isParent} position="top" solidColor={playerColor.solid} />
-
+          {isParent ? (
+            <View style={styles.parentGoldFrame}>
+              <Svg
+                pointerEvents="none"
+                preserveAspectRatio="none"
+                style={StyleSheet.absoluteFill}
+                viewBox="0 0 100 100"
+              >
+                <Defs>
+                  <LinearGradient id={PARENT_GOLD_GRADIENT_ID} x1="0%" x2="100%" y1="0%" y2="100%">
+                    {PARENT_GOLD_STOPS.map((stop) => (
+                      <Stop key={stop.offset} offset={stop.offset} stopColor={stop.color} />
+                    ))}
+                  </LinearGradient>
+                </Defs>
+                <Rect
+                  fill={`url(#${PARENT_GOLD_GRADIENT_ID})`}
+                  height="100"
+                  width="100"
+                  x="0"
+                  y="0"
+                />
+              </Svg>
+              <View style={styles.parentGroove}>
+                <View
+                  style={[
+                    styles.bandBody,
+                    styles.bandBodyParent,
+                    { backgroundColor: playerColor.solid },
+                  ]}
+                >
+                  <ParentGoldCorners />
+                  <TurnBannerContent
+                    banner={banner}
+                    isDismissable={isDismissable}
+                    playerColor={playerColor}
+                    resolvedGuide={resolvedGuide}
+                  />
+                </View>
+              </View>
+            </View>
+          ) : (
             <View
               style={[
-                styles.bandSurface,
+                styles.childFrame,
                 {
-                  backgroundColor: isParent
-                    ? PARENT_GOLD_DECORATION.surfaceTint
-                    : playerColor.surface,
+                  backgroundColor: playerColor.solid,
+                  borderColor: playerColor.border,
                 },
               ]}
             >
               <View
                 style={[
-                  styles.bandInner,
-                  isParent && [styles.bandInnerParent, { borderLeftColor: playerColor.solid }],
+                  styles.bandBody,
+                  styles.bandBodyChild,
+                  { borderColor: playerColor.innerBorder },
                 ]}
               >
-                <PlayerRoleBadge color={playerColor} playerRole={banner.role} size="md" />
-
-                <View style={styles.titleRow}>
-                  <PlayerColorDot color={playerColor} isParent={isParent} size={12} />
-                  <Text
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.72}
-                    numberOfLines={1}
-                    style={styles.titleText}
-                  >
-                    {banner.displayName} の番
-                  </Text>
-                </View>
-
-                {banner.parentHandLabel ? (
-                  <View style={styles.parentHandPill}>
-                    <Text
-                      style={[
-                        styles.parentHandText,
-                        {
-                          color: banner.parentHandAccentColor ?? PARENT_GOLD_DECORATION.outerBorder,
-                        },
-                      ]}
-                    >
-                      親：{banner.parentHandLabel}
-                    </Text>
-                  </View>
-                ) : null}
-
-                <Text
-                  style={[
-                    styles.guideText,
-                    isDismissable ? styles.guideTextReady : styles.guideTextDim,
-                  ]}
-                >
-                  {resolvedGuide}
-                </Text>
+                <TurnBannerContent
+                  banner={banner}
+                  isDismissable={isDismissable}
+                  playerColor={playerColor}
+                  resolvedGuide={resolvedGuide}
+                />
               </View>
             </View>
-
-            <BannerAccentEdge
-              isParent={isParent}
-              position="bottom"
-              solidColor={playerColor.solid}
-            />
-          </View>
+          )}
         </Animated.View>
       </Pressable>
     </View>
@@ -214,80 +263,104 @@ const styles = StyleSheet.create({
   bandOuter: {
     width: "92%",
     maxWidth: 420,
-    backgroundColor: "#140A10",
-    borderRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.55,
-    shadowRadius: 16,
-    elevation: 10,
+    borderRadius: 20,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.58,
+    shadowRadius: 18,
+    elevation: 12,
   },
   bandOuterParent: {
-    shadowColor: PARENT_GOLD_DECORATION.outerBorder,
-    shadowOpacity: 0.68,
+    backgroundColor: PARENT_GOLD_DECORATION.outerBorder,
+    shadowColor: PARENT_GOLD_DECORATION.glowColor,
+    shadowOpacity: 0.85,
+    shadowRadius: 22,
+    elevation: 14,
   },
-  bandClip: {
-    borderRadius: 16,
-    borderWidth: 2,
+  parentGoldFrame: {
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: PARENT_GOLD_DECORATION.outerHighlight,
+    padding: 6,
     overflow: "hidden",
   },
-  bandClipParent: {
-    borderWidth: 2.5,
-    borderColor: PARENT_GOLD_DECORATION.outerBorder,
+  parentGroove: {
+    borderRadius: 14,
+    padding: 2,
+    backgroundColor: PARENT_GOLD_DECORATION.grooveBg,
   },
-  dualBarTop: {
-    width: "100%",
-  },
-  dualBarBottom: {
-    width: "100%",
-  },
-  goldAccentBar: {
-    height: 4,
-    width: "100%",
-    backgroundColor: PARENT_GOLD_DECORATION.outerBorder,
-  },
-  playerStripeBar: {
-    height: 3,
-    width: "100%",
-  },
-  childAccentBar: {
-    height: 4,
-    width: "100%",
-  },
-  bandSurface: {
+  childFrame: {
+    borderRadius: 20,
+    borderWidth: 2,
     padding: 5,
+    overflow: "hidden",
   },
-  bandInner: {
+  bandBody: {
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 14,
-    paddingHorizontal: 14,
+    paddingVertical: 18,
+    paddingHorizontal: 18,
     gap: 8,
+    position: "relative",
   },
-  bandInnerParent: {
-    borderWidth: 1,
+  bandBodyParent: {
+    borderRadius: 12,
+    borderWidth: 1.5,
     borderColor: PARENT_GOLD_DECORATION.innerBorder,
-    borderLeftWidth: 4,
-    borderRadius: 10,
   },
-  titleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    maxWidth: "100%",
+  bandBodyChild: {
+    borderRadius: 13,
+    borderWidth: 1,
+  },
+  cornerBracket: {
+    position: "absolute",
+    width: 14,
+    height: 14,
+    borderColor: PARENT_GOLD_DECORATION.cornerAccent,
+  },
+  cornerTopLeft: {
+    top: 7,
+    left: 7,
+    borderTopWidth: 2.5,
+    borderLeftWidth: 2.5,
+    borderTopLeftRadius: 3,
+  },
+  cornerTopRight: {
+    top: 7,
+    right: 7,
+    borderTopWidth: 2.5,
+    borderRightWidth: 2.5,
+    borderTopRightRadius: 3,
+  },
+  cornerBottomLeft: {
+    bottom: 7,
+    left: 7,
+    borderBottomWidth: 2.5,
+    borderLeftWidth: 2.5,
+    borderBottomLeftRadius: 3,
+  },
+  cornerBottomRight: {
+    bottom: 7,
+    right: 7,
+    borderBottomWidth: 2.5,
+    borderRightWidth: 2.5,
+    borderBottomRightRadius: 3,
+  },
+  eyebrowText: {
+    fontSize: 11,
+    fontWeight: "900",
+    letterSpacing: 2.4,
   },
   titleText: {
-    color: "#FFF6E5",
-    fontSize: 24,
+    fontSize: 28,
     fontWeight: "900",
-    letterSpacing: 0.5,
+    letterSpacing: 0.6,
     textAlign: "center",
-    flexShrink: 1,
+    maxWidth: "100%",
   },
   parentHandPill: {
-    backgroundColor: "rgba(12, 5, 9, 0.78)",
+    backgroundColor: "rgba(14, 7, 11, 0.84)",
     borderWidth: 1,
-    borderColor: "rgba(246, 211, 149, 0.48)",
+    borderColor: "rgba(246, 211, 149, 0.56)",
     borderRadius: 999,
     paddingHorizontal: 12,
     paddingVertical: 4,
@@ -301,12 +374,6 @@ const styles = StyleSheet.create({
     marginTop: 2,
     fontSize: 12,
     fontWeight: "800",
-    letterSpacing: 0.8,
-  },
-  guideTextReady: {
-    color: "#F6D395",
-  },
-  guideTextDim: {
-    color: "rgba(246, 211, 149, 0.42)",
+    letterSpacing: 1.8,
   },
 });

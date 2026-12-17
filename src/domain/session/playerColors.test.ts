@@ -23,7 +23,67 @@ describe("playerColors", () => {
     ]);
     expect(new Set(PLAYER_COLOR_PALETTE.map((token) => token.id)).size).toBe(8);
     expect(new Set(PLAYER_COLOR_PALETTE.map((token) => token.solid)).size).toBe(8);
-    expect(PARENT_GOLD_DECORATION.roleLabel).toBe("♛ 親");
+    expect(PARENT_GOLD_DECORATION.roleLabel).toBe("親");
+    expect(PARENT_GOLD_DECORATION.roleLabel).not.toMatch(/[♛●]/);
+  });
+
+  it("全8色の onSolid・onSolidMuted・子バッジと親バッジが WCAG AA (4.5:1) 以上のコントラストを満たす", () => {
+    const parseHex = (hex: string): readonly [number, number, number] => {
+      const normalized = hex.replace("#", "");
+      return [
+        Number.parseInt(normalized.slice(0, 2), 16),
+        Number.parseInt(normalized.slice(2, 4), 16),
+        Number.parseInt(normalized.slice(4, 6), 16),
+      ];
+    };
+    const parseColorOn = (
+      color: string,
+      backdrop: readonly [number, number, number],
+    ): readonly [number, number, number] => {
+      if (color.startsWith("#")) return parseHex(color);
+      const match = /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)$/.exec(color);
+      if (!match) throw new Error(`Unsupported color: ${color}`);
+      const alpha = Number(match[4]);
+      return [
+        Math.round(Number(match[1]) * alpha + backdrop[0] * (1 - alpha)),
+        Math.round(Number(match[2]) * alpha + backdrop[1] * (1 - alpha)),
+        Math.round(Number(match[3]) * alpha + backdrop[2] * (1 - alpha)),
+      ];
+    };
+    const rgbToLuminance = (rgb: readonly [number, number, number]): number => {
+      const channels = rgb.map((value) => {
+        const srgb = value / 255;
+        return srgb <= 0.03928 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+      });
+      return (
+        0.2126 * (channels[0] ?? 0) + 0.7152 * (channels[1] ?? 0) + 0.0722 * (channels[2] ?? 0)
+      );
+    };
+    const contrast = (
+      a: readonly [number, number, number],
+      b: readonly [number, number, number],
+    ): number => {
+      const l1 = rgbToLuminance(a);
+      const l2 = rgbToLuminance(b);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
+    for (const token of PLAYER_COLOR_PALETTE) {
+      const solidRgb = parseHex(token.solid);
+      const onSolidRgb = parseHex(token.onSolid);
+      const mutedRgb = parseColorOn(token.onSolidMuted, solidRgb);
+      const badgeBgRgb = parseColorOn(token.badgeBg, solidRgb);
+      expect(contrast(onSolidRgb, solidRgb)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(mutedRgb, solidRgb)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(onSolidRgb, badgeBgRgb)).toBeGreaterThanOrEqual(4.5);
+    }
+
+    expect(
+      contrast(
+        parseHex(PARENT_GOLD_DECORATION.badgeText),
+        parseHex(PARENT_GOLD_DECORATION.badgeBg),
+      ),
+    ).toBeGreaterThanOrEqual(4.5);
   });
 
   it("resolvePlayerColorBySeatIndex は9人目以降の折り返し・負数・小数・非有限値を安全に解決する", () => {

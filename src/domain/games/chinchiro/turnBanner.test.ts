@@ -4,6 +4,7 @@ import {
   canDismissTurnBanner,
   createChinchiroTurnBannerDescriptor,
   createInitialTurnBannerState,
+  formatTurnBannerAccessibilityLabel,
   isTurnBannerBlockingSlotInput,
   resolveTurnBannerNextWakeDelayMs,
   shouldResetMarqueeOnTurnBannerTransition,
@@ -629,5 +630,34 @@ describe("turnBanner", () => {
         transitionTurnBanner(nonLingerState, { type: "LINGER_ELAPSED", nowMs: futureMs }),
       ).toBe(nonLingerState);
     }
+  });
+
+  it("formatTurnBannerAccessibilityLabel は王冠・丸ポチ・の番を含まず Maestro セレクタ契約に一致する", () => {
+    const parentLabel = formatTurnBannerAccessibilityLabel(
+      { role: "parent", displayName: "プレイヤー1" },
+      "TAP TO START",
+    );
+    const childWithHandLabel = formatTurnBannerAccessibilityLabel(
+      { role: "child", displayName: "プレイヤー2", parentHandLabel: "シゴロ（2倍）" },
+      "TAP TO START",
+    );
+    const childConfirmLabel = formatTurnBannerAccessibilityLabel(
+      { role: "child", displayName: "たろう", parentHandLabel: "4の目" },
+      "TAP TO CONFIRM",
+    );
+
+    expect(parentLabel).toBe("NEXT PLAYER 親 プレイヤー1。TAP TO START");
+    expect(childWithHandLabel).toBe(
+      "NEXT PLAYER 子 プレイヤー2。親の役 シゴロ（2倍）。TAP TO START",
+    );
+    expect(childConfirmLabel).toBe("NEXT PLAYER 子 たろう。親の役 4の目。TAP TO CONFIRM");
+
+    for (const label of [parentLabel, childWithHandLabel, childConfirmLabel]) {
+      expect(label).not.toMatch(/[♛●]|の番/);
+      expect(label).toMatch(/^NEXT PLAYER (親|子) .+。.*TAP TO (START|CONFIRM)$/);
+    }
+    expect(parentLabel).toMatch(/^NEXT PLAYER 親 .+。.*TAP TO (START|CONFIRM)$/);
+    expect(childWithHandLabel).toMatch(/^NEXT PLAYER 子 .+。.*TAP TO (START|CONFIRM)$/);
+    expect(childWithHandLabel).toContain("親の役 ");
   });
 });
