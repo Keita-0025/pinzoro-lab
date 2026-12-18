@@ -10,15 +10,17 @@ export type FreezeTiming = "spin_start" | "first_stop" | "second_stop";
 
 export const FREEZE_TIMINGS: readonly FreezeTiming[] = ["spin_start", "first_stop", "second_stop"];
 
-export type FreezeTargetDieValue = 1 | 4 | 5 | 6;
+export type FreezeTargetDieValue = 1 | 2 | 3 | 4 | 5 | 6;
 
-export const FREEZE_TARGET_DIE_VALUES: readonly FreezeTargetDieValue[] = [1, 4, 5, 6];
+export const FREEZE_TARGET_DIE_VALUES: readonly FreezeTargetDieValue[] = [1, 2, 3, 4, 5, 6];
 
 export const FREEZE_TOTAL_PROBABILITY_BY_DIE: Readonly<Record<FreezeTargetDieValue, number>> = {
-  1: 0.25,
-  4: 0.11,
-  5: 0.11,
-  6: 0.11,
+  1: 0.18,
+  2: 0.04,
+  3: 0.06,
+  4: 0.08,
+  5: 0.1,
+  6: 0.12,
 };
 
 export const FREEZE_TIMING_WEIGHTS: Readonly<Record<FreezeTiming, number>> = {

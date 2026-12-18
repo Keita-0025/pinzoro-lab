@@ -288,9 +288,12 @@ export function SlotMachineRenderer({
       cue: Extract<PresentationCue, { readonly type: "REEL_STOP" }>,
       wasVitaStop: boolean,
       wasFreezeAutoStop: boolean,
+      vitaObservedFace?: DieValue,
     ) => {
       const isFinalVita = wasVitaStop && cue.stopOrderIndex === 2;
-      if (!isFinalVita) stageMotion.lockReelOnUI(cue.reelIndex, cue.value);
+      if (!isFinalVita || cue.value !== vitaObservedFace) {
+        stageMotion.lockReelOnUI(cue.reelIndex, cue.value);
+      }
       if (wasFreezeAutoStop) return;
       playReelStopHaptic(isFinalVita);
       playSlotSound("stop");
@@ -305,10 +308,11 @@ export function SlotMachineRenderer({
       wasVitaStop: boolean,
       wasFreezeAutoStop: boolean,
       pendingCutins: ActiveCutinPresentation[],
+      vitaObservedFace?: DieValue,
     ) => {
       switch (cue.type) {
         case "REEL_STOP":
-          handleReelStopCue(cue, wasVitaStop, wasFreezeAutoStop);
+          handleReelStopCue(cue, wasVitaStop, wasFreezeAutoStop, vitaObservedFace);
           return;
         case "CUT_IN":
           cutinSeqRef.current += 1;
@@ -389,6 +393,7 @@ export function SlotMachineRenderer({
       nextState: SlotSpinState,
       wasVitaStop: boolean,
       wasFreezeAutoStop = false,
+      vitaObservedFace?: DieValue,
     ) => {
       if (!verifyAndCommitCompletedRoll(nextState)) return;
 
@@ -399,7 +404,14 @@ export function SlotMachineRenderer({
 
       const pendingCutins: ActiveCutinPresentation[] = [];
       for (const cue of emittedCues) {
-        applySingleCue(cue, nextState, wasVitaStop, wasFreezeAutoStop, pendingCutins);
+        applySingleCue(
+          cue,
+          nextState,
+          wasVitaStop,
+          wasFreezeAutoStop,
+          pendingCutins,
+          vitaObservedFace,
+        );
       }
       if (!hadTenpai && hasTenpaiNow && !nextState.vita.active && !wasFreezeAutoStop) {
         runManagedHaptic(playTenpaiHaptic);
@@ -475,7 +487,7 @@ export function SlotMachineRenderer({
         { type: "REEL_STOP", reelIndex, observedFace },
         spinConfig,
       );
-      commitTransition(result.emittedCues, result.state, true);
+      commitTransition(result.emittedCues, result.state, true, false, observedFace);
     },
     [commitTransition, spinConfig],
   );

@@ -48,13 +48,28 @@ describe("probability", () => {
 });
 
 describe("buildPresentationPlan", () => {
-  it("ピンゾロ＋フリーズ＋ビタ押しの演出タイムラインを生成する", () => {
-    const dice = [1, 1, 1] as const;
-    const hand = evaluateHand(dice);
-    const cues = buildPresentationPlan(dice, hand, { triggerVita: true, triggerFreeze: true });
+  it("フリーズ時はビタ押しを免除し、非フリーズ時は役別ビタ押しタイムラインを生成する", () => {
+    const pinzoro = [1, 1, 1] as const;
+    const pinzoroHand = evaluateHand(pinzoro);
+    const frozenCues = buildPresentationPlan(pinzoro, pinzoroHand, {
+      triggerVita: true,
+      triggerFreeze: true,
+    });
+    expect(frozenCues.some((c) => c.type === "FREEZE")).toBe(true);
+    expect(frozenCues.some((c) => c.type === "VITA_CHANCE")).toBe(false);
+    expect(frozenCues.some((c) => c.type === "CUT_IN")).toBe(false);
 
-    expect(cues.map((c) => c.type)).toEqual([
-      "FREEZE",
+    const pointCues = buildPresentationPlan([1, 1, 5], evaluateHand([1, 1, 5]), {
+      triggerVita: true,
+      triggerFreeze: false,
+    });
+    expect(pointCues.some((c) => c.type === "VITA_CHANCE")).toBe(false);
+
+    const vitaCues = buildPresentationPlan(pinzoro, pinzoroHand, {
+      triggerVita: true,
+      triggerFreeze: false,
+    });
+    expect(vitaCues.map((c) => c.type)).toEqual([
       "REEL_STOP",
       "REEL_STOP",
       "REACH_ALERT",
@@ -62,5 +77,23 @@ describe("buildPresentationPlan", () => {
       "REEL_STOP",
       "HAND_BANNER",
     ]);
+
+    const shigoroCues = buildPresentationPlan([4, 5, 6], evaluateHand([4, 5, 6]), {
+      triggerVita: true,
+      triggerFreeze: false,
+    });
+    expect(shigoroCues.find((c) => c.type === "VITA_CHANCE")).toMatchObject({
+      mode: "hit",
+      targetFaces: [5, 6, 1],
+    });
+
+    const hifumiCues = buildPresentationPlan([1, 2, 3], evaluateHand([1, 2, 3]), {
+      triggerVita: true,
+      triggerFreeze: false,
+    });
+    expect(hifumiCues.find((c) => c.type === "VITA_CHANCE")).toMatchObject({
+      mode: "avoid",
+      targetFaces: [2, 3, 4],
+    });
   });
 });

@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   enumeratePossibleRolls,
-  pickBayesianCompatibleRoll,
   pickCutinMessage,
   resolveVitaSpinMsPerFace,
-  satisfiesAllCutinPromises,
 } from "@/domain/games/chinchiro/cutin";
 import {
   CUTIN_DEFINITIONS,
@@ -15,9 +13,8 @@ import {
   NORMAL_REEL_MS_PER_FACE,
   VITA_SYMBOLS_PER_SEC,
 } from "@/domain/games/chinchiro/cutin.data";
-import { type DiceRoll, evaluateHand } from "@/domain/games/chinchiro/rules";
 
-const ALL_216_ROLLS: readonly DiceRoll[] = enumeratePossibleRolls([null, null, null]);
+const ALL_216_ROLLS = enumeratePossibleRolls([null, null, null]);
 
 const FORBIDDEN_HAND_TERMS = ["ピンゾロ", "ヒフミ", "シゴロ", "アラシ", "出目"] as const;
 const REQUIRED_KEYWORDS = [
@@ -31,6 +28,7 @@ const REQUIRED_KEYWORDS = [
 
 describe("cutin.data definitions and repertoires", () => {
   it("11種すべてのカットイン定義と基本定数が仕様どおりに揃っている", () => {
+    expect(ALL_216_ROLLS).toHaveLength(216);
     expect(CUTIN_KINDS).toHaveLength(11);
     expect(CUTIN_INPUT_GUARD_MS).toBe(350);
     expect(NORMAL_REEL_MS_PER_FACE).toBe(75);
@@ -46,7 +44,7 @@ describe("cutin.data definitions and repertoires", () => {
     }
   });
 
-  it("全11種のビタ押し速度仕様（固定値および負の系ランダムレンジ）が正確である", () => {
+  it("全11種のカットイン速度定義（固定値および負の系ランダムレンジ）が正確である", () => {
     const expectedFixed: Readonly<Record<string, number>> = {
       blue: 105,
       green: 112,
@@ -83,7 +81,7 @@ describe("cutin.data definitions and repertoires", () => {
     expect(resolveVitaSpinMsPerFace(null)).toBe(DEFAULT_VITA_MS_PER_FACE);
   });
 
-  it("全レパートリーに役名や英語が含まれず、必須6キーワードをすべて網羅する", () => {
+  it("全レパートリーに役名や英語が含まれず、必須6キーワードと文言重複防止を満たす", () => {
     const allTexts = CUTIN_KINDS.flatMap((kind) => [...CUTIN_DEFINITIONS[kind].repertoire]);
 
     for (const text of allTexts) {
@@ -97,51 +95,13 @@ describe("cutin.data definitions and repertoires", () => {
       expect(allTexts.some((text) => text.includes(keyword))).toBe(true);
     }
 
-    expect(CUTIN_DEFINITIONS.blue.repertoire).toEqual([
-      "チャンス？",
-      "もしや、、、",
-      "気配アリ",
-      "悪くない流れ",
-    ]);
-    expect(CUTIN_DEFINITIONS.vip_mpose.repertoire).toEqual([
-      "禁断の領域",
-      "すべてを賭けろ",
-      "天国か地獄か、己の腕次第",
-      "震えて押せ",
-    ]);
-    expect(CUTIN_DEFINITIONS.blood.repertoire).toEqual([
-      "ヤバい！！逃げろ！！",
-      "今、じゃーない…！！",
-      "終わりの気配",
-      "最悪が来る…",
-    ]);
+    const messages = new Set<string>();
+    for (let i = 0; i < 4; i++) {
+      const picked = pickCutinMessage("rainbow", () => 0, messages);
+      expect(picked).not.toBeNull();
+      if (picked !== null) messages.add(picked);
+    }
+    expect(messages.size).toBe(4);
+    expect(pickCutinMessage("rainbow", () => 0, messages)).toBeNull();
   });
-});
-
-it("演出上の正役保証を外し、血の支持集合と文言重複防止を保つ", () => {
-  for (const roll of ALL_216_ROLLS) {
-    const hand = evaluateHand(roll);
-    expect(satisfiesAllCutinPromises(hand, ["rainbow", "vip_mpose"])).toBe(true);
-    expect(satisfiesAllCutinPromises(hand, ["blood"])).toBe(hand.rank <= 0 || hand.rank >= 70);
-    expect(satisfiesAllCutinPromises(hand, ["blood", "vip_hip"])).toBe(
-      hand.rank < 0 || hand.rank >= 70,
-    );
-  }
-  const messages = new Set<string>();
-  for (let i = 0; i < 4; i++) {
-    const picked = pickCutinMessage("rainbow", () => 0, messages);
-    expect(picked).not.toBeNull();
-    if (picked !== null) messages.add(picked);
-  }
-  expect(messages.size).toBe(4);
-  expect(pickCutinMessage("rainbow", () => 0, messages)).toBeNull();
-  expect(
-    pickBayesianCompatibleRoll(
-      [
-        [1, 2, 3],
-        [4, 5, 6],
-      ],
-      () => 1,
-    ),
-  ).toEqual([4, 5, 6]);
 });

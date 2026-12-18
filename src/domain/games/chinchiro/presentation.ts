@@ -1,9 +1,5 @@
 import type { CutinTrigger } from "@/domain/games/chinchiro/cutin";
-import {
-  CUTIN_DEFINITIONS,
-  type CutinKind,
-  DEFAULT_VITA_MS_PER_FACE,
-} from "@/domain/games/chinchiro/cutin.data";
+import { CUTIN_DEFINITIONS, type CutinKind } from "@/domain/games/chinchiro/cutin.data";
 import { DEFAULT_SINGLE_BAND_PLACEMENT } from "@/domain/games/chinchiro/cutinStack";
 import {
   FREEZE_RESPIN_MS_PER_FACE,
@@ -12,10 +8,16 @@ import {
 } from "@/domain/games/chinchiro/freeze.data";
 import { detectReach, type ReachType } from "@/domain/games/chinchiro/probability";
 import type { ChinchiroHand, DiceRoll, DieValue } from "@/domain/games/chinchiro/rules";
+import {
+  getVitaTriggerRate,
+  nextDieFace,
+  prevDieFace,
+  resolveVitaMsPerFace,
+} from "@/domain/games/chinchiro/vita";
+import type { VitaRuleMode } from "@/domain/games/chinchiro/vita.data";
 
 export type ReelIndex = 0 | 1 | 2;
 export type ReelRespinReason = "reversal" | "upgrade" | "freeze_override";
-export type VitaRuleMode = "hit" | "avoid";
 
 export type PresentationCue =
   | {
@@ -66,14 +68,17 @@ function resolveReachVitaCue(
   first: DieValue,
   second: DieValue,
   reach: Exclude<ReachType, "NONE">,
+  hand: ChinchiroHand,
 ): Extract<PresentationCue, { readonly type: "VITA_CHANCE" }> {
+  const msPerFace = resolveVitaMsPerFace(hand);
   if (reach === "HIFUMI") {
+    const danger = (6 - first - second) as DieValue;
     return {
       type: "VITA_CHANCE",
       reach,
-      msPerFace: DEFAULT_VITA_MS_PER_FACE,
+      msPerFace,
       mode: "avoid",
-      targetFaces: [(6 - first - second) as DieValue],
+      targetFaces: [prevDieFace(danger), danger, nextDieFace(danger)],
       cutinKind: null,
     };
   }
@@ -81,7 +86,7 @@ function resolveReachVitaCue(
     return {
       type: "VITA_CHANCE",
       reach,
-      msPerFace: DEFAULT_VITA_MS_PER_FACE,
+      msPerFace,
       mode: "hit",
       targetFaces: [1],
       cutinKind: null,
@@ -91,18 +96,19 @@ function resolveReachVitaCue(
     return {
       type: "VITA_CHANCE",
       reach,
-      msPerFace: DEFAULT_VITA_MS_PER_FACE,
+      msPerFace,
       mode: "hit",
       targetFaces: [first],
       cutinKind: null,
     };
   }
+  const target = (15 - first - second) as DieValue;
   return {
     type: "VITA_CHANCE",
     reach,
-    msPerFace: DEFAULT_VITA_MS_PER_FACE,
+    msPerFace,
     mode: "hit",
-    targetFaces: [(15 - first - second) as DieValue],
+    targetFaces: [prevDieFace(target), target, nextDieFace(target)],
     cutinKind: null,
   };
 }
@@ -110,13 +116,14 @@ function resolveReachVitaCue(
 function appendReachCues(
   cues: PresentationCue[],
   dice: DiceRoll,
+  hand: ChinchiroHand,
   reach: Exclude<ReachType, "NONE">,
   triggerVita: boolean,
 ): void {
   cues.push({ type: "REACH_ALERT", reach });
 
   if (triggerVita) {
-    cues.push(resolveReachVitaCue(dice[0], dice[1], reach));
+    cues.push(resolveReachVitaCue(dice[0], dice[1], reach, hand));
     return;
   }
   if (reach === "PINZORO" || reach === "ARASHI") {
@@ -155,8 +162,9 @@ export function buildPresentationPlan(
 ): PresentationCue[] {
   const cues: PresentationCue[] = [];
   const reach = detectReach(dice[0], dice[1]);
+  const isFreeze = options.triggerFreeze && (hand.kind === "PINZORO" || hand.kind === "ARASHI");
 
-  if (options.triggerFreeze && hand.kind === "PINZORO") {
+  if (isFreeze) {
     cues.push({
       type: "FREEZE",
       pattern: "signature_kiss",
@@ -170,8 +178,8 @@ export function buildPresentationPlan(
   cues.push({ type: "REEL_STOP", reelIndex: 0, value: dice[0], stopOrderIndex: 0 });
   cues.push({ type: "REEL_STOP", reelIndex: 1, value: dice[1], stopOrderIndex: 1 });
 
-  if (reach !== "NONE") {
-    appendReachCues(cues, dice, reach, options.triggerVita);
+  if (reach !== "NONE" && !isFreeze) {
+    appendReachCues(cues, dice, hand, reach, options.triggerVita && getVitaTriggerRate(hand) > 0);
   }
 
   cues.push({ type: "REEL_STOP", reelIndex: 2, value: dice[2], stopOrderIndex: 2 });
