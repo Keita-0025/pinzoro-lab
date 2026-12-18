@@ -442,6 +442,8 @@ function handleReelRespin(
   event: Extract<SlotSpinEvent, { readonly type: "REEL_RESPIN" }>,
 ): SlotSpinTransitionResult {
   if (state.phase !== "spinning") return noOp(state);
+  const freezeActive = state.freeze.triggered && state.freeze.trigger !== null;
+  if (event.reason === "freeze_override" && !freezeActive) return noOp(state);
   const internalDice = resolveInternalDice(state);
   const plan = resolveRespinPlan({
     plannedSequence: internalDice,

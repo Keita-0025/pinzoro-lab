@@ -139,6 +139,26 @@ describe("slotSession fair draw, no-reroll invariants, and layer separation", ()
     const originalInternal = afterFirst.state.internalDice;
     const cutinCountBefore = afterFirst.state.cues.filter((c) => c.type === "CUT_IN").length;
 
+    const mismatchedTargetDice: DiceRoll = [
+      originalInternal?.[0] === 1 ? 2 : 1,
+      originalInternal?.[1] ?? 1,
+      originalInternal?.[2] ?? 1,
+    ];
+    const rejectedMismatch = transitionSlotSpin(
+      afterFirst.state,
+      {
+        type: "REEL_RESPIN",
+        reelIndices: [0, 1],
+        reason: "upgrade",
+        mode: "preserve_stopped",
+        targetDice: mismatchedTargetDice,
+      },
+      config,
+      rng,
+    );
+    expect(rejectedMismatch.state).toBe(afterFirst.state);
+    expect(rejectedMismatch.emittedCues).toEqual([]);
+
     const preserveRespin = transitionSlotSpin(
       afterFirst.state,
       { type: "REEL_RESPIN", reelIndices: [0, 1], reason: "upgrade", mode: "preserve_stopped" },
