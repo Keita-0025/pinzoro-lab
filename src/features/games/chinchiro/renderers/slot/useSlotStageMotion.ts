@@ -206,6 +206,15 @@ export function useSlotStageMotion(sync: SlotStageSyncInput) {
         if (!motionShared || !lockShared || !bounceShared) continue;
         const staggeredFace = INITIAL_SPIN_FACES[idx];
         scheduleOnUI(() => {
+          if (!useStaggeredStart && lockShared.value === 0) {
+            motionShared.value = rebaseReelMotion(
+              motionShared.value,
+              clockMsShared.value,
+              msPerFace,
+            );
+            bounceShared.value = 0;
+            return;
+          }
           const baseFace = useStaggeredStart ? staggeredFace : resolveSafeDieFace(lockShared.value);
           motionShared.value = createReelMotion(baseFace, clockMsShared.value, msPerFace);
           lockShared.value = 0;

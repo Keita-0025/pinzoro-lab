@@ -265,24 +265,84 @@ describe("freeze integration, cutin suppression, vita exemption, and Monte Carlo
       expect(state.cues.filter((c) => c.type === "CUT_IN")).toHaveLength(0);
       expect(state.vita.active).toBe(false);
       expect(state.cues.filter((c) => c.type === "VITA_CHANCE")).toHaveLength(0);
-      expect(state.cues.filter((c) => c.type === "FREEZE")).toHaveLength(1);
+      const freezeCues = state.cues.filter((c) => c.type === "FREEZE");
+      expect(freezeCues).toHaveLength(1);
+      expect(freezeCues[0]?.targetDice).toEqual(state.finalDice);
     }
   });
 
-  it("REEL_RESPINのfreeze_overrideは内部出目を書き換えられず一致するゾロ目のみ再回転できる", () => {
+  it("REEL_RESPINのfreeze_overrideは未発動時と別出目指定を拒否し、発動済みの一致ゾロ目のみ再回転できる", () => {
     const config: SlotSpinConfig = { allowVita: true };
-    const mismatchedState: SlotSpinState = {
-      ...createInitialSlotSpinState(),
-      phase: "spinning",
-      internalDice: [3, 4, 2],
-      internalHand: evaluateHand([3, 4, 2]),
-      plannedSequence: [3, 4, 2],
-      stoppedReels: [3, null, null],
-      stopOrder: [0],
+    const seq = [0.2, 0.2, 0.2, 0.99, 0.8, 0.8, 0.2];
+    let idx = 0;
+    const started = transitionSlotSpin(
+      createInitialSlotSpinState(),
+      { type: "SPIN_START" },
+      config,
+      () => seq[idx++] ?? 0.1,
+    );
+    const untriggeredTripleState = transitionSlotSpin(
+      started.state,
+      { type: "REEL_STOP", reelIndex: 0 },
+      config,
+    ).state;
+    expect(untriggeredTripleState.internalDice).toEqual([2, 2, 2]);
+    expect(untriggeredTripleState.freeze.triggered).toBe(false);
+
+    const rejectedUntriggered = transitionSlotSpin(
+      untriggeredTripleState,
+      {
+        type: "REEL_RESPIN",
+        reelIndices: [0, 1, 2],
+        reason: "freeze_override",
+        mode: "override_stopped",
+        targetDice: [2, 2, 2],
+      },
+      config,
+    );
+    expect(rejectedUntriggered.state).toBe(untriggeredTripleState);
+    expect(rejectedUntriggered.state.freeze.triggered).toBe(false);
+    expect(rejectedUntriggered.emittedCues).toEqual([]);
+
+    const afterSecond = transitionSlotSpin(
+      rejectedUntriggered.state,
+      { type: "REEL_STOP", reelIndex: 1 },
+      config,
+    );
+    expect(afterSecond.state.freeze.triggered).toBe(false);
+    expect(afterSecond.emittedCues.some((c) => c.type === "FREEZE")).toBe(false);
+    expect(afterSecond.emittedCues.some((c) => c.type === "CUT_IN")).toBe(true);
+    expect(afterSecond.emittedCues.some((c) => c.type === "VITA_CHANCE")).toBe(true);
+    expect(afterSecond.state.vita.active).toBe(true);
+
+    const afterThirdMiss = transitionSlotSpin(
+      afterSecond.state,
+      { type: "REEL_STOP", reelIndex: 2, observedFace: 4 },
+      config,
+    );
+    expect(afterThirdMiss.state.phase).toBe("completed");
+    expect(afterThirdMiss.state.freeze.triggered).toBe(false);
+    expect(afterThirdMiss.state.vita.missed).toBe(true);
+    expect(afterThirdMiss.emittedCues.some((c) => c.type === "VITA_MISS")).toBe(true);
+    expect(afterThirdMiss.state.finalDice).toEqual([2, 2, 1]);
+
+    const triggeredTripleState: SlotSpinState = {
+      ...untriggeredTripleState,
+      freeze: {
+        triggered: true,
+        trigger: {
+          pattern: "signature_kiss",
+          timing: "first_stop",
+          targetDieValue: 2,
+          targetDice: [2, 2, 2],
+          silentDelayMs: 0,
+          respinMsPerFace: FREEZE_RESPIN_MS_PER_FACE,
+        },
+      },
     };
 
     const rejectedChange = transitionSlotSpin(
-      mismatchedState,
+      triggeredTripleState,
       {
         type: "REEL_RESPIN",
         reelIndices: [0, 1, 2],
@@ -292,20 +352,11 @@ describe("freeze integration, cutin suppression, vita exemption, and Monte Carlo
       },
       config,
     );
-    expect(rejectedChange.state).toBe(mismatchedState);
+    expect(rejectedChange.state).toBe(triggeredTripleState);
     expect(rejectedChange.emittedCues).toEqual([]);
 
-    const tripleState: SlotSpinState = {
-      ...createInitialSlotSpinState(),
-      phase: "spinning",
-      internalDice: [2, 2, 2],
-      internalHand: evaluateHand([2, 2, 2]),
-      plannedSequence: [2, 2, 2],
-      stoppedReels: [2, null, null],
-      stopOrder: [0],
-    };
     const respin = transitionSlotSpin(
-      tripleState,
+      triggeredTripleState,
       {
         type: "REEL_RESPIN",
         reelIndices: [0, 1, 2],
@@ -345,6 +396,9 @@ function recordFreezeSpin(stats: FreezeMonteCarloStats, state: SlotSpinState): v
 
   const freezeCues = state.cues.filter((c) => c.type === "FREEZE");
   if (freezeCues.length > 1) stats.duplicateFreezes += 1;
+  for (const freezeCue of freezeCues) {
+    expect(freezeCue.targetDice).toEqual(state.finalDice);
+  }
   const cue = freezeCues[0];
   if (cue?.type !== "FREEZE") return;
 
