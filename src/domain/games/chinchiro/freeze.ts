@@ -1,11 +1,4 @@
-import {
-  type CutinObservation,
-  enumeratePossibleRolls,
-  pickBayesianCompatibleRoll,
-  type StoppedReels,
-  satisfiesAllCutinPromises,
-} from "@/domain/games/chinchiro/cutin";
-import type { CutinKind } from "@/domain/games/chinchiro/cutin.data";
+import type { StoppedReels } from "@/domain/games/chinchiro/cutin";
 import {
   FREEZE_AUTO_STOP_INTERVAL_MS,
   FREEZE_AUTO_STOP_INTERVAL_REDUCED_MS,
@@ -32,7 +25,7 @@ import type {
   ReelRespinReason,
 } from "@/domain/games/chinchiro/presentation";
 import { detectReach, type ReachType, type Rng } from "@/domain/games/chinchiro/probability";
-import { type DiceRoll, type DieValue, evaluateHand } from "@/domain/games/chinchiro/rules";
+import type { DiceRoll, DieValue } from "@/domain/games/chinchiro/rules";
 
 export interface FreezeTrigger {
   readonly pattern: FreezePattern;
@@ -51,16 +44,13 @@ export interface FreezeAutoStopSchedule {
 }
 
 export interface RespinPlanInput {
-  readonly observations?: readonly CutinObservation[];
   readonly plannedSequence: DiceRoll;
   readonly stoppedReels: StoppedReels;
   readonly stopOrder: readonly ReelIndex[];
-  readonly activeCutins: readonly CutinKind[];
   readonly reelIndices: readonly ReelIndex[];
   readonly reason: ReelRespinReason;
   readonly mode: "preserve_stopped" | "override_stopped";
   readonly targetDice?: DiceRoll;
-  readonly rng: Rng;
 }
 
 export interface RespinPlanResult {
@@ -73,13 +63,14 @@ export interface RespinPlanResult {
 }
 
 const SHATTER_PRE_FINISH_STOP_OFFSET_MS = 180;
-const ALL_REEL_INDICES: readonly ReelIndex[] = [0, 1, 2];
+
+function isSameDiceRoll(a: DiceRoll, b: DiceRoll): boolean {
+  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+}
 
 export function resolveFreezeTargetDieValue(dice: DiceRoll): FreezeTargetDieValue | null {
   if (dice[0] !== dice[1] || dice[1] !== dice[2]) return null;
-  const value = dice[0];
-  if (value === 1 || value === 4 || value === 5 || value === 6) return value;
-  return null;
+  return dice[0];
 }
 
 export function isFreezeTargetRoll(dice: DiceRoll): boolean {
@@ -102,6 +93,16 @@ export function getFreezeConditionalRate(dice: DiceRoll, timing: FreezeTiming): 
   return (total * w2) / (1 - total * (w0 + w1));
 }
 
+export function rollFreezeTiming(rng: Rng = Math.random): FreezeTiming {
+  const raw = rng();
+  const draw = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0;
+  if (draw < FREEZE_TIMING_WEIGHTS.spin_start) return "spin_start";
+  if (draw < FREEZE_TIMING_WEIGHTS.spin_start + FREEZE_TIMING_WEIGHTS.first_stop) {
+    return "first_stop";
+  }
+  return "second_stop";
+}
+
 export function rollFreezePattern(rng: Rng = Math.random): FreezePattern {
   const rawIdx = Math.floor(rng() * FREEZE_PATTERNS.length);
   const clampedIdx = Math.min(FREEZE_PATTERNS.length - 1, Math.max(0, rawIdx));
@@ -115,19 +116,16 @@ export function rollFreezeSilentDelayMs(rng: Rng = Math.random): number {
   return FREEZE_SILENT_DELAY_MIN_MS + offset;
 }
 
-export function rollFreezeForTiming(
-  timing: FreezeTiming,
-  plannedDice: DiceRoll,
-  alreadyTriggered: boolean,
+export function rollPlannedFreeze(
+  internalDice: DiceRoll,
   rng: Rng = Math.random,
 ): FreezeTrigger | null {
-  if (alreadyTriggered) return null;
-  const targetDieValue = resolveFreezeTargetDieValue(plannedDice);
+  const targetDieValue = resolveFreezeTargetDieValue(internalDice);
   if (targetDieValue === null) return null;
-  if (rng() >= getFreezeConditionalRate(plannedDice, timing)) return null;
+  if (rng() >= FREEZE_TOTAL_PROBABILITY_BY_DIE[targetDieValue]) return null;
   return {
     pattern: rollFreezePattern(rng),
-    timing,
+    timing: rollFreezeTiming(rng),
     targetDice: [targetDieValue, targetDieValue, targetDieValue],
     targetDieValue,
     silentDelayMs: rollFreezeSilentDelayMs(rng),
@@ -205,47 +203,6 @@ export function createFreezeTriggerCues(
   ];
 }
 
-function alignRollToStopOrder(roll: DiceRoll, stopOrder: readonly ReelIndex[]): DiceRoll {
-  const ordered: DieValue[] = [
-    ...stopOrder.map((idx) => roll[idx]),
-    ...ALL_REEL_INDICES.filter((idx) => !stopOrder.includes(idx)).map((idx) => roll[idx]),
-  ];
-  return [ordered[0] ?? roll[0], ordered[1] ?? roll[1], ordered[2] ?? roll[2]];
-}
-
-export function rollFreezeSafeRerollDice(
-  stoppedReels: StoppedReels,
-  stopOrder: readonly ReelIndex[],
-  activeCutins: readonly CutinKind[],
-  excludeFreezeTargets: boolean,
-  rng: Rng = Math.random,
-  observations?: readonly CutinObservation[],
-): DiceRoll | null {
-  const rolls = enumeratePossibleRolls(stoppedReels);
-  const compatible = observations?.length
-    ? rolls
-    : rolls.filter((roll) => satisfiesAllCutinPromises(evaluateHand(roll), activeCutins));
-  if (compatible.length === 0) return null;
-  const nonFreeze = excludeFreezeTargets
-    ? compatible.filter((roll) => !isFreezeTargetRoll(roll))
-    : compatible;
-  const pool = nonFreeze.length > 0 ? nonFreeze : compatible;
-  const picked = pickBayesianCompatibleRoll(pool, rng, observations);
-  return picked ? alignRollToStopOrder(picked, stopOrder) : null;
-}
-
-function resolveFreezeOverrideDice(
-  plannedSequence: DiceRoll,
-  nextStoppedReels: StoppedReels,
-  activeCutins: readonly CutinKind[],
-  targetDice: DiceRoll | undefined,
-): DiceRoll | null {
-  const candidate = targetDice ?? (isFreezeTargetRoll(plannedSequence) ? plannedSequence : null);
-  if (candidate === null || !isFreezeTargetRoll(candidate)) return null;
-  if (!nextStoppedReels.every((val, idx) => val === null || val === candidate[idx])) return null;
-  return satisfiesAllCutinPromises(evaluateHand(candidate), activeCutins) ? candidate : null;
-}
-
 function unlockReelsForRespin(
   stoppedReels: StoppedReels,
   stopOrder: readonly ReelIndex[],
@@ -267,9 +224,13 @@ function unlockReelsForRespin(
 }
 
 export function resolveRespinPlan(input: RespinPlanInput): RespinPlanResult | null {
-  const { plannedSequence, stoppedReels, stopOrder, activeCutins, reelIndices, reason, mode } =
-    input;
+  const { plannedSequence, stoppedReels, stopOrder, reelIndices, reason, mode, targetDice } = input;
   if (reelIndices.length === 0) return null;
+  if (targetDice !== undefined && !isSameDiceRoll(targetDice, plannedSequence)) return null;
+
+  const isFreezeOverride = reason === "freeze_override" && mode === "override_stopped";
+  if (isFreezeOverride && !isFreezeTargetRoll(plannedSequence)) return null;
+
   const uniqueIndices = Array.from(new Set(reelIndices));
   const effectiveIndices =
     mode === "override_stopped"
@@ -283,18 +244,9 @@ export function resolveRespinPlan(input: RespinPlanInput): RespinPlanResult | nu
     effectiveIndices,
     mode,
   );
-  const isFreezeOverride = reason === "freeze_override" && mode === "override_stopped";
-  const nextPlanned = isFreezeOverride
-    ? resolveFreezeOverrideDice(plannedSequence, nextStoppedReels, activeCutins, input.targetDice)
-    : rollFreezeSafeRerollDice(
-        nextStoppedReels,
-        nextStopOrder,
-        activeCutins,
-        false,
-        input.rng,
-        input.observations,
-      );
-  if (nextPlanned === null) return null;
+  if (!nextStoppedReels.every((val, idx) => val === null || val === plannedSequence[idx])) {
+    return null;
+  }
 
   const fixed = nextStopOrder
     .map((idx) => nextStoppedReels[idx])
@@ -306,14 +258,21 @@ export function resolveRespinPlan(input: RespinPlanInput): RespinPlanResult | nu
         type: "REEL_RESPIN",
         reelIndices: effectiveIndices,
         reason,
-        nextPlannedDice: nextPlanned,
+        nextPlannedDice: plannedSequence,
         msPerFace: FREEZE_RESPIN_MS_PER_FACE,
       }
     : {
         type: "REEL_RESPIN",
         reelIndices: effectiveIndices,
         reason,
-        nextPlannedDice: nextPlanned,
+        nextPlannedDice: plannedSequence,
       };
-  return { nextPlanned, nextStoppedReels, nextStopOrder, reach, cue, isFreezeOverride };
+  return {
+    nextPlanned: plannedSequence,
+    nextStoppedReels,
+    nextStopOrder,
+    reach,
+    cue,
+    isFreezeOverride,
+  };
 }
