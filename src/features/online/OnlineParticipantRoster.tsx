@@ -1,10 +1,13 @@
 import { StyleSheet, Text, View } from "react-native";
 import { ChipStackView } from "@/components/ChipStackView";
+import { PlayerRoleBadge } from "@/components/PlayerColorBadge";
 import {
   type ParticipantTableStatus,
   type RoundLineup,
   resolveParticipantTableStatus,
 } from "@/domain/session/participation";
+import { resolveParticipantColor } from "@/domain/session/playerColors";
+import { PARENT_GOLD_DECORATION } from "@/domain/session/playerColors.data";
 import type { ParticipantRecord } from "@/infrastructure/db/mappers";
 
 interface OnlineParticipantRosterProps {
@@ -42,7 +45,7 @@ export function OnlineParticipantRoster({
   return (
     <View style={styles.roster}>
       <Text style={styles.rosterTitle}>参加メンバー（{participants.length}名）</Text>
-      {participants.map((participant) => {
+      {participants.map((participant, index) => {
         const isTurn = participant.id === activePlayerId;
         const isParent = participant.id === parentId;
         const status = resolveParticipantTableStatus({
@@ -53,26 +56,51 @@ export function OnlineParticipantRoster({
           betMode: "fixed",
           baseBet,
         });
-        return (
+        const playerColor = resolveParticipantColor(participant, index);
+        const showParentDecoration = isParent && status !== "spectating";
+        const cardView = (
           <View
-            key={participant.id}
             style={[
               styles.memberCard,
-              isTurn && styles.memberCardActive,
+              {
+                backgroundColor: playerColor.solid,
+                borderWidth: 1.5,
+                borderColor: showParentDecoration
+                  ? PARENT_GOLD_DECORATION.grooveBg
+                  : playerColor.border,
+              },
+              showParentDecoration && styles.memberCardParentInner,
               status === "spectating" && styles.memberCardSpectating,
             ]}
           >
             <View style={styles.memberHeader}>
-              <Text style={styles.memberName}>{participant.displayName}</Text>
+              <Text numberOfLines={1} style={[styles.memberName, { color: playerColor.onSolid }]}>
+                {participant.displayName}
+              </Text>
               <View style={styles.badges}>
                 <StatusBadge status={status} />
-                {isParent && status !== "spectating" && <Text style={styles.parentBadge}>親</Text>}
+                {showParentDecoration && (
+                  <PlayerRoleBadge color={playerColor} playerRole="parent" />
+                )}
                 {isTurn && <Text style={styles.turnBadge}>手番</Text>}
               </View>
             </View>
-            <ChipStackView amount={participant.currentChips} compact />
+            <View style={styles.chipTray}>
+              <ChipStackView amount={participant.currentChips} compact />
+            </View>
           </View>
         );
+        if (showParentDecoration) {
+          return (
+            <View
+              key={participant.id}
+              style={[styles.memberCardParentOuter, styles.memberCardParentGlow]}
+            >
+              {cardView}
+            </View>
+          );
+        }
+        return <View key={participant.id}>{cardView}</View>;
       })}
     </View>
   );
@@ -88,18 +116,27 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   memberCard: {
-    backgroundColor: "#1E1E2E",
     borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "#2E2E42",
-    padding: 12,
+    padding: 10,
     gap: 8,
   },
-  memberCardActive: {
-    borderColor: "#D4AF37",
+  memberCardParentOuter: {
+    backgroundColor: PARENT_GOLD_DECORATION.outerBorder,
+    borderRadius: 16,
+    padding: 2.5,
+  },
+  memberCardParentInner: {
+    borderRadius: 13,
+  },
+  memberCardParentGlow: {
+    shadowColor: PARENT_GOLD_DECORATION.glowColor,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.45,
+    shadowRadius: 8,
+    elevation: 4,
   },
   memberCardSpectating: {
-    opacity: 0.72,
+    opacity: 0.62,
   },
   memberHeader: {
     flexDirection: "row",
@@ -108,60 +145,63 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   memberName: {
-    color: "#F9FAFB",
     fontSize: 15,
-    fontWeight: "700",
+    fontWeight: "800",
     flexShrink: 1,
   },
   badges: {
     flexDirection: "row",
     flexWrap: "wrap",
     justifyContent: "flex-end",
+    alignItems: "center",
     gap: 6,
   },
-  parentBadge: {
-    backgroundColor: "#7C3AED",
-    color: "#F9FAFB",
-    fontSize: 11,
-    fontWeight: "800",
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
+  chipTray: {
+    backgroundColor: "rgba(13, 7, 10, 0.88)",
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
   },
   turnBadge: {
-    backgroundColor: "#D4AF37",
-    color: "#111827",
+    backgroundColor: "rgba(17, 24, 39, 0.9)",
+    color: "#F6D395",
+    borderWidth: 1,
+    borderColor: "rgba(246, 211, 149, 0.65)",
     fontSize: 11,
     fontWeight: "800",
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
+    overflow: "hidden",
   },
   spectatingBadge: {
-    backgroundColor: "#374151",
-    color: "#D1D5DB",
+    backgroundColor: "rgba(17, 24, 39, 0.86)",
+    color: "#E5E7EB",
     fontSize: 11,
     fontWeight: "800",
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
+    overflow: "hidden",
   },
   pendingReturnBadge: {
-    backgroundColor: "#065F46",
+    backgroundColor: "rgba(6, 78, 59, 0.92)",
     color: "#A7F3D0",
     fontSize: 11,
     fontWeight: "800",
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
+    overflow: "hidden",
   },
   shortageBadge: {
-    backgroundColor: "#7F1D1D",
+    backgroundColor: "rgba(127, 29, 29, 0.92)",
     color: "#FECACA",
     fontSize: 11,
     fontWeight: "800",
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
+    overflow: "hidden",
   },
 });
