@@ -160,6 +160,7 @@ const RoomEventSchema = z.discriminatedUnion("type", [
     type: z.literal("TURN_BANNER_ACK"),
     turnKey: z.string().min(1).max(160),
     participantId: z.string().uuid(),
+    isReply: z.boolean().optional(),
   }),
 ]);
 

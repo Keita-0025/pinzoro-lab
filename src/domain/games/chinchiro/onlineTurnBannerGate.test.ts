@@ -4,6 +4,7 @@ import {
   formatOnlineTurnBannerWaitingText,
   recordOnlineTurnBannerAck,
   resolveOnlineTurnBannerGateStatus,
+  shouldReplyToOnlineTurnBannerAck,
   syncOnlineTurnBannerGate,
 } from "@/domain/games/chinchiro/onlineTurnBannerGate";
 
@@ -129,7 +130,7 @@ describe("onlineTurnBannerGate", () => {
     ).toBe(1);
   });
 
-  it("未参加IDや別turnKeyのACKは無視され状態参照が変わらない", () => {
+  it("現在ターンの未参加IDは無視され、次ターン先行到着ACKは保持してsync時に合流する", () => {
     const synced = syncOnlineTurnBannerGate(createInitialOnlineTurnBannerGateState(), TURN_1);
 
     const unknownParticipant = recordOnlineTurnBannerAck(synced, {
@@ -139,12 +140,37 @@ describe("onlineTurnBannerGate", () => {
     });
     expect(unknownParticipant).toBe(synced);
 
-    const staleTurnAck = recordOnlineTurnBannerAck(synced, {
+    const earlyNextTurnAck = recordOnlineTurnBannerAck(synced, {
       turnKey: TURN_2,
       participantId: "p1",
       requiredParticipantIds: THREE_PLAYERS,
     });
-    expect(staleTurnAck).toBe(synced);
+    expect(earlyNextTurnAck.acknowledgedParticipantIds).toEqual([]);
+    expect(earlyNextTurnAck.pendingAcksByTurnKey[TURN_2]).toEqual(["p1"]);
+
+    const earlySpectatorAck = recordOnlineTurnBannerAck(earlyNextTurnAck, {
+      turnKey: TURN_2,
+      participantId: "spectator-99",
+      requiredParticipantIds: THREE_PLAYERS,
+    });
+    const mergedOnTurn2 = syncOnlineTurnBannerGate(earlySpectatorAck, TURN_2, THREE_PLAYERS);
+    expect(mergedOnTurn2.turnKey).toBe(TURN_2);
+    expect(mergedOnTurn2.acknowledgedParticipantIds).toEqual(["p1"]);
+    expect(mergedOnTurn2.pendingAcksByTurnKey[TURN_2]).toBeUndefined();
+
+    const afterP2Tap = recordOnlineTurnBannerAck(mergedOnTurn2, {
+      turnKey: TURN_2,
+      participantId: "p2",
+      requiredParticipantIds: ["p1", "p2"],
+    });
+    expect(
+      resolveOnlineTurnBannerGateStatus(afterP2Tap, {
+        turnKey: TURN_2,
+        requiredParticipantIds: ["p1", "p2"],
+        selfParticipantId: "p2",
+        rollsUsed: 0,
+      }).isReady,
+    ).toBe(true);
   });
 
   it("turnKeyが変わると全ACKがリセットされ、同一turnKeyでは参照が保たれる", () => {
@@ -176,6 +202,7 @@ describe("onlineTurnBannerGate", () => {
     expect(nextTurn).toEqual({
       turnKey: TURN_2,
       acknowledgedParticipantIds: [],
+      pendingAcksByTurnKey: {},
     });
   });
 
@@ -279,5 +306,75 @@ describe("onlineTurnBannerGate", () => {
     expect(formatOnlineTurnBannerWaitingText({ acknowledgedCount: 2, requiredCount: 3 })).toBe(
       "他のメンバーの確認待ち（2/3）",
     );
+  });
+
+  it("shouldReplyToOnlineTurnBannerAck は自端末確認済みの同一ターンで他者の非応答ACKにのみ1回応答しループしない", () => {
+    expect(
+      shouldReplyToOnlineTurnBannerAck({
+        activeTurnKey: TURN_1,
+        eventTurnKey: TURN_1,
+        eventParticipantId: "p2",
+        eventIsReply: false,
+        selfParticipantId: "p1",
+        selfAcknowledged: true,
+        rollsUsed: 0,
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldReplyToOnlineTurnBannerAck({
+        activeTurnKey: TURN_1,
+        eventTurnKey: TURN_1,
+        eventParticipantId: "p2",
+        eventIsReply: true,
+        selfParticipantId: "p1",
+        selfAcknowledged: true,
+        rollsUsed: 0,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldReplyToOnlineTurnBannerAck({
+        activeTurnKey: TURN_1,
+        eventTurnKey: TURN_1,
+        eventParticipantId: "p1",
+        selfParticipantId: "p1",
+        selfAcknowledged: true,
+        rollsUsed: 0,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldReplyToOnlineTurnBannerAck({
+        activeTurnKey: TURN_1,
+        eventTurnKey: TURN_1,
+        eventParticipantId: "p2",
+        selfParticipantId: "p1",
+        selfAcknowledged: false,
+        rollsUsed: 0,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldReplyToOnlineTurnBannerAck({
+        activeTurnKey: TURN_1,
+        eventTurnKey: TURN_2,
+        eventParticipantId: "p2",
+        selfParticipantId: "p1",
+        selfAcknowledged: true,
+        rollsUsed: 0,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldReplyToOnlineTurnBannerAck({
+        activeTurnKey: TURN_1,
+        eventTurnKey: TURN_1,
+        eventParticipantId: "p2",
+        selfParticipantId: "p1",
+        selfAcknowledged: true,
+        rollsUsed: 1,
+      }),
+    ).toBe(false);
   });
 });

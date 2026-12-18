@@ -21,13 +21,31 @@ appId: com.ku74n1.pinzorolab
                 direction: DOWN
                 timeout: 15000
             - tapOn: "全員デフォルトBET.*で即開始"
+            - extendedWaitUntil:
+                visible:
+                  text: "NEXT PLAYER (親|子) .+。.*TAP TO (START|CONFIRM)"
+                  enabled: true
+                timeout: 15000
+            - tapOn:
+                text: "NEXT PLAYER (親|子) .+。.*TAP TO (START|CONFIRM)"
+                enabled: true
+                point: "50%,50%"
+                waitToSettleTimeoutMs: 500
+            - extendedWaitUntil:
+                notVisible: "NEXT PLAYER (親|子) .+。.*TAP TO (START|CONFIRM)"
+                timeout: 10000
             - scrollUntilVisible:
                 element: ".*親：.*"
                 direction: UP
                 timeout: 10000
-            - assertVisible: "スタートレバーを引く"
+            - extendedWaitUntil:
+                visible:
+                  text: "スタートレバーを引く"
+                  enabled: true
+                timeout: 10000
+            - evalScript: ${output.bet = false}
       - copyTextFrom:
-          text: "スタートレバーを引く|リール[1-3]を(ビタ押し)?停止|次の局へ（親交代）|カットイン演出: .+"
+          text: "スタートレバーを引く|リール[1-3]を(ビタ押し)?停止|次の局へ（親交代）|カットイン演出: .+|プレミアムフリーズ演出|NEXT PLAYER (親|子) .+。.*TAP TO (START|CONFIRM)"
           enabled: true
           index: 0
       - evalScript: ${output.observedAt = Date.now()}
@@ -35,10 +53,34 @@ appId: com.ku74n1.pinzorolab
       - evalScript: "${output.since = output.same ? output.since : output.observedAt}"
       - evalScript: ${output.action = maestro.copiedText}
       - evalScript: ${output.bet = output.action.startsWith("次の局へ")}
+      - evalScript: ${output.isTurnBanner = output.action.startsWith("NEXT PLAYER ")}
+      - evalScript: ${output.isFreeze = output.action === "プレミアムフリーズ演出"}
       - evalScript: ${output.cutin = output.action.startsWith("カットイン演出")}
       - runFlow:
           when:
-            true: ${!output.cutin && Date.now() < output.deadline}
+            true: ${output.isTurnBanner && Date.now() < output.deadline}
+          commands:
+            - evalScript: ${output.tapped = []}
+            - assertTrue: ${output.same < 4}
+            - tapOn:
+                text: "NEXT PLAYER (親|子) .+。.*TAP TO (START|CONFIRM)"
+                enabled: true
+                point: "50%,50%"
+                waitToSettleTimeoutMs: 500
+            - extendedWaitUntil:
+                notVisible: "NEXT PLAYER (親|子) .+。.*TAP TO (START|CONFIRM)"
+                timeout: 10000
+      - runFlow:
+          when:
+            true: ${output.isFreeze && Date.now() < output.deadline}
+          commands:
+            - evalScript: ${output.tapped = []}
+            - extendedWaitUntil:
+                notVisible: "プレミアムフリーズ演出"
+                timeout: 12000
+      - runFlow:
+          when:
+            true: ${!output.isTurnBanner && !output.isFreeze && !output.cutin && Date.now() < output.deadline}
           commands:
             - evalScript: ${output.tapped = []}
             - assertTrue: ${output.same < 3}

@@ -392,6 +392,19 @@ describe("DB boundary mappers", () => {
       participantId: UUID_2,
     });
 
+    const replyEvent = parseRoomEvent({
+      type: "TURN_BANNER_ACK",
+      turnKey: `1:PARENT_TURN:${UUID_1}`,
+      participantId: UUID_2,
+      isReply: true,
+    });
+    expect(replyEvent).toEqual({
+      type: "TURN_BANNER_ACK",
+      turnKey: `1:PARENT_TURN:${UUID_1}`,
+      participantId: UUID_2,
+      isReply: true,
+    });
+
     const maxLengthEvent = parseRoomEvent({
       type: "TURN_BANNER_ACK",
       turnKey: "a".repeat(160),
@@ -418,6 +431,14 @@ describe("DB boundary mappers", () => {
         type: "TURN_BANNER_ACK",
         turnKey: `1:PARENT_TURN:${UUID_1}`,
         participantId: "not-a-uuid",
+      }),
+    ).toThrow();
+    expect(() =>
+      parseRoomEvent({
+        type: "TURN_BANNER_ACK",
+        turnKey: `1:PARENT_TURN:${UUID_1}`,
+        participantId: UUID_2,
+        isReply: "yes",
       }),
     ).toThrow();
   });

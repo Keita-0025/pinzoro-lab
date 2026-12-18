@@ -16,7 +16,6 @@ export interface PlayerColorToken {
   readonly solid: string;
   readonly gem: PlayerGemPalette;
   readonly border: string;
-  readonly innerBorder: string;
   readonly onSolid: string;
   readonly onSolidMuted: string;
   readonly onSolidDim: string;
@@ -37,7 +36,6 @@ export const PLAYER_COLOR_PALETTE: readonly [PlayerColorToken, ...PlayerColorTok
       isLightSurface: false,
     },
     border: "rgba(255, 214, 218, 0.72)",
-    innerBorder: "rgba(255, 255, 255, 0.28)",
     onSolid: "#FFFFFF",
     onSolidMuted: "rgba(255, 255, 255, 0.94)",
     onSolidDim: "rgba(255, 255, 255, 0.52)",
@@ -56,7 +54,6 @@ export const PLAYER_COLOR_PALETTE: readonly [PlayerColorToken, ...PlayerColorTok
       isLightSurface: false,
     },
     border: "rgba(210, 228, 255, 0.72)",
-    innerBorder: "rgba(255, 255, 255, 0.28)",
     onSolid: "#FFFFFF",
     onSolidMuted: "rgba(255, 255, 255, 0.94)",
     onSolidDim: "rgba(255, 255, 255, 0.52)",
@@ -75,7 +72,6 @@ export const PLAYER_COLOR_PALETTE: readonly [PlayerColorToken, ...PlayerColorTok
       isLightSurface: true,
     },
     border: "rgba(29, 18, 6, 0.42)",
-    innerBorder: "rgba(255, 255, 255, 0.44)",
     onSolid: "#1D1206",
     onSolidMuted: "rgba(29, 18, 6, 0.88)",
     onSolidDim: "rgba(29, 18, 6, 0.48)",
@@ -94,7 +90,6 @@ export const PLAYER_COLOR_PALETTE: readonly [PlayerColorToken, ...PlayerColorTok
       isLightSurface: false,
     },
     border: "rgba(235, 214, 255, 0.72)",
-    innerBorder: "rgba(255, 255, 255, 0.28)",
     onSolid: "#FFFFFF",
     onSolidMuted: "rgba(255, 255, 255, 0.94)",
     onSolidDim: "rgba(255, 255, 255, 0.52)",
@@ -113,7 +108,6 @@ export const PLAYER_COLOR_PALETTE: readonly [PlayerColorToken, ...PlayerColorTok
       isLightSurface: false,
     },
     border: "rgba(196, 255, 226, 0.72)",
-    innerBorder: "rgba(255, 255, 255, 0.28)",
     onSolid: "#FFFFFF",
     onSolidMuted: "rgba(255, 255, 255, 0.94)",
     onSolidDim: "rgba(255, 255, 255, 0.52)",
@@ -132,7 +126,6 @@ export const PLAYER_COLOR_PALETTE: readonly [PlayerColorToken, ...PlayerColorTok
       isLightSurface: true,
     },
     border: "rgba(4, 28, 36, 0.42)",
-    innerBorder: "rgba(255, 255, 255, 0.40)",
     onSolid: "#041C24",
     onSolidMuted: "rgba(4, 28, 36, 0.90)",
     onSolidDim: "rgba(4, 28, 36, 0.48)",
@@ -151,7 +144,6 @@ export const PLAYER_COLOR_PALETTE: readonly [PlayerColorToken, ...PlayerColorTok
       isLightSurface: true,
     },
     border: "rgba(31, 14, 3, 0.42)",
-    innerBorder: "rgba(255, 255, 255, 0.40)",
     onSolid: "#1F0E03",
     onSolidMuted: "rgba(31, 14, 3, 0.90)",
     onSolidDim: "rgba(31, 14, 3, 0.48)",
@@ -170,7 +162,6 @@ export const PLAYER_COLOR_PALETTE: readonly [PlayerColorToken, ...PlayerColorTok
       isLightSurface: false,
     },
     border: "rgba(255, 212, 232, 0.72)",
-    innerBorder: "rgba(255, 255, 255, 0.28)",
     onSolid: "#FFFFFF",
     onSolidMuted: "rgba(255, 255, 255, 0.94)",
     onSolidDim: "rgba(255, 255, 255, 0.52)",
@@ -182,16 +173,11 @@ export const PLAYER_COLOR_PALETTE: readonly [PlayerColorToken, ...PlayerColorTok
 export const PARENT_GOLD_DECORATION = {
   roleLabel: "親",
   outerBorder: "#F6D395",
-  outerHighlight: "#FFF5CE",
-  innerBorder: "rgba(255, 240, 194, 0.88)",
   hairlineColor: "rgba(255, 240, 188, 0.88)",
   grooveBg: "#261405",
-  cornerAccent: "#FFF2C2",
   glowColor: "#F6D395",
-  frameGradientStops: ["#FFF4C6", "#F3C865", "#B87E1E", "#FFE79B", "#C88E28", "#FFF3BE"],
   barGradientStops: ["#8A5A10", "#FFF6CE", "#F3C865", "#C2841C", "#FFE99E", "#F3C865", "#8A5A10"],
   badgeGradientStops: ["#FFF6D1", "#F5CB67", "#C88B22", "#FFE9A3"],
   badgeBg: "#F3C865",
   badgeText: "#1D1206",
-  badgeBorder: "#FFF5D6",
 } as const;

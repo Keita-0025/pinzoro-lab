@@ -94,21 +94,29 @@ export function TurnChangeBannerOverlay({
   const scaleShared = useSharedValue(initiallyVisible ? 1 : 0.86);
   const flashOpacityShared = useSharedValue(0);
   const flashScaleXShared = useSharedValue(1);
-  const [bandSize, setBandSize] = useState<{ readonly width: number; readonly height: number }>({
+  const [bandSize, setBandSize] = useState<{
+    readonly key: string | null;
+    readonly width: number;
+    readonly height: number;
+  }>({
+    key: null,
     width: 0,
     height: 0,
   });
   const bannerKey = banner?.turnKey ?? null;
 
-  const handleBandLayout = useCallback((event: LayoutChangeEvent) => {
-    const nextWidth = Math.round(event.nativeEvent.layout.width);
-    const nextHeight = Math.round(event.nativeEvent.layout.height);
-    setBandSize((prev) =>
-      prev.width === nextWidth && prev.height === nextHeight
-        ? prev
-        : { width: nextWidth, height: nextHeight },
-    );
-  }, []);
+  const handleBandLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const nextWidth = Math.round(event.nativeEvent.layout.width);
+      const nextHeight = Math.round(event.nativeEvent.layout.height);
+      setBandSize((prev) =>
+        prev.key === bannerKey && prev.width === nextWidth && prev.height === nextHeight
+          ? prev
+          : { key: bannerKey, width: nextWidth, height: nextHeight },
+      );
+    },
+    [bannerKey],
+  );
 
   useLayoutEffect(() => {
     if (bannerKey === null) {
@@ -184,6 +192,8 @@ export function TurnChangeBannerOverlay({
   const isParent = banner.role === "parent";
   const resolvedGuide = guideText ?? "TAP TO START";
   const accessibilityLabel = formatTurnBannerAccessibilityLabel(banner, resolvedGuide);
+  const isCanvasMeasuredForBanner =
+    bandSize.key === bannerKey && bandSize.width > 0 && bandSize.height > 0;
 
   return (
     <View accessibilityViewIsModal style={StyleSheet.absoluteFill}>
@@ -198,13 +208,15 @@ export function TurnChangeBannerOverlay({
           onLayout={handleBandLayout}
           style={[styles.bandOuter, { backgroundColor: playerColor.gem.main }, animatedBandStyle]}
         >
-          <TurnBannerGemCanvas
-            bandHeight={bandSize.height}
-            gem={playerColor.gem}
-            isParent={isParent}
-            reducedMotion={reducedMotion}
-            width={bandSize.width}
-          />
+          {isCanvasMeasuredForBanner ? (
+            <TurnBannerGemCanvas
+              bandHeight={bandSize.height}
+              gem={playerColor.gem}
+              isParent={isParent}
+              reducedMotion={reducedMotion}
+              width={bandSize.width}
+            />
+          ) : null}
           <TurnBannerContent
             banner={banner}
             isDismissable={isDismissable}

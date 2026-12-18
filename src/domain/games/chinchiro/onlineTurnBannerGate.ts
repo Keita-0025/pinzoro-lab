@@ -1,6 +1,7 @@
 export interface OnlineTurnBannerGateState {
   readonly turnKey: string | null;
   readonly acknowledgedParticipantIds: readonly string[];
+  readonly pendingAcksByTurnKey: Readonly<Record<string, readonly string[]>>;
 }
 
 export interface OnlineTurnBannerGateStatus {
@@ -11,24 +12,66 @@ export interface OnlineTurnBannerGateStatus {
   readonly isReady: boolean;
 }
 
+const MAX_PENDING_TURN_KEYS = 4;
+const MAX_PENDING_PARTICIPANTS_PER_KEY = 16;
+
 export function createInitialOnlineTurnBannerGateState(): OnlineTurnBannerGateState {
   return {
     turnKey: null,
     acknowledgedParticipantIds: [],
+    pendingAcksByTurnKey: {},
   };
 }
 
 export function syncOnlineTurnBannerGate(
   state: OnlineTurnBannerGateState,
   turnKey: string | null,
+  requiredParticipantIds?: readonly string[],
 ): OnlineTurnBannerGateState {
   if (state.turnKey === turnKey) {
     return state;
   }
+  if (turnKey === null) {
+    return {
+      turnKey: null,
+      acknowledgedParticipantIds: [],
+      pendingAcksByTurnKey: state.pendingAcksByTurnKey,
+    };
+  }
+  const buffered = state.pendingAcksByTurnKey[turnKey];
+  if (!buffered) {
+    return {
+      turnKey,
+      acknowledgedParticipantIds: [],
+      pendingAcksByTurnKey: state.pendingAcksByTurnKey,
+    };
+  }
+  const { [turnKey]: _consumed, ...remainingPending } = state.pendingAcksByTurnKey;
+  const restored = requiredParticipantIds
+    ? buffered.filter((id) => requiredParticipantIds.includes(id))
+    : buffered;
   return {
     turnKey,
-    acknowledgedParticipantIds: [],
+    acknowledgedParticipantIds: Array.from(new Set(restored)),
+    pendingAcksByTurnKey: remainingPending,
   };
+}
+
+function bufferPendingTurnBannerAck(
+  pending: Readonly<Record<string, readonly string[]>>,
+  turnKey: string,
+  participantId: string,
+): Readonly<Record<string, readonly string[]>> {
+  const existing = pending[turnKey] ?? [];
+  if (existing.includes(participantId) || existing.length >= MAX_PENDING_PARTICIPANTS_PER_KEY) {
+    return pending;
+  }
+  const nextEntries = Object.entries(pending).filter(([key]) => key !== turnKey);
+  while (nextEntries.length >= MAX_PENDING_TURN_KEYS) {
+    nextEntries.shift();
+  }
+  nextEntries.push([turnKey, [...existing, participantId]]);
+  return Object.fromEntries(nextEntries);
 }
 
 export function recordOnlineTurnBannerAck(
@@ -40,7 +83,18 @@ export function recordOnlineTurnBannerAck(
   },
 ): OnlineTurnBannerGateState {
   if (state.turnKey !== input.turnKey) {
-    return state;
+    const nextPending = bufferPendingTurnBannerAck(
+      state.pendingAcksByTurnKey,
+      input.turnKey,
+      input.participantId,
+    );
+    if (nextPending === state.pendingAcksByTurnKey) {
+      return state;
+    }
+    return {
+      ...state,
+      pendingAcksByTurnKey: nextPending,
+    };
   }
   if (!input.requiredParticipantIds.includes(input.participantId)) {
     return state;
@@ -49,9 +103,30 @@ export function recordOnlineTurnBannerAck(
     return state;
   }
   return {
-    turnKey: state.turnKey,
+    ...state,
     acknowledgedParticipantIds: [...state.acknowledgedParticipantIds, input.participantId],
   };
+}
+
+export function shouldReplyToOnlineTurnBannerAck(input: {
+  readonly activeTurnKey: string | null;
+  readonly eventTurnKey: string;
+  readonly eventParticipantId: string;
+  readonly eventIsReply?: boolean;
+  readonly selfParticipantId: string | null | undefined;
+  readonly selfAcknowledged: boolean;
+  readonly rollsUsed: number;
+}): boolean {
+  if (input.eventIsReply === true || input.rollsUsed > 0) {
+    return false;
+  }
+  if (!input.selfParticipantId || !input.selfAcknowledged) {
+    return false;
+  }
+  if (input.activeTurnKey === null || input.activeTurnKey !== input.eventTurnKey) {
+    return false;
+  }
+  return input.eventParticipantId !== input.selfParticipantId;
 }
 
 export function resolveOnlineTurnBannerGateStatus(
