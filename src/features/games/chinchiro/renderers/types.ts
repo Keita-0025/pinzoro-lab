@@ -16,4 +16,7 @@ export interface ChinchiroRendererProps {
   readonly tableLabel?: string;
   readonly turnBanner?: TurnBannerDescriptor | null;
   readonly turnBannerGuideText?: string;
+  readonly turnBannerWaitingForOthers?: boolean;
+  readonly turnBannerWaitingGuideText?: string;
+  readonly onTurnBannerDismiss?: (turnKey: string) => void;
 }

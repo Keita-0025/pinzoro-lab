@@ -14,11 +14,13 @@ interface UseTurnChangeBannerParams {
   readonly descriptor: TurnBannerDescriptor | null | undefined;
   readonly isPresentationBusy: boolean;
   readonly onBannerShown: () => void;
+  readonly onBannerDismiss?: (turnKey: string) => void;
 }
 
 interface TurnChangeBannerController {
   readonly visibleDescriptor: TurnBannerDescriptor | null;
   readonly isDismissable: boolean;
+  readonly isDismissedForCurrentTurn: boolean;
   readonly isInputLocked: boolean;
   readonly handleTap: () => void;
 }
@@ -56,6 +58,7 @@ export function useTurnChangeBanner({
   descriptor,
   isPresentationBusy,
   onBannerShown,
+  onBannerDismiss,
 }: UseTurnChangeBannerParams): TurnChangeBannerController {
   const turnKey = descriptor?.turnKey;
   const playerId = descriptor?.playerId;
@@ -104,12 +107,16 @@ export function useTurnChangeBanner({
   const [guardReadyTick, setGuardReadyTick] = useState(0);
   const stateRef = useRef<TurnBannerState>(state);
   const onBannerShownRef = useRef<() => void>(onBannerShown);
+  const onBannerDismissRef = useRef<((dismissedTurnKey: string) => void) | undefined>(
+    onBannerDismiss,
+  );
   const isPresentationBusyRef = useRef<boolean>(isPresentationBusy);
 
   useLayoutEffect(() => {
     onBannerShownRef.current = onBannerShown;
+    onBannerDismissRef.current = onBannerDismiss;
     isPresentationBusyRef.current = isPresentationBusy;
-  }, [isPresentationBusy, onBannerShown]);
+  }, [isPresentationBusy, onBannerDismiss, onBannerShown]);
 
   const applyState = useCallback((next: TurnBannerState) => {
     const prev = stateRef.current;
@@ -142,6 +149,11 @@ export function useTurnChangeBanner({
     state.lastTurnKey === normalizedDescriptor.turnKey
       ? state.descriptor
       : null;
+  const isDismissedForCurrentTurn =
+    normalizedDescriptor !== null &&
+    !isPresentationBusy &&
+    state.phase === "dismissed" &&
+    state.lastTurnKey === normalizedDescriptor.turnKey;
   const isDismissable = visibleDescriptor !== null && canDismissTurnBanner(state, Date.now());
 
   useEffect(() => {
@@ -170,16 +182,21 @@ export function useTurnChangeBanner({
   }, [applyState, guardReadyTick, isDismissable, state, visibleDescriptor]);
 
   const handleTap = useCallback(() => {
-    const next = transitionTurnBanner(stateRef.current, {
+    const prev = stateRef.current;
+    const next = transitionTurnBanner(prev, {
       type: "TAP",
       nowMs: Date.now(),
     });
     applyState(next);
+    if (prev.phase === "visible" && next.phase === "dismissed") {
+      onBannerDismissRef.current?.(next.lastTurnKey);
+    }
   }, [applyState]);
 
   return {
     visibleDescriptor,
     isDismissable,
+    isDismissedForCurrentTurn,
     isInputLocked,
     handleTap,
   };

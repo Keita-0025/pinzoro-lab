@@ -70,6 +70,30 @@ function toScaledRectStyle(rect: SlotRect, scale: number) {
   };
 }
 
+function resolveEffectiveTurnBannerOverlay(input: {
+  readonly turnBanner: ChinchiroRendererProps["turnBanner"];
+  readonly turnBannerGuideText: string | undefined;
+  readonly turnBannerWaitingForOthers: boolean | undefined;
+  readonly turnBannerWaitingGuideText: string | undefined;
+  readonly isPresentationBusy: boolean;
+  readonly ctrl: ReturnType<typeof useTurnChangeBanner>;
+}) {
+  const normalizedBanner = input.turnBanner ?? null;
+  const waitingForOthers = Boolean(normalizedBanner && input.turnBannerWaitingForOthers);
+  const isWaitingExternalAck =
+    waitingForOthers && input.ctrl.isDismissedForCurrentTurn && !input.isPresentationBusy;
+  const visible = input.ctrl.visibleDescriptor;
+  return {
+    isInputLocked: input.ctrl.isInputLocked || waitingForOthers,
+    banner: visible ?? (isWaitingExternalAck ? normalizedBanner : null),
+    isDismissable: visible !== null ? input.ctrl.isDismissable : false,
+    guideText:
+      visible !== null
+        ? input.turnBannerGuideText
+        : (input.turnBannerWaitingGuideText ?? input.turnBannerGuideText),
+  };
+}
+
 export function SlotMachineRenderer({
   disabled,
   allowVita,
@@ -81,6 +105,9 @@ export function SlotMachineRenderer({
   tableLabel,
   turnBanner,
   turnBannerGuideText,
+  turnBannerWaitingForOthers,
+  turnBannerWaitingGuideText,
+  onTurnBannerDismiss,
 }: ChinchiroRendererProps) {
   const reducedMotion = useReducedMotion();
   const [stageWidth, setStageWidth] = useState(344);
@@ -139,19 +166,29 @@ export function SlotMachineRenderer({
 
   const activeCutin = cutinQueue[0] ?? null;
   const isCutinOpen = activeCutin !== null;
+  const isPresentationBusy = isCutinOpen || isFreezeLocked;
   const turnBannerCtrl = useTurnChangeBanner({
     descriptor: turnBanner,
-    isPresentationBusy: isCutinOpen || isFreezeLocked,
+    isPresentationBusy,
     onBannerShown: resetCompletedMarquee,
+    onBannerDismiss: onTurnBannerDismiss,
+  });
+  const turnBannerOverlay = resolveEffectiveTurnBannerOverlay({
+    turnBanner,
+    turnBannerGuideText,
+    turnBannerWaitingForOthers,
+    turnBannerWaitingGuideText,
+    isPresentationBusy,
+    ctrl: turnBannerCtrl,
   });
 
   const isFreezeLockedRef = useRef<boolean>(isFreezeLocked);
-  const isTurnBannerLockedRef = useRef<boolean>(turnBannerCtrl.isInputLocked);
+  const isTurnBannerLockedRef = useRef<boolean>(turnBannerOverlay.isInputLocked);
 
   useLayoutEffect(() => {
     isFreezeLockedRef.current = isFreezeLocked;
-    isTurnBannerLockedRef.current = turnBannerCtrl.isInputLocked;
-  }, [isFreezeLocked, turnBannerCtrl.isInputLocked]);
+    isTurnBannerLockedRef.current = turnBannerOverlay.isInputLocked;
+  }, [isFreezeLocked, turnBannerOverlay.isInputLocked]);
 
   const spinConfig = useMemo<SlotSpinConfig>(
     () => ({ allowVita, vitaTriggerRate }),
@@ -160,9 +197,9 @@ export function SlotMachineRenderer({
 
   const isSpinning = spinState.phase === "spinning";
   const canStopReels =
-    isSpinning && !disabled && !isCutinOpen && !isFreezeLocked && !turnBannerCtrl.isInputLocked;
+    isSpinning && !disabled && !isPresentationBusy && !turnBannerOverlay.isInputLocked;
   const leverDisabled =
-    disabled || isSpinning || isCutinOpen || isFreezeLocked || turnBannerCtrl.isInputLocked;
+    disabled || isSpinning || isPresentationBusy || turnBannerOverlay.isInputLocked;
   const tenpai = useMemo(() => detectTenpaiPair(spinState.stoppedReels), [spinState.stoppedReels]);
   const remainingReel = useMemo(
     () => resolveRemainingReelIndex(spinState.stoppedReels),
@@ -172,10 +209,10 @@ export function SlotMachineRenderer({
     () =>
       resolveSlotMarqueePresentation(
         spinState,
-        disabled || turnBannerCtrl.isInputLocked,
+        disabled || turnBannerOverlay.isInputLocked,
         isResultCommitted,
       ),
-    [disabled, isResultCommitted, spinState, turnBannerCtrl.isInputLocked],
+    [disabled, isResultCommitted, spinState, turnBannerOverlay.isInputLocked],
   );
   const topPillPlayerColor = turnBanner
     ? resolvePlayerColorBySeatIndex(turnBanner.seatOrder)
@@ -610,9 +647,9 @@ export function SlotMachineRenderer({
       })}
 
       <TurnChangeBannerOverlay
-        banner={turnBannerCtrl.visibleDescriptor}
-        guideText={turnBannerGuideText}
-        isDismissable={turnBannerCtrl.isDismissable}
+        banner={turnBannerOverlay.banner}
+        guideText={turnBannerOverlay.guideText}
+        isDismissable={turnBannerOverlay.isDismissable}
         onTap={turnBannerCtrl.handleTap}
         reducedMotion={reducedMotion}
       />

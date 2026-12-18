@@ -166,6 +166,8 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
           isSettling={room.isSettling}
           isMutating={room.isMutating}
           isMyTurn={room.isMyTurn}
+          turnBannerGateStatus={room.turnBannerGateStatus}
+          onAcknowledgeTurnBanner={room.acknowledgeTurnBanner}
           onNextRound={() => void room.nextRound()}
           onRollComplete={room.submitMyRoll}
           onBlackjackAction={room.submitBlackjackAction}

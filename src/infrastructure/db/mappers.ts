@@ -156,6 +156,11 @@ const RoomEventSchema = z.discriminatedUnion("type", [
     participantId: z.string().uuid(),
     amount: z.number().int().positive(),
   }),
+  z.object({
+    type: z.literal("TURN_BANNER_ACK"),
+    turnKey: z.string().min(1).max(160),
+    participantId: z.string().uuid(),
+  }),
 ]);
 
 export interface AppUserRecord {

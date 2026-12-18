@@ -379,4 +379,46 @@ describe("DB boundary mappers", () => {
       }),
     ).toBeNull();
   });
+
+  it("TURN_BANNER_ACK イベントの妥当性を検証し不正値を拒否する", () => {
+    const validEvent = parseRoomEvent({
+      type: "TURN_BANNER_ACK",
+      turnKey: `1:PARENT_TURN:${UUID_1}`,
+      participantId: UUID_2,
+    });
+    expect(validEvent).toEqual({
+      type: "TURN_BANNER_ACK",
+      turnKey: `1:PARENT_TURN:${UUID_1}`,
+      participantId: UUID_2,
+    });
+
+    const maxLengthEvent = parseRoomEvent({
+      type: "TURN_BANNER_ACK",
+      turnKey: "a".repeat(160),
+      participantId: UUID_1,
+    });
+    expect(maxLengthEvent.type).toBe("TURN_BANNER_ACK");
+
+    expect(() =>
+      parseRoomEvent({
+        type: "TURN_BANNER_ACK",
+        turnKey: "",
+        participantId: UUID_2,
+      }),
+    ).toThrow();
+    expect(() =>
+      parseRoomEvent({
+        type: "TURN_BANNER_ACK",
+        turnKey: "a".repeat(161),
+        participantId: UUID_2,
+      }),
+    ).toThrow();
+    expect(() =>
+      parseRoomEvent({
+        type: "TURN_BANNER_ACK",
+        turnKey: `1:PARENT_TURN:${UUID_1}`,
+        participantId: "not-a-uuid",
+      }),
+    ).toThrow();
+  });
 });

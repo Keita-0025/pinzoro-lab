@@ -2,6 +2,10 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { PlayerRoleBadge } from "@/components/PlayerColorBadge";
 import type { ActiveRound } from "@/domain/games/activeRound";
 import type { BlackjackAction } from "@/domain/games/blackjack/roundState";
+import {
+  formatOnlineTurnBannerWaitingText,
+  type OnlineTurnBannerGateStatus,
+} from "@/domain/games/chinchiro/onlineTurnBannerGate";
 import { createChinchiroTurnBannerDescriptor } from "@/domain/games/chinchiro/turnBanner";
 import {
   resolveParticipantColorById,
@@ -25,6 +29,8 @@ interface OnlineActiveRoundSectionProps {
   readonly isSettling: boolean;
   readonly isMutating: boolean;
   readonly isMyTurn: boolean;
+  readonly turnBannerGateStatus: OnlineTurnBannerGateStatus;
+  readonly onAcknowledgeTurnBanner: (turnKey: string) => void;
   readonly onNextRound: () => void;
   readonly onRollComplete: ChinchiroRollCompleteHandler;
   readonly onBlackjackAction: (action: BlackjackAction) => void;
@@ -230,6 +236,17 @@ function resolveOnlineChinchiroMeta(
   };
 }
 
+function resolveOnlineTurnBannerWaiting(
+  hasTurnBanner: boolean,
+  gateStatus: OnlineTurnBannerGateStatus,
+): { readonly waitingForOthers: boolean; readonly waitingGuideText: string | undefined } {
+  const waitingForOthers = hasTurnBanner && !gateStatus.isReady;
+  return {
+    waitingForOthers,
+    waitingGuideText: waitingForOthers ? formatOnlineTurnBannerWaitingText(gateStatus) : undefined,
+  };
+}
+
 export function OnlineActiveRoundSection({
   activeRound,
   activeRoundNo,
@@ -241,6 +258,8 @@ export function OnlineActiveRoundSection({
   isSettling,
   isMutating,
   isMyTurn,
+  turnBannerGateStatus,
+  onAcknowledgeTurnBanner,
   onNextRound,
   onRollComplete,
   onBlackjackAction,
@@ -251,6 +270,10 @@ export function OnlineActiveRoundSection({
   const activePlayerColor =
     resolveParticipantColorById(participants, activePlayer?.id) ??
     resolvePlayerColorBySeatIndex(activePlayer?.seatOrder ?? 0);
+  const {
+    waitingForOthers: turnBannerWaitingForOthers,
+    waitingGuideText: turnBannerWaitingGuideText,
+  } = resolveOnlineTurnBannerWaiting(turnBanner !== null, turnBannerGateStatus);
 
   const turnCardView = (
     <View
@@ -293,7 +316,7 @@ export function OnlineActiveRoundSection({
       {activeRound.gameType === "chinchiro" ? (
         <View style={styles.slotStageExpand}>
           <SlotMachineRenderer
-            disabled={!isMyTurn || isMutating}
+            disabled={!isMyTurn || isMutating || turnBannerWaitingForOthers}
             allowVita={false}
             vitaTriggerRate={0}
             rollAttemptKey={rollAttemptKey}
@@ -302,6 +325,9 @@ export function OnlineActiveRoundSection({
             tableLabel={tableLabel}
             turnBanner={turnBanner}
             turnBannerGuideText={isMyTurn ? "TAP TO START" : "TAP TO CONFIRM"}
+            turnBannerWaitingForOthers={turnBannerWaitingForOthers}
+            turnBannerWaitingGuideText={turnBannerWaitingGuideText}
+            onTurnBannerDismiss={onAcknowledgeTurnBanner}
             onRollComplete={onRollComplete}
           />
         </View>
