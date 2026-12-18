@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { ChipStackView } from "@/components/ChipStackView";
 import { BetTableStage } from "@/components/casino/BetTableStage";
 import { CASINO_THEME } from "@/components/casino/theme.data";
 import { PlayerRoleBadge } from "@/components/PlayerColorBadge";
@@ -9,13 +8,8 @@ import type { BlackjackAction } from "@/domain/games/blackjack/roundState";
 import { formatChinchiroRollAttemptKey } from "@/domain/games/chinchiro/roundState";
 import type { DiceRoll } from "@/domain/games/chinchiro/rules";
 import { createChinchiroTurnBannerDescriptor } from "@/domain/games/chinchiro/turnBanner";
+import { findDefaultBetShortageChildIds, type RoundLineup } from "@/domain/session/participation";
 import {
-  findDefaultBetShortageChildIds,
-  type RoundLineup,
-  resolveParticipantTableStatus,
-} from "@/domain/session/participation";
-import {
-  resolveParticipantColor,
   resolveParticipantColorById,
   resolvePlayerColorBySeatIndex,
 } from "@/domain/session/playerColors";
@@ -24,6 +18,7 @@ import type { GameType, SessionState } from "@/domain/session/session";
 import { BlackjackTableView } from "@/features/games/blackjack/BlackjackTableView";
 import { formatHandLabel, getHandAccentColor } from "@/features/games/chinchiro/handLabel";
 import { SlotMachineRenderer } from "@/features/games/chinchiro/renderers/slot/SlotMachineRenderer";
+import { LocalMemberRosterCard } from "@/features/session/LocalMemberRosterCard";
 import { LocalPauseCard } from "@/features/session/LocalPauseCard";
 import type { LocalBetPhase, LocalRoundBlock } from "@/features/session/localSessionReducer";
 
@@ -410,95 +405,6 @@ export function ActiveGameStageSection({
   );
 }
 
-function MemberRosterCard({
-  participant,
-  index,
-  parentId,
-  activePlayerId,
-  isBetPhase,
-  participantBet,
-  activeLineup,
-  shortageIds,
-  betMode,
-  baseBet,
-  acknowledgedShortageSpectatorIds,
-}: {
-  readonly participant: SessionParticipant;
-  readonly index: number;
-  readonly parentId: string;
-  readonly activePlayerId: string | null;
-  readonly isBetPhase: boolean;
-  readonly participantBet: number | undefined;
-  readonly activeLineup: Pick<RoundLineup, "parentId" | "childIds"> | null;
-  readonly shortageIds: readonly string[];
-  readonly betMode: "custom" | "fixed";
-  readonly baseBet: number;
-  readonly acknowledgedShortageSpectatorIds: readonly string[];
-}) {
-  const isParent = participant.id === parentId;
-  const isTurn = participant.id === activePlayerId;
-  const tableStatus = resolveParticipantTableStatus({
-    participant,
-    activeLineup,
-    fixedBetShortageIds: shortageIds,
-    acknowledgedShortageSpectatorIds,
-    betMode,
-    baseBet,
-  });
-  const isSpectating = tableStatus === "spectating";
-  const isPendingReturn = tableStatus === "pending_return";
-  const isBetShortage = tableStatus === "bet_shortage" || shortageIds.includes(participant.id);
-  const playerColor = resolveParticipantColor(participant, index);
-  const showParentDecoration = !isSpectating && isParent;
-
-  const cardView = (
-    <View
-      style={[
-        styles.playerCard,
-        {
-          backgroundColor: playerColor.solid,
-          borderWidth: 1.5,
-          borderColor: showParentDecoration ? PARENT_GOLD_DECORATION.grooveBg : playerColor.border,
-        },
-        showParentDecoration && styles.playerCardParentInner,
-        isSpectating && styles.playerCardSpectating,
-      ]}
-    >
-      <View style={styles.playerHeader}>
-        <Text numberOfLines={1} style={[styles.playerName, { color: playerColor.onSolid }]}>
-          {participant.displayName}
-        </Text>
-        <View style={styles.badges}>
-          {isSpectating && <Text style={[styles.badgeBase, styles.spectatingBadge]}>観戦中</Text>}
-          {isPendingReturn && (
-            <Text style={[styles.badgeBase, styles.pendingReturnBadge]}>次局復帰予定</Text>
-          )}
-          {isBetShortage && <Text style={[styles.badgeBase, styles.shortageBadge]}>BET不足</Text>}
-          {!isSpectating && participantBet !== undefined && (
-            <Text style={[styles.badgeBase, styles.betBadge]}>
-              BET {participantBet.toLocaleString("en-US")}
-            </Text>
-          )}
-          {showParentDecoration && <PlayerRoleBadge color={playerColor} playerRole="parent" />}
-          {isTurn && (
-            <Text style={[styles.badgeBase, styles.turnMiniBadge]}>
-              {isBetPhase ? "BET中" : "手番"}
-            </Text>
-          )}
-        </View>
-      </View>
-      <View style={styles.chipTray}>
-        <ChipStackView amount={participant.currentChips} compact />
-      </View>
-    </View>
-  );
-
-  if (showParentDecoration) {
-    return <View style={[styles.playerCardParentOuter, styles.parentGoldGlow]}>{cardView}</View>;
-  }
-  return cardView;
-}
-
 export function MemberRosterSection({
   participants,
   parentId,
@@ -526,7 +432,7 @@ export function MemberRosterSection({
     <View style={styles.roster}>
       <Text style={styles.rosterTitle}>参加メンバーの持ちチップ</Text>
       {participants.map((participant, index) => (
-        <MemberRosterCard
+        <LocalMemberRosterCard
           key={participant.id}
           acknowledgedShortageSpectatorIds={acknowledgedShortageSpectatorIds}
           activeLineup={activeLineup}
@@ -658,77 +564,5 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "700",
     letterSpacing: 0.6,
-  },
-  playerCard: {
-    borderRadius: 14,
-    padding: 10,
-    gap: 8,
-  },
-  playerCardParentOuter: {
-    backgroundColor: PARENT_GOLD_DECORATION.outerBorder,
-    borderRadius: 16,
-    padding: 2.5,
-  },
-  playerCardParentInner: { borderRadius: 13 },
-  playerCardSpectating: { opacity: 0.58 },
-  playerHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: 8,
-  },
-  playerName: { fontSize: 15, fontWeight: "800", flexShrink: 1 },
-  badges: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "flex-end",
-    alignItems: "center",
-    gap: 6,
-  },
-  chipTray: {
-    backgroundColor: "rgba(13, 7, 10, 0.88)",
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  badgeBase: {
-    fontSize: 11,
-    fontWeight: "800",
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-    overflow: "hidden",
-  },
-  spectatingBadge: {
-    backgroundColor: "rgba(14, 7, 11, 0.84)",
-    color: CASINO_THEME.ivoryText,
-    borderWidth: 1,
-    borderColor: CASINO_THEME.subtleBorder,
-  },
-  pendingReturnBadge: {
-    backgroundColor: "rgba(6, 48, 36, 0.92)",
-    color: CASINO_THEME.emeraldWin,
-    borderWidth: 1,
-    borderColor: "rgba(75, 255, 202, 0.55)",
-  },
-  shortageBadge: {
-    backgroundColor: "rgba(92, 16, 28, 0.92)",
-    color: "#FFD1D8",
-    borderWidth: 1,
-    borderColor: "rgba(255, 98, 117, 0.55)",
-  },
-  betBadge: {
-    backgroundColor: "rgba(14, 7, 11, 0.86)",
-    color: CASINO_THEME.goldWarmText,
-    borderWidth: 1,
-    borderColor: CASINO_THEME.goldBorder,
-    fontVariant: ["tabular-nums"],
-  },
-  turnMiniBadge: {
-    backgroundColor: "rgba(14, 7, 11, 0.9)",
-    color: CASINO_THEME.goldPrimary,
-    borderWidth: 1,
-    borderColor: CASINO_THEME.goldBorderStrong,
-    paddingHorizontal: 8,
   },
 });

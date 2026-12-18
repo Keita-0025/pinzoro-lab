@@ -1,13 +1,13 @@
-import { useEffect, useLayoutEffect } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { type LayoutChangeEvent, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
   useAnimatedStyle,
   useSharedValue,
+  withSequence,
   withTiming,
 } from "react-native-reanimated";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { PlayerRoleBadge } from "@/components/PlayerColorBadge";
 import {
   formatTurnBannerAccessibilityLabel,
@@ -15,6 +15,7 @@ import {
 } from "@/domain/games/chinchiro/turnBanner";
 import { resolvePlayerColorBySeatIndex } from "@/domain/session/playerColors";
 import { PARENT_GOLD_DECORATION, type PlayerColorToken } from "@/domain/session/playerColors.data";
+import { TurnBannerGemCanvas } from "@/features/games/chinchiro/renderers/slot/TurnBannerGemCanvas";
 
 interface TurnChangeBannerOverlayProps {
   readonly banner: TurnBannerDescriptor | null;
@@ -22,27 +23,6 @@ interface TurnChangeBannerOverlayProps {
   readonly guideText?: string;
   readonly reducedMotion: boolean;
   readonly onTap: () => void;
-}
-
-const PARENT_GOLD_GRADIENT_ID = "turn-banner-parent-gold-frame";
-const PARENT_GOLD_STOPS = [
-  { offset: "0%", color: PARENT_GOLD_DECORATION.frameGradientStops[0] },
-  { offset: "20%", color: PARENT_GOLD_DECORATION.frameGradientStops[1] },
-  { offset: "45%", color: PARENT_GOLD_DECORATION.frameGradientStops[2] },
-  { offset: "68%", color: PARENT_GOLD_DECORATION.frameGradientStops[3] },
-  { offset: "85%", color: PARENT_GOLD_DECORATION.frameGradientStops[4] },
-  { offset: "100%", color: PARENT_GOLD_DECORATION.frameGradientStops[5] },
-] as const;
-
-function ParentGoldCorners() {
-  return (
-    <>
-      <View pointerEvents="none" style={[styles.cornerBracket, styles.cornerTopLeft]} />
-      <View pointerEvents="none" style={[styles.cornerBracket, styles.cornerTopRight]} />
-      <View pointerEvents="none" style={[styles.cornerBracket, styles.cornerBottomLeft]} />
-      <View pointerEvents="none" style={[styles.cornerBracket, styles.cornerBottomRight]} />
-    </>
-  );
 }
 
 function TurnBannerContent({
@@ -57,7 +37,7 @@ function TurnBannerContent({
   readonly resolvedGuide: string;
 }) {
   return (
-    <>
+    <View style={styles.bandBody}>
       <Text style={[styles.eyebrowText, { color: playerColor.onSolidMuted }]}>NEXT PLAYER</Text>
 
       <PlayerRoleBadge color={playerColor} playerRole={banner.role} size="md" />
@@ -66,7 +46,11 @@ function TurnBannerContent({
         adjustsFontSizeToFit
         minimumFontScale={0.68}
         numberOfLines={1}
-        style={[styles.titleText, { color: playerColor.onSolid }]}
+        style={[
+          styles.titleText,
+          { color: playerColor.onSolid },
+          !playerColor.gem.isLightSurface && styles.titleTextDarkGemShadow,
+        ]}
       >
         {banner.displayName}
       </Text>
@@ -94,7 +78,7 @@ function TurnBannerContent({
       >
         {resolvedGuide}
       </Text>
-    </>
+    </View>
   );
 }
 
@@ -107,25 +91,49 @@ export function TurnChangeBannerOverlay({
 }: TurnChangeBannerOverlayProps) {
   const initiallyVisible = reducedMotion && banner !== null;
   const opacityShared = useSharedValue(initiallyVisible ? 1 : 0);
-  const scaleShared = useSharedValue(initiallyVisible ? 1 : 0.94);
+  const scaleShared = useSharedValue(initiallyVisible ? 1 : 0.86);
+  const flashOpacityShared = useSharedValue(0);
+  const flashScaleXShared = useSharedValue(1);
+  const [bandSize, setBandSize] = useState<{ readonly width: number; readonly height: number }>({
+    width: 0,
+    height: 0,
+  });
   const bannerKey = banner?.turnKey ?? null;
+
+  const handleBandLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextWidth = Math.round(event.nativeEvent.layout.width);
+    const nextHeight = Math.round(event.nativeEvent.layout.height);
+    setBandSize((prev) =>
+      prev.width === nextWidth && prev.height === nextHeight
+        ? prev
+        : { width: nextWidth, height: nextHeight },
+    );
+  }, []);
 
   useLayoutEffect(() => {
     if (bannerKey === null) {
       cancelAnimation(opacityShared);
       cancelAnimation(scaleShared);
+      cancelAnimation(flashOpacityShared);
+      cancelAnimation(flashScaleXShared);
       opacityShared.value = 0;
-      scaleShared.value = 0.94;
+      scaleShared.value = 0.86;
+      flashOpacityShared.value = 0;
+      flashScaleXShared.value = 0.25;
       return;
     }
 
     if (reducedMotion) {
       cancelAnimation(opacityShared);
       cancelAnimation(scaleShared);
+      cancelAnimation(flashOpacityShared);
+      cancelAnimation(flashScaleXShared);
       opacityShared.value = 1;
       scaleShared.value = 1;
+      flashOpacityShared.value = 0;
+      flashScaleXShared.value = 1;
     }
-  }, [bannerKey, opacityShared, reducedMotion, scaleShared]);
+  }, [bannerKey, flashOpacityShared, flashScaleXShared, opacityShared, reducedMotion, scaleShared]);
 
   useEffect(() => {
     if (bannerKey === null || reducedMotion) {
@@ -134,20 +142,38 @@ export function TurnChangeBannerOverlay({
 
     cancelAnimation(opacityShared);
     cancelAnimation(scaleShared);
+    cancelAnimation(flashOpacityShared);
+    cancelAnimation(flashScaleXShared);
+
     opacityShared.value = 0;
-    scaleShared.value = 0.94;
-    opacityShared.value = withTiming(1, { duration: 180, easing: Easing.out(Easing.cubic) });
-    scaleShared.value = withTiming(1, { duration: 180, easing: Easing.out(Easing.cubic) });
+    scaleShared.value = 0.86;
+    flashOpacityShared.value = 0.92;
+    flashScaleXShared.value = 0.25;
+
+    opacityShared.value = withTiming(1, { duration: 120, easing: Easing.out(Easing.cubic) });
+    scaleShared.value = withSequence(
+      withTiming(1.045, { duration: 145, easing: Easing.out(Easing.cubic) }),
+      withTiming(1, { duration: 135, easing: Easing.out(Easing.quad) }),
+    );
+    flashOpacityShared.value = withTiming(0, { duration: 300, easing: Easing.out(Easing.cubic) });
+    flashScaleXShared.value = withTiming(1.15, { duration: 300, easing: Easing.out(Easing.cubic) });
 
     return () => {
       cancelAnimation(opacityShared);
       cancelAnimation(scaleShared);
+      cancelAnimation(flashOpacityShared);
+      cancelAnimation(flashScaleXShared);
     };
-  }, [bannerKey, opacityShared, reducedMotion, scaleShared]);
+  }, [bannerKey, flashOpacityShared, flashScaleXShared, opacityShared, reducedMotion, scaleShared]);
 
   const animatedBandStyle = useAnimatedStyle(() => ({
     opacity: opacityShared.value,
     transform: [{ scale: scaleShared.value }],
+  }));
+
+  const animatedFlashStyle = useAnimatedStyle(() => ({
+    opacity: flashOpacityShared.value,
+    transform: [{ scaleX: flashScaleXShared.value }],
   }));
 
   if (banner === null) {
@@ -169,84 +195,33 @@ export function TurnChangeBannerOverlay({
         style={[StyleSheet.absoluteFill, styles.scrim]}
       >
         <Animated.View
-          style={[
-            styles.bandOuter,
-            isParent
-              ? styles.bandOuterParent
-              : {
-                  backgroundColor: playerColor.solid,
-                  shadowColor: playerColor.solid,
-                },
-            animatedBandStyle,
-          ]}
+          onLayout={handleBandLayout}
+          style={[styles.bandOuter, { backgroundColor: playerColor.gem.main }, animatedBandStyle]}
         >
-          {isParent ? (
-            <View style={styles.parentGoldFrame}>
-              <Svg
-                pointerEvents="none"
-                preserveAspectRatio="none"
-                style={StyleSheet.absoluteFill}
-                viewBox="0 0 100 100"
-              >
-                <Defs>
-                  <LinearGradient id={PARENT_GOLD_GRADIENT_ID} x1="0%" x2="100%" y1="0%" y2="100%">
-                    {PARENT_GOLD_STOPS.map((stop) => (
-                      <Stop key={stop.offset} offset={stop.offset} stopColor={stop.color} />
-                    ))}
-                  </LinearGradient>
-                </Defs>
-                <Rect
-                  fill={`url(#${PARENT_GOLD_GRADIENT_ID})`}
-                  height="100"
-                  width="100"
-                  x="0"
-                  y="0"
-                />
-              </Svg>
-              <View style={styles.parentGroove}>
-                <View
-                  style={[
-                    styles.bandBody,
-                    styles.bandBodyParent,
-                    { backgroundColor: playerColor.solid },
-                  ]}
-                >
-                  <ParentGoldCorners />
-                  <TurnBannerContent
-                    banner={banner}
-                    isDismissable={isDismissable}
-                    playerColor={playerColor}
-                    resolvedGuide={resolvedGuide}
-                  />
-                </View>
-              </View>
-            </View>
-          ) : (
-            <View
-              style={[
-                styles.childFrame,
-                {
-                  backgroundColor: playerColor.solid,
-                  borderColor: playerColor.border,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.bandBody,
-                  styles.bandBodyChild,
-                  { borderColor: playerColor.innerBorder },
-                ]}
-              >
-                <TurnBannerContent
-                  banner={banner}
-                  isDismissable={isDismissable}
-                  playerColor={playerColor}
-                  resolvedGuide={resolvedGuide}
-                />
-              </View>
-            </View>
-          )}
+          <TurnBannerGemCanvas
+            bandHeight={bandSize.height}
+            gem={playerColor.gem}
+            isParent={isParent}
+            reducedMotion={reducedMotion}
+            width={bandSize.width}
+          />
+          <TurnBannerContent
+            banner={banner}
+            isDismissable={isDismissable}
+            playerColor={playerColor}
+            resolvedGuide={resolvedGuide}
+          />
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.horizontalFlash,
+              {
+                backgroundColor: isParent ? "#FFF8DC" : "#FFFFFF",
+                shadowColor: isParent ? PARENT_GOLD_DECORATION.glowColor : playerColor.gem.glow,
+              },
+              animatedFlashStyle,
+            ]}
+          />
         </Animated.View>
       </Pressable>
     </View>
@@ -258,92 +233,31 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(7, 3, 6, 0.74)",
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 14,
+    paddingHorizontal: 0,
   },
   bandOuter: {
-    width: "92%",
-    maxWidth: 420,
-    borderRadius: 20,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.58,
-    shadowRadius: 18,
-    elevation: 12,
-  },
-  bandOuterParent: {
-    backgroundColor: PARENT_GOLD_DECORATION.outerBorder,
-    shadowColor: PARENT_GOLD_DECORATION.glowColor,
-    shadowOpacity: 0.85,
-    shadowRadius: 22,
-    elevation: 14,
-  },
-  parentGoldFrame: {
-    borderRadius: 20,
-    borderWidth: 1.5,
-    borderColor: PARENT_GOLD_DECORATION.outerHighlight,
-    padding: 6,
-    overflow: "hidden",
-  },
-  parentGroove: {
-    borderRadius: 14,
-    padding: 2,
-    backgroundColor: PARENT_GOLD_DECORATION.grooveBg,
-  },
-  childFrame: {
-    borderRadius: 20,
-    borderWidth: 2,
-    padding: 5,
-    overflow: "hidden",
+    width: "100%",
+    borderRadius: 0,
+    position: "relative",
   },
   bandBody: {
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 18,
-    paddingHorizontal: 18,
+    paddingVertical: 24,
+    paddingHorizontal: 22,
     gap: 8,
-    position: "relative",
   },
-  bandBodyParent: {
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: PARENT_GOLD_DECORATION.innerBorder,
-  },
-  bandBodyChild: {
-    borderRadius: 13,
-    borderWidth: 1,
-  },
-  cornerBracket: {
+  horizontalFlash: {
     position: "absolute",
-    width: 14,
-    height: 14,
-    borderColor: PARENT_GOLD_DECORATION.cornerAccent,
-  },
-  cornerTopLeft: {
-    top: 7,
-    left: 7,
-    borderTopWidth: 2.5,
-    borderLeftWidth: 2.5,
-    borderTopLeftRadius: 3,
-  },
-  cornerTopRight: {
-    top: 7,
-    right: 7,
-    borderTopWidth: 2.5,
-    borderRightWidth: 2.5,
-    borderTopRightRadius: 3,
-  },
-  cornerBottomLeft: {
-    bottom: 7,
-    left: 7,
-    borderBottomWidth: 2.5,
-    borderLeftWidth: 2.5,
-    borderBottomLeftRadius: 3,
-  },
-  cornerBottomRight: {
-    bottom: 7,
-    right: 7,
-    borderBottomWidth: 2.5,
-    borderRightWidth: 2.5,
-    borderBottomRightRadius: 3,
+    left: 0,
+    right: 0,
+    top: "50%",
+    marginTop: -1.5,
+    height: 3,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.95,
+    shadowRadius: 10,
+    elevation: 6,
   },
   eyebrowText: {
     fontSize: 11,
@@ -356,6 +270,11 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
     textAlign: "center",
     maxWidth: "100%",
+  },
+  titleTextDarkGemShadow: {
+    textShadowColor: "rgba(0, 0, 0, 0.36)",
+    textShadowOffset: { width: 0, height: 1.5 },
+    textShadowRadius: 4,
   },
   parentHandPill: {
     backgroundColor: "rgba(14, 7, 11, 0.84)",
