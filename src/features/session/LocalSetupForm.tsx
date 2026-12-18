@@ -31,9 +31,9 @@ interface LocalSetupFormProps {
 export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFormProps) {
   const [nextId, setNextId] = useState(4);
   const [players, setPlayers] = useState<PlayerDraft[]>([
-    { id: "draft-1", name: "プレイヤー1" },
-    { id: "draft-2", name: "プレイヤー2" },
-    { id: "draft-3", name: "プレイヤー3" },
+    { id: "draft-1", name: "PLAYER 1" },
+    { id: "draft-2", name: "PLAYER 2" },
+    { id: "draft-3", name: "PLAYER 3" },
   ]);
   const [gameType, setGameType] = useState<GameType>(defaultConfig.gameType);
   const [initialChips, setInitialChips] = useState<number>(defaultConfig.initialChips);
@@ -47,7 +47,7 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
 
   const addPlayer = () => {
     if (players.length >= MAX_PLAYERS) return;
-    setPlayers((prev) => [...prev, { id: `draft-${nextId}`, name: `プレイヤー${nextId}` }]);
+    setPlayers((prev) => [...prev, { id: `draft-${nextId}`, name: `PLAYER ${nextId}` }]);
     setNextId((prev) => prev + 1);
   };
 
@@ -116,7 +116,7 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
             <TextInput
               value={player.name}
               onChangeText={(text) => updatePlayerName(player.id, text)}
-              placeholder={`プレイヤー${index + 1}`}
+              placeholder={`PLAYER ${index + 1}`}
               placeholderTextColor={CASINO_THEME.dimText}
               style={styles.input}
             />

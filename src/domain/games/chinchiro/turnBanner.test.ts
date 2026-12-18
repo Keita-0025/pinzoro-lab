@@ -634,11 +634,11 @@ describe("turnBanner", () => {
 
   it("formatTurnBannerAccessibilityLabel は王冠・丸ポチ・の番を含まず Maestro セレクタ契約に一致する", () => {
     const parentLabel = formatTurnBannerAccessibilityLabel(
-      { role: "parent", displayName: "プレイヤー1" },
+      { role: "parent", displayName: "PLAYER 1" },
       "TAP TO START",
     );
     const childWithHandLabel = formatTurnBannerAccessibilityLabel(
-      { role: "child", displayName: "プレイヤー2", parentHandLabel: "シゴロ（2倍）" },
+      { role: "child", displayName: "PLAYER 2", parentHandLabel: "シゴロ（2倍）" },
       "TAP TO START",
     );
     const childConfirmLabel = formatTurnBannerAccessibilityLabel(
@@ -646,10 +646,8 @@ describe("turnBanner", () => {
       "TAP TO CONFIRM",
     );
 
-    expect(parentLabel).toBe("NEXT PLAYER 親 プレイヤー1。TAP TO START");
-    expect(childWithHandLabel).toBe(
-      "NEXT PLAYER 子 プレイヤー2。親の役 シゴロ（2倍）。TAP TO START",
-    );
+    expect(parentLabel).toBe("NEXT PLAYER 親 PLAYER 1。TAP TO START");
+    expect(childWithHandLabel).toBe("NEXT PLAYER 子 PLAYER 2。親の役 シゴロ（2倍）。TAP TO START");
     expect(childConfirmLabel).toBe("NEXT PLAYER 子 たろう。親の役 4の目。TAP TO CONFIRM");
 
     for (const label of [parentLabel, childWithHandLabel, childConfirmLabel]) {
