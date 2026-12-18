@@ -7,17 +7,17 @@ import {
 import { PARENT_GOLD_DECORATION, PLAYER_COLOR_PALETTE } from "@/domain/session/playerColors.data";
 
 describe("playerColors", () => {
-  it("先頭5色を赤・青・緑・黄・シアンの順で定義し、6〜8色目も重複しない", () => {
+  it("先頭5色を赤・青・黄・紫・緑の順で定義し、6〜8色目も重複しない", () => {
     expect(PLAYER_COLOR_PALETTE).toHaveLength(8);
     expect(PLAYER_COLOR_PALETTE.slice(0, 5).map((token) => token.id)).toEqual([
       "red",
       "blue",
-      "green",
       "yellow",
-      "cyan",
+      "purple",
+      "green",
     ]);
     expect(PLAYER_COLOR_PALETTE.slice(5).map((token) => token.id)).toEqual([
-      "purple",
+      "cyan",
       "orange",
       "pink",
     ]);
@@ -27,7 +27,7 @@ describe("playerColors", () => {
     expect(PARENT_GOLD_DECORATION.roleLabel).not.toMatch(/[♛●]/);
   });
 
-  it("全8色の onSolid・onSolidMuted・子バッジと親バッジが WCAG AA (4.5:1) 以上のコントラストを満たす", () => {
+  it("全8色の solid・gem 各層・onSolidMuted・子バッジと親バッジが WCAG AA (4.5:1) 以上のコントラストを満たす", () => {
     const parseHex = (hex: string): readonly [number, number, number] => {
       const normalized = hex.replace("#", "");
       return [
@@ -70,25 +70,46 @@ describe("playerColors", () => {
 
     for (const token of PLAYER_COLOR_PALETTE) {
       const solidRgb = parseHex(token.solid);
+      const gemHighlightRgb = parseHex(token.gem.highlight);
+      const gemMainRgb = parseHex(token.gem.main);
+      const gemDeepRgb = parseHex(token.gem.deep);
       const onSolidRgb = parseHex(token.onSolid);
-      const mutedRgb = parseColorOn(token.onSolidMuted, solidRgb);
+      const mutedOnSolidRgb = parseColorOn(token.onSolidMuted, solidRgb);
+      const mutedOnHighlightRgb = parseColorOn(token.onSolidMuted, gemHighlightRgb);
+      const mutedOnDeepRgb = parseColorOn(token.onSolidMuted, gemDeepRgb);
       const badgeBgRgb = parseColorOn(token.badgeBg, solidRgb);
-      expect(contrast(onSolidRgb, solidRgb)).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(mutedRgb, solidRgb)).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(onSolidRgb, badgeBgRgb)).toBeGreaterThanOrEqual(4.5);
+
+      expect(contrast(onSolidRgb, solidRgb), `${token.id} solid`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(onSolidRgb, gemHighlightRgb), `${token.id} highlight`).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(contrast(onSolidRgb, gemMainRgb), `${token.id} main`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(onSolidRgb, gemDeepRgb), `${token.id} deep`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(mutedOnSolidRgb, solidRgb), `${token.id} muted/solid`).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(
+        contrast(mutedOnHighlightRgb, gemHighlightRgb),
+        `${token.id} muted/highlight`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(mutedOnDeepRgb, gemDeepRgb), `${token.id} muted/deep`).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(contrast(onSolidRgb, badgeBgRgb), `${token.id} badgeBg`).toBeGreaterThanOrEqual(4.5);
     }
 
+    const parentBadgeTextRgb = parseHex(PARENT_GOLD_DECORATION.badgeText);
     expect(
-      contrast(
-        parseHex(PARENT_GOLD_DECORATION.badgeText),
-        parseHex(PARENT_GOLD_DECORATION.badgeBg),
-      ),
+      contrast(parentBadgeTextRgb, parseHex(PARENT_GOLD_DECORATION.badgeBg)),
     ).toBeGreaterThanOrEqual(4.5);
+    for (const stop of PARENT_GOLD_DECORATION.badgeGradientStops) {
+      expect(contrast(parentBadgeTextRgb, parseHex(stop))).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it("resolvePlayerColorBySeatIndex は9人目以降の折り返し・負数・小数・非有限値を安全に解決する", () => {
     expect(resolvePlayerColorBySeatIndex(0).id).toBe("red");
-    expect(resolvePlayerColorBySeatIndex(4).id).toBe("cyan");
+    expect(resolvePlayerColorBySeatIndex(4).id).toBe("green");
     expect(resolvePlayerColorBySeatIndex(7).id).toBe("pink");
     expect(resolvePlayerColorBySeatIndex(8).id).toBe("red");
     expect(resolvePlayerColorBySeatIndex(9).id).toBe("blue");
@@ -105,13 +126,13 @@ describe("playerColors", () => {
   });
 
   it("resolveParticipantColor は有効な seatOrder を優先し、欠損・負数・非整数では fallbackIndex を使う", () => {
-    expect(resolveParticipantColor({ seatOrder: 2 }, 0).id).toBe("green");
+    expect(resolveParticipantColor({ seatOrder: 2 }, 0).id).toBe("yellow");
     expect(resolveParticipantColor({ seatOrder: 0 }, 3).id).toBe("red");
-    expect(resolveParticipantColor({ seatOrder: 10 }, 1).id).toBe("green");
-    expect(resolveParticipantColor({}, 3).id).toBe("yellow");
+    expect(resolveParticipantColor({ seatOrder: 10 }, 1).id).toBe("yellow");
+    expect(resolveParticipantColor({}, 3).id).toBe("purple");
     expect(resolveParticipantColor({}, undefined).id).toBe("red");
-    expect(resolveParticipantColor({ seatOrder: -1 }, 4).id).toBe("cyan");
-    expect(resolveParticipantColor({ seatOrder: 1.5 }, 5).id).toBe("purple");
+    expect(resolveParticipantColor({ seatOrder: -1 }, 4).id).toBe("green");
+    expect(resolveParticipantColor({ seatOrder: 1.5 }, 5).id).toBe("cyan");
     expect(resolveParticipantColor({ seatOrder: Number.NaN }, 6).id).toBe("orange");
     expect(resolveParticipantColor({ seatOrder: Number.POSITIVE_INFINITY }, 7).id).toBe("pink");
     expect(resolveParticipantColor({ seatOrder: -1 }, -1).id).toBe("pink");
@@ -137,12 +158,12 @@ describe("playerColors", () => {
     expect(resolveParticipantColorById(reordered, "p-a")?.id).toBe("red");
     expect(resolveParticipantColorById(initialOrder, "p-b")?.id).toBe("blue");
     expect(resolveParticipantColorById(reordered, "p-b")?.id).toBe("blue");
-    expect(resolveParticipantColorById(initialOrder, "p-c")?.id).toBe("green");
-    expect(resolveParticipantColorById(reordered, "p-c")?.id).toBe("green");
+    expect(resolveParticipantColorById(initialOrder, "p-c")?.id).toBe("yellow");
+    expect(resolveParticipantColorById(reordered, "p-c")?.id).toBe("yellow");
 
     const withoutSeatOrder = [{ id: "p-1" }, { id: "p-2" }, { id: "p-3" }];
     expect(resolveParticipantColorById(withoutSeatOrder, "p-2")?.id).toBe("blue");
-    expect(resolveParticipantColorById(withoutSeatOrder, "p-3")?.id).toBe("green");
+    expect(resolveParticipantColorById(withoutSeatOrder, "p-3")?.id).toBe("yellow");
 
     expect(resolveParticipantColorById([], "p1")).toBeNull();
     expect(resolveParticipantColorById(initialOrder, "missing")).toBeNull();
