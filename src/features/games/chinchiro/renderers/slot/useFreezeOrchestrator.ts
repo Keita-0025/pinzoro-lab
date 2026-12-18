@@ -16,12 +16,14 @@ import {
 } from "@/domain/games/chinchiro/freeze";
 import {
   FREEZE_COMPLETION_HOLD_MS,
+  FREEZE_COMPLETION_HOLD_REDUCED_MS,
   FREEZE_PATTERN_TIMELINES,
   type FreezePattern,
 } from "@/domain/games/chinchiro/freeze.data";
 import type { PresentationCue, ReelIndex } from "@/domain/games/chinchiro/presentation";
 import type { FreezeDrawRect } from "@/features/games/chinchiro/renderers/slot/drawFreezeSignatureSkia";
 import type { ActiveFreezePresentation } from "@/features/games/chinchiro/renderers/slot/FreezePresentationLayer";
+import { resolveFreezeResumeStopDelaysMs } from "@/features/games/chinchiro/renderers/slot/slotAttemptLifecycle";
 import {
   createSnapshotImageLifecycle,
   disposeSnapshotImageOnce,
@@ -46,7 +48,7 @@ export interface UseFreezeOrchestratorParams {
   readonly disabled: boolean;
   readonly reducedMotion: boolean;
   readonly playSlotSound: (effect: SlotSoundEffect) => void;
-  readonly onStartSlowRespin: (msPerFace: number) => void;
+  readonly onStartSlowRespin: (msPerFace: number, reelIndices?: readonly ReelIndex[]) => void;
   readonly onAutoStopReel: (reelIndex: ReelIndex, stopOrderIndex: 0 | 1 | 2) => void;
 }
 
@@ -58,6 +60,10 @@ export interface FreezeOrchestratorHandle {
   readonly isAuraActive: boolean;
   readonly stopPulses: readonly [number, number, number];
   readonly startFreezeSequence: (cue: FreezeCue) => boolean;
+  readonly resumeFreezeAutoStops: (
+    remainingReels: readonly ReelIndex[],
+    respinMsPerFace: number,
+  ) => boolean;
   readonly dismissActiveFreeze: (freezeId?: number) => void;
   readonly scheduleCompletionCooldown: () => void;
   readonly cancelFreeze: () => void;
@@ -367,6 +373,55 @@ export function useFreezeOrchestrator({
     [beginFreezeOverlay, clearManagedResources, replaceSnapshotImage, scheduleTimer, stageViewRef],
   );
 
+  const resumeFreezeAutoStops = useCallback(
+    (remainingReels: readonly ReelIndex[], respinMsPerFace: number): boolean => {
+      if (latestRef.current.disabled || remainingReels.length === 0) return false;
+      clearManagedResources();
+      runIdRef.current += 1;
+      const runId = runIdRef.current;
+      const isReduced = latestRef.current.reducedMotion;
+      const delays = resolveFreezeResumeStopDelaysMs(remainingReels.length, isReduced);
+
+      scheduleRef.current = null;
+      activeFreezeIdRef.current = null;
+      cooldownScheduledRef.current = false;
+      isCompletionCooldownRef.current = false;
+      setIsInputLocked(true);
+      setIsAuraActive(true);
+      setActiveFreeze(null);
+      replaceSnapshotImage(null);
+      setStageBounds(null);
+
+      latestRef.current.onStartSlowRespin(respinMsPerFace, remainingReels);
+
+      const startOrder = 3 - remainingReels.length;
+      for (let i = 0; i < remainingReels.length; i += 1) {
+        const reelIndex = remainingReels[i];
+        const delayMs = delays[i];
+        if (reelIndex === undefined || delayMs === undefined) continue;
+        const stopOrder = (startOrder + i) as 0 | 1 | 2;
+        const isLast = i === remainingReels.length - 1;
+        scheduleTimer(delayMs, () => {
+          if (!mountedRef.current || runIdRef.current !== runId || latestRef.current.disabled) {
+            return;
+          }
+          latestRef.current.onAutoStopReel(reelIndex, stopOrder);
+          if (!mountedRef.current || runIdRef.current !== runId || latestRef.current.disabled) {
+            return;
+          }
+          bumpStopPulse(reelIndex);
+          runManagedHaptic((onDone) => playFreezeAutoStopHaptic(stopOrder, isReduced, onDone));
+          latestRef.current.playSlotSound("stop");
+          if (isLast) {
+            latestRef.current.playSlotSound("win");
+          }
+        });
+      }
+      return true;
+    },
+    [bumpStopPulse, clearManagedResources, replaceSnapshotImage, runManagedHaptic, scheduleTimer],
+  );
+
   const dismissActiveFreeze = useCallback(
     (freezeId?: number) => {
       if (freezeId !== undefined && activeFreezeIdRef.current !== freezeId) {
@@ -385,7 +440,10 @@ export function useFreezeOrchestrator({
     cooldownScheduledRef.current = true;
     isCompletionCooldownRef.current = true;
     const runId = runIdRef.current;
-    const holdMs = scheduleRef.current?.completionHoldMs ?? FREEZE_COMPLETION_HOLD_MS;
+    const fallbackHoldMs = latestRef.current.reducedMotion
+      ? FREEZE_COMPLETION_HOLD_REDUCED_MS
+      : FREEZE_COMPLETION_HOLD_MS;
+    const holdMs = scheduleRef.current?.completionHoldMs ?? fallbackHoldMs;
     scheduleTimer(holdMs, () => {
       if (!mountedRef.current || runIdRef.current !== runId) {
         return;
@@ -409,6 +467,7 @@ export function useFreezeOrchestrator({
     isAuraActive,
     stopPulses,
     startFreezeSequence,
+    resumeFreezeAutoStops,
     dismissActiveFreeze,
     scheduleCompletionCooldown,
     cancelFreeze,
