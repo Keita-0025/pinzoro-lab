@@ -1,4 +1,4 @@
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -17,6 +17,7 @@ import {
   planNextRound,
 } from "@/domain/session/participation";
 import type { SessionState } from "@/domain/session/session";
+import { createPresentationFrequencyE2eRng } from "@/features/games/chinchiro/renderers/slot/e2eSlotRng";
 import { AddChipsModal } from "@/features/session/AddChipsModal";
 import { confirmFinishSession } from "@/features/session/confirmFinishSession";
 import { GameSwitcherModal } from "@/features/session/GameSwitcherModal";
@@ -165,6 +166,7 @@ function resolveRejoinChoice(input: {
 
 export default function LocalPlayScreen() {
   const router = useRouter();
+  const { e2eFlow } = useLocalSearchParams<{ e2eFlow?: string | string[] }>();
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [addChipsTargetId, setAddChipsTargetId] = useState<string | null>(null);
   const [gameModalOpen, setGameModalOpen] = useState(false);
@@ -179,6 +181,7 @@ export default function LocalPlayScreen() {
     applyRoll,
     applyBlackjackAction,
     switchGame,
+    setPresentationFrequency,
     nextRound,
     continueWithShortageSpectators,
     addChips,
@@ -193,6 +196,15 @@ export default function LocalPlayScreen() {
     shortageSpectatorIds,
     config,
   } = state;
+  const [e2eRngBinding] = useState(() =>
+    session?.status === "playing"
+      ? { sessionId: session.id, rng: createPresentationFrequencyE2eRng(e2eFlow) }
+      : null,
+  );
+  const e2eSpinRng =
+    e2eRngBinding && session && e2eRngBinding.sessionId === session.id
+      ? e2eRngBinding.rng
+      : undefined;
 
   if (session?.status !== "playing") {
     return (
@@ -318,6 +330,7 @@ export default function LocalPlayScreen() {
           baseBet={config.baseBet}
           allowVita={config.allowVita}
           vitaTriggerRate={config.vitaTriggerRate}
+          presentationFrequency={config.presentationFrequency}
           rejoinChoice={
             <SpectatorRejoinChoiceCard
               candidates={rejoinCandidates}
@@ -328,10 +341,12 @@ export default function LocalPlayScreen() {
             />
           }
           pendingRejoinChoiceCount={pendingRejoinChoiceCount}
+          e2eSpinRng={e2eSpinRng}
           onConfirmBet={confirmChildBet}
           onSkipBet={skipBetPhaseWithDefault}
           onApplyRoll={applyRoll}
           onApplyBlackjackAction={applyBlackjackAction}
+          onChangePresentationFrequency={setPresentationFrequency}
           onNextRound={nextRound}
           onContinueWithShortageSpectators={continueWithShortageSpectators}
           onOpenAddChips={() => openAddChips(null)}
