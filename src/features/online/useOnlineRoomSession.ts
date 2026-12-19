@@ -1,11 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ActiveRound } from "@/domain/games/activeRound";
 import type { BlackjackAction, BlackjackActionAttempt } from "@/domain/games/blackjack/roundState";
 import { getGameCatalogEntry } from "@/domain/games/catalog.data";
-import {
-  resolveSubmittedRollAttempt,
-  type TrackedActiveRound,
-} from "@/domain/games/chinchiro/onlineRollSync";
+import type { TrackedActiveRound } from "@/domain/games/chinchiro/onlineRollSync";
 import {
   createInitialOnlineTurnBannerGateState,
   type OnlineTurnBannerGateState,
@@ -15,13 +12,6 @@ import {
   shouldReplyToOnlineTurnBannerAck,
   syncOnlineTurnBannerGate,
 } from "@/domain/games/chinchiro/onlineTurnBannerGate";
-import {
-  applyVerifiedRollToRound,
-  type ChinchiroRollAttempt,
-  getChinchiroTurnPlayerId,
-} from "@/domain/games/chinchiro/roundState";
-import type { DiceRoll } from "@/domain/games/chinchiro/rules";
-import { buildChinchiroTurnKey } from "@/domain/games/chinchiro/turnBanner";
 import {
   drainPendingBlackjackActions,
   enqueuePendingBlackjackAction,
@@ -46,6 +36,12 @@ import {
 } from "@/domain/session/participation";
 import type { GameType } from "@/domain/session/session";
 import { useAuth } from "@/features/auth/AuthContext";
+import type { AuthoritativeChinchiroRoll } from "@/features/games/chinchiro/renderers/types";
+import {
+  createOnlineChinchiroRoomBridge,
+  type OnlineChinchiroRoomBridge,
+  resolveActiveChinchiroTurnMeta,
+} from "@/features/online/onlineChinchiroRoomAdapter";
 import { formatBlackjackActionEventText } from "@/features/online/onlineRoomHelpers";
 import {
   deriveRoomViewState,
@@ -61,33 +57,6 @@ import {
 import { type RoomChannel, subscribeOnlineRoom } from "@/infrastructure/realtime/roomChannel";
 
 const TURN_BANNER_ACK_RETRY_MS = 3000;
-
-function resolveActiveChinchiroTurnMeta(trackedRound: TrackedActiveRound | null): {
-  readonly turnKey: string | null;
-  readonly rollsUsed: number;
-  readonly requiredParticipantIds: readonly string[];
-} {
-  if (trackedRound?.round.gameType !== "chinchiro") {
-    return { turnKey: null, rollsUsed: 0, requiredParticipantIds: [] };
-  }
-  const { state } = trackedRound.round;
-  if (state.phase === "SETTLED") {
-    return { turnKey: null, rollsUsed: state.rollsUsed, requiredParticipantIds: [] };
-  }
-  const activePlayerId = getChinchiroTurnPlayerId(state);
-  if (!activePlayerId) {
-    return { turnKey: null, rollsUsed: state.rollsUsed, requiredParticipantIds: [] };
-  }
-  return {
-    turnKey: buildChinchiroTurnKey({
-      roundNo: trackedRound.roundNo,
-      phase: state.phase,
-      activePlayerId,
-    }),
-    rollsUsed: state.rollsUsed,
-    requiredParticipantIds: [state.parentId, ...state.childIds],
-  };
-}
 
 function needsShortageSpectatorsSyncOnStart(
   currentSnap: RoomSnapshot | null,
@@ -135,7 +104,8 @@ interface OnlineRoomSessionState {
   nextRound(): Promise<void>;
   continueWithShortageSpectators(): Promise<void>;
   switchGame(gameType: GameType): Promise<void>;
-  submitMyRoll(dice: DiceRoll, attemptKey?: string): boolean;
+  requestChinchiroRoll(attemptKey: string): Promise<AuthoritativeChinchiroRoll | null>;
+  commitChinchiroRoll(attemptKey: string): Promise<boolean>;
   submitBlackjackAction(action: BlackjackAction): boolean;
   addChips(participantId: string, amount: number): Promise<void>;
   finishGame(): Promise<void>;
@@ -168,6 +138,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
   const settleIfHostRef = useRef<(tracked: TrackedActiveRound, snap: RoomSnapshot) => void>(
     () => undefined,
   );
+  const chinchiroBridgeRef = useRef<OnlineChinchiroRoomBridge | null>(null);
 
   const isHost = Boolean(user && snapshot && user.id === snapshot.session.hostUserId);
 
@@ -203,8 +174,25 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
 
   const updateTrackedRound = useCallback(
     (nextRound: TrackedActiveRound | null) => {
+      const prevRound = trackedRoundRef.current;
       trackedRoundRef.current = nextRound;
       setTrackedRound(nextRound);
+      const lineupChanged =
+        prevRound?.round.gameType === "chinchiro" &&
+        nextRound?.round.gameType === "chinchiro" &&
+        (prevRound.round.state.parentId !== nextRound.round.state.parentId ||
+          prevRound.round.state.childIds.length !== nextRound.round.state.childIds.length ||
+          prevRound.round.state.childIds.some(
+            (id, index) => id !== nextRound.round.state.childIds[index],
+          ));
+      if (
+        nextRound === null ||
+        nextRound.round.gameType !== "chinchiro" ||
+        (prevRound !== null && prevRound.roundNo !== nextRound.roundNo) ||
+        lineupChanged
+      ) {
+        chinchiroBridgeRef.current?.resetPending();
+      }
       const { turnKey, requiredParticipantIds } = resolveActiveChinchiroTurnMeta(nextRound);
       updateTurnBannerGate(
         syncOnlineTurnBannerGate(turnBannerGateRef.current, turnKey, requiredParticipantIds),
@@ -369,33 +357,35 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
     setError,
   });
 
-  const applySyncedRoll = useCallback(
-    (dice: DiceRoll, attempt: ChinchiroRollAttempt): boolean => {
-      const currentTracked = trackedRoundRef.current;
-      const currentSnap = snapshotRef.current;
-      if (!currentSnap || currentTracked?.round.gameType !== "chinchiro") return false;
-
-      const verified = applyVerifiedRollToRound(
-        currentTracked.round.state,
-        dice,
-        attempt,
-        currentTracked.roundNo,
-      );
-      if (!verified.accepted) return false;
-
-      const nextTracked: TrackedActiveRound = {
-        roundNo: currentTracked.roundNo,
-        ...(currentTracked.cycleNo !== undefined ? { cycleNo: currentTracked.cycleNo } : {}),
-        round: { gameType: "chinchiro", state: verified.state },
-      };
-      updateTrackedRound(nextTracked);
-      const actor = currentSnap.participants.find((p) => p.id === attempt.actorParticipantId);
-      setLastEventText(`${actor?.displayName ?? "プレイヤー"} の出目：[${dice.join("・")}]`);
-      hostActions.settleIfHost(nextTracked, currentSnap);
-      return true;
-    },
-    [hostActions.settleIfHost, updateTrackedRound],
+  const chinchiroBridge = useMemo(
+    () =>
+      createOnlineChinchiroRoomBridge({
+        sessionId,
+        isHostRef,
+        isTransitioningRef,
+        selfParticipantIdRef,
+        channelRef,
+        snapshotRef,
+        trackedRoundRef,
+        turnBannerGateRef,
+        updateTrackedRound,
+        setLastEventText,
+        setError,
+        repository: supabaseSessionRepository,
+        runSerializedSettlement: hostActions.runSerializedSettlement,
+        refreshUntilSettledSynced: hostActions.refreshUntilSettledSynced,
+      }),
+    [
+      hostActions.refreshUntilSettledSynced,
+      hostActions.runSerializedSettlement,
+      sessionId,
+      updateTrackedRound,
+    ],
   );
+
+  useLayoutEffect(() => {
+    chinchiroBridgeRef.current = chinchiroBridge;
+  }, [chinchiroBridge]);
 
   const bufferRejectedBlackjackAction = useCallback(
     (
@@ -500,8 +490,9 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
       onEvent(event: RoomEvent) {
         switch (event.type) {
           case "ROLL_COMPLETED":
-            applySyncedRoll(event.dice, {
+            void chinchiroBridge.applyRemoteRoll({
               actorParticipantId: event.actorParticipantId,
+              dice: event.dice,
               roundNo: event.roundNo,
               rollIndex: event.rollIndex,
             });
@@ -552,7 +543,7 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
   }, [
     sessionId,
     refresh,
-    applySyncedRoll,
+    chinchiroBridge,
     applySyncedBlackjackAction,
     applyTurnBannerAck,
     handleRoundStartEvent,
@@ -613,37 +604,15 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
     turnBannerGateStatus.turnKey,
   ]);
 
-  const submitMyRoll = useCallback(
-    (dice: DiceRoll, attemptKey?: string): boolean => {
-      if (isTransitioningRef.current || !view.selfParticipant) return false;
-      const currentTurnMeta = resolveActiveChinchiroTurnMeta(trackedRoundRef.current);
-      const liveGateStatus = resolveOnlineTurnBannerGateStatus(turnBannerGateRef.current, {
-        turnKey: currentTurnMeta.turnKey,
-        requiredParticipantIds: currentTurnMeta.requiredParticipantIds,
-        selfParticipantId: view.selfParticipant.id,
-        rollsUsed: currentTurnMeta.rollsUsed,
-      });
-      if (!liveGateStatus.isReady) return false;
-      const attempt = resolveSubmittedRollAttempt({
-        selfParticipantId: view.selfParticipant.id,
-        trackedRound: trackedRoundRef.current,
-        attemptKey,
-      });
-      if (!attempt || !applySyncedRoll(dice, attempt)) return false;
+  const requestChinchiroRoll = useCallback(
+    (attemptKey: string): Promise<AuthoritativeChinchiroRoll | null> =>
+      chinchiroBridge.requestMyRoll(attemptKey),
+    [chinchiroBridge],
+  );
 
-      broadcastFireAndForget(
-        {
-          type: "ROLL_COMPLETED",
-          actorParticipantId: attempt.actorParticipantId,
-          roundNo: attempt.roundNo,
-          rollIndex: attempt.rollIndex,
-          dice: [dice[0], dice[1], dice[2]],
-        },
-        "出目の送信に失敗しました",
-      );
-      return true;
-    },
-    [view.selfParticipant, applySyncedRoll, broadcastFireAndForget],
+  const commitChinchiroRoll = useCallback(
+    (attemptKey: string): Promise<boolean> => chinchiroBridge.commitMyRoll(attemptKey),
+    [chinchiroBridge],
   );
 
   const submitBlackjackAction = useCallback(
@@ -685,7 +654,8 @@ export function useOnlineRoomSession(sessionId: string): OnlineRoomSessionState 
     nextRound: hostActions.nextRound,
     continueWithShortageSpectators: hostActions.continueWithShortageSpectators,
     switchGame: hostActions.switchGame,
-    submitMyRoll,
+    requestChinchiroRoll,
+    commitChinchiroRoll,
     submitBlackjackAction,
     addChips: hostActions.addChips,
     finishGame: hostActions.finishGame,
