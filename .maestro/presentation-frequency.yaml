@@ -31,12 +31,17 @@ appId: com.ku74n1.pinzorolab
     timeout: 15000
 - assertVisible: "演出頻度"
 - assertVisible: "出現大"
-- assertVisible: "通常"
+- assertVisible:
+    text: "通常"
+    selected: true
 - assertVisible: "演出なし"
 - takeScreenshot: 02-setup-frequency-default
 - tapOn:
     text: "演出なし"
     waitToSettleTimeoutMs: 500
+- assertVisible:
+    text: "演出なし"
+    selected: true
 - takeScreenshot: 03-setup-frequency-none
 - tapOn:
     text: ".*テーブルを開く（チンチロ）.*"
@@ -82,7 +87,7 @@ appId: com.ku74n1.pinzorolab
 - repeat:
     times: 60
     while:
-      true: ${output.noneSpins < 3 && Date.now() < output.deadline}
+      true: ${output.noneSpins < 3 && !output.noneSawPresentation && Date.now() < output.deadline}
     commands:
       - runFlow:
           when:
@@ -109,6 +114,11 @@ appId: com.ku74n1.pinzorolab
             - scrollUntilVisible:
                 element: ".*親：.*"
                 direction: UP
+                timeout: 10000
+            - extendedWaitUntil:
+                visible:
+                  text: "スタートレバーを引く"
+                  enabled: true
                 timeout: 10000
             - evalScript: ${output.bet = false}
       - copyTextFrom:
@@ -135,7 +145,7 @@ appId: com.ku74n1.pinzorolab
             - evalScript: ${console.log("noneSpins=" + output.noneSpins)}
       - runFlow:
           when:
-            true: ${output.isTurnBanner && output.noneSpins < 3 && Date.now() < output.deadline}
+            true: ${output.isTurnBanner && output.noneSpins < 3 && !output.noneSawPresentation && Date.now() < output.deadline}
           commands:
             - assertTrue: ${output.same < 4}
             - tapOn:
@@ -148,24 +158,42 @@ appId: com.ku74n1.pinzorolab
                 timeout: 10000
       - runFlow:
           when:
-            true: ${!output.isTurnBanner && !output.isCutin && !output.isFreeze && output.noneSpins < 3 && Date.now() < output.deadline}
+            true: ${!output.isTurnBanner && !output.isCutin && !output.isFreeze && output.noneSpins < 3 && !output.noneSawPresentation && Date.now() < output.deadline}
           commands:
             - assertTrue: ${output.same < 4}
-            - tapOn:
-                text: ${output.action}
-                enabled: true
-                point: "50%,50%"
-                retryTapIfNoChange: false
-                waitToSettleTimeoutMs: 250
+            - runFlow:
+                when:
+                  true: ${output.isLever}
+                commands:
+                  - tapOn:
+                      text: ${output.action}
+                      enabled: true
+                      point: "50%,50%"
+                      waitToSettleTimeoutMs: 400
+                  - extendedWaitUntil:
+                      visible:
+                        text: "リール[1-3]を(ビタ押し)?停止|カットイン演出: .+|プレミアムフリーズ演出|次の局へ（親交代）|NEXT PLAYER (親|子) .+。.*TAP TO (START|CONFIRM)"
+                        enabled: true
+                      timeout: 10000
+            - runFlow:
+                when:
+                  true: ${!output.isLever}
+                commands:
+                  - tapOn:
+                      text: ${output.action}
+                      enabled: true
+                      point: "50%,50%"
+                      retryTapIfNoChange: false
+                      waitToSettleTimeoutMs: 250
             - evalScript: "${output.inSpin = output.isLever ? true : output.inSpin}"
             - evalScript: "${output.sawReelStop = output.isLever ? false : output.sawReelStop}"
             - evalScript: ${output.bet = output.isNextRound}
 - assertTrue:
-    condition: ${output.noneSpins >= 3}
-    label: "演出なしモードで3スピン完走"
-- assertTrue:
     condition: ${!output.noneSawPresentation}
     label: "演出なしモード中はカットイン・フリーズ演出が一度も発生しない"
+- assertTrue:
+    condition: ${output.noneSpins >= 3}
+    label: "演出なしモードで3スピン完走"
 - takeScreenshot: 05-play-none-completed
 - scrollUntilVisible:
     element: "出現大"
@@ -174,6 +202,9 @@ appId: com.ku74n1.pinzorolab
 - tapOn:
     text: "出現大"
     waitToSettleTimeoutMs: 500
+- assertVisible:
+    text: "出現大"
+    selected: true
 - takeScreenshot: 06-play-high-selected
 - scrollUntilVisible:
     element: ".*親：.*"
@@ -181,6 +212,7 @@ appId: com.ku74n1.pinzorolab
     timeout: 10000
 - evalScript: ${output.highSpins = 0}
 - evalScript: ${output.highSawCutin = false}
+- evalScript: ${output.highDone = false}
 - evalScript: ${output.bet = false}
 - evalScript: ${output.inSpin = false}
 - evalScript: ${output.sawProgress = false}
@@ -189,7 +221,7 @@ appId: com.ku74n1.pinzorolab
 - repeat:
     times: 100
     while:
-      true: ${(!output.highSawCutin || output.highSpins < 2) && output.highSpins < 6 && Date.now() < output.deadline}
+      true: ${!output.highDone && Date.now() < output.deadline}
     commands:
       - runFlow:
           when:
@@ -217,6 +249,11 @@ appId: com.ku74n1.pinzorolab
                 element: ".*親：.*"
                 direction: UP
                 timeout: 10000
+            - extendedWaitUntil:
+                visible:
+                  text: "スタートレバーを引く"
+                  enabled: true
+                timeout: 10000
             - evalScript: ${output.bet = false}
       - copyTextFrom:
           text: "スタートレバーを引く|リール[1-3]を(ビタ押し)?停止|次の局へ（親交代）|カットイン演出: .+|プレミアムフリーズ演出|NEXT PLAYER (親|子) .+。.*TAP TO (START|CONFIRM)"
@@ -238,10 +275,11 @@ appId: com.ku74n1.pinzorolab
             - evalScript: ${output.highSpins += 1}
             - evalScript: ${output.inSpin = false}
             - evalScript: ${output.sawProgress = false}
-            - evalScript: ${console.log("highSpins=" + output.highSpins + " highSawCutin=" + output.highSawCutin)}
+            - evalScript: ${output.highDone = (output.highSawCutin && output.highSpins >= 2) || output.highSpins >= 6}
+            - evalScript: ${console.log("highSpins=" + output.highSpins + " highSawCutin=" + output.highSawCutin + " highDone=" + output.highDone)}
       - runFlow:
           when:
-            true: ${output.isTurnBanner && Date.now() < output.deadline}
+            true: ${output.isTurnBanner && !output.highDone && Date.now() < output.deadline}
           commands:
             - assertTrue: ${output.same < 4}
             - tapOn:
@@ -254,14 +292,14 @@ appId: com.ku74n1.pinzorolab
                 timeout: 10000
       - runFlow:
           when:
-            true: ${output.isFreeze && Date.now() < output.deadline}
+            true: ${output.isFreeze && !output.highDone && Date.now() < output.deadline}
           commands:
             - extendedWaitUntil:
                 notVisible: "プレミアムフリーズ演出"
                 timeout: 12000
       - runFlow:
           when:
-            true: ${output.isCutin && Date.now() < output.deadline}
+            true: ${output.isCutin && !output.highDone && Date.now() < output.deadline}
           commands:
             - runFlow:
                 when:
@@ -278,15 +316,33 @@ appId: com.ku74n1.pinzorolab
                 optional: true
       - runFlow:
           when:
-            true: ${!output.isTurnBanner && !output.isCutin && !output.isFreeze && Date.now() < output.deadline}
+            true: ${!output.isTurnBanner && !output.isCutin && !output.isFreeze && !output.highDone && Date.now() < output.deadline}
           commands:
             - assertTrue: ${output.same < 4}
-            - tapOn:
-                text: ${output.action}
-                enabled: true
-                point: "50%,50%"
-                retryTapIfNoChange: false
-                waitToSettleTimeoutMs: 250
+            - runFlow:
+                when:
+                  true: ${output.isLever}
+                commands:
+                  - tapOn:
+                      text: ${output.action}
+                      enabled: true
+                      point: "50%,50%"
+                      waitToSettleTimeoutMs: 400
+                  - extendedWaitUntil:
+                      visible:
+                        text: "リール[1-3]を(ビタ押し)?停止|カットイン演出: .+|プレミアムフリーズ演出|次の局へ（親交代）|NEXT PLAYER (親|子) .+。.*TAP TO (START|CONFIRM)"
+                        enabled: true
+                      timeout: 10000
+            - runFlow:
+                when:
+                  true: ${!output.isLever}
+                commands:
+                  - tapOn:
+                      text: ${output.action}
+                      enabled: true
+                      point: "50%,50%"
+                      retryTapIfNoChange: false
+                      waitToSettleTimeoutMs: 250
             - evalScript: "${output.inSpin = output.isLever ? true : output.inSpin}"
             - evalScript: "${output.sawProgress = output.isLever ? false : output.sawProgress}"
             - evalScript: ${output.bet = output.isNextRound}

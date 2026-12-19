@@ -13,7 +13,6 @@ import {
 import {
   derivePresentationRng,
   getPresentationFrequencyOption,
-  isPresentationFrequency,
   resolvePresentationFrequency,
 } from "@/domain/games/chinchiro/presentationFrequency";
 import {
@@ -94,12 +93,6 @@ describe("presentationFrequency model, option table, and RNG derivation", () => 
       ["normal", "通常"],
       ["none", "演出なし"],
     ]);
-
-    expect(isPresentationFrequency("high")).toBe(true);
-    expect(isPresentationFrequency("normal")).toBe(true);
-    expect(isPresentationFrequency("none")).toBe(true);
-    expect(isPresentationFrequency("fast")).toBe(false);
-    expect(isPresentationFrequency(null)).toBe(false);
 
     expect(resolvePresentationFrequency(undefined)).toBe("normal");
     expect(resolvePresentationFrequency("high")).toBe("high");

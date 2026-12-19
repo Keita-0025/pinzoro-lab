@@ -14,6 +14,8 @@ interface PresentationFrequencySelectorProps {
   readonly showDescription?: boolean;
 }
 
+const COMPACT_HIT_SLOP = { top: 6, bottom: 6, left: 2, right: 2 } as const;
+
 export function PresentationFrequencySelector({
   value,
   onChange,
@@ -23,12 +25,19 @@ export function PresentationFrequencySelector({
 }: PresentationFrequencySelectorProps) {
   const selectedOption = getPresentationFrequencyOption(value);
   const isOnline = variant === "online";
+  const compactBoxStyle = isOnline ? styles.onlineCompactContainer : styles.compactContainer;
+  const compactPillBaseStyle = isOnline ? styles.onlineCompactPill : styles.compactPill;
+  const compactPillTextBaseStyle = isOnline ? styles.onlineCompactPillText : styles.compactPillText;
+  const selectedPillStyle = isOnline ? styles.onlinePillSelected : styles.casinoPillSelected;
+  const selectedTextStyle = isOnline
+    ? styles.onlinePillTextSelected
+    : styles.casinoPillTextSelected;
 
   return (
-    <View style={compact ? styles.compactContainer : styles.container}>
+    <View style={compact ? compactBoxStyle : styles.container}>
       {compact ? (
         <View style={styles.compactHeader}>
-          <Text style={styles.compactLabel}>演出頻度</Text>
+          <Text style={isOnline ? styles.onlineLabel : styles.compactLabel}>演出頻度</Text>
           <View style={styles.compactRow}>
             {PRESENTATION_FREQUENCY_OPTIONS.map((option) => {
               const selected = option.id === value;
@@ -37,10 +46,11 @@ export function PresentationFrequencySelector({
                   key={option.id}
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
+                  hitSlop={COMPACT_HIT_SLOP}
                   onPress={() => onChange(option.id)}
-                  style={[styles.compactPill, selected && styles.casinoPillSelected]}
+                  style={[compactPillBaseStyle, selected && selectedPillStyle]}
                 >
-                  <Text style={[styles.compactPillText, selected && styles.casinoPillTextSelected]}>
+                  <Text style={[compactPillTextBaseStyle, selected && selectedTextStyle]}>
                     {option.label}
                   </Text>
                 </Pressable>
@@ -62,14 +72,13 @@ export function PresentationFrequencySelector({
                   onPress={() => onChange(option.id)}
                   style={[
                     isOnline ? styles.onlinePill : styles.casinoPill,
-                    selected && (isOnline ? styles.onlinePillSelected : styles.casinoPillSelected),
+                    selected && selectedPillStyle,
                   ]}
                 >
                   <Text
                     style={[
                       isOnline ? styles.onlinePillText : styles.casinoPillText,
-                      selected &&
-                        (isOnline ? styles.onlinePillTextSelected : styles.casinoPillTextSelected),
+                      selected && selectedTextStyle,
                     ]}
                   >
                     {option.label}
@@ -102,6 +111,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     gap: 6,
   },
+  onlineCompactContainer: {
+    backgroundColor: "#1E1E2E",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#2E2E42",
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    gap: 6,
+  },
   compactHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -124,12 +142,30 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
     borderColor: CASINO_THEME.subtleBorder,
-    paddingVertical: 6,
+    minHeight: 34,
+    paddingVertical: 7,
     paddingHorizontal: 10,
     alignItems: "center",
+    justifyContent: "center",
+  },
+  onlineCompactPill: {
+    backgroundColor: "#14141F",
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#2E2E42",
+    minHeight: 34,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    alignItems: "center",
+    justifyContent: "center",
   },
   compactPillText: {
     color: CASINO_THEME.ivoryText,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  onlineCompactPillText: {
+    color: "#D1D5DB",
     fontSize: 12,
     fontWeight: "700",
   },

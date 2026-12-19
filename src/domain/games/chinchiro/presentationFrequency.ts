@@ -1,7 +1,6 @@
 import {
   DEFAULT_PRESENTATION_FREQUENCY,
   PRESENTATION_FREQUENCY_OPTIONS,
-  PRESENTATION_FREQUENCY_VALUES,
   type PresentationFrequency,
   type PresentationFrequencyOption,
 } from "@/domain/games/chinchiro/presentationFrequency.data";
@@ -9,13 +8,6 @@ import type { Rng } from "@/domain/games/chinchiro/probability";
 
 const PRESENTATION_SEED_MIX = 0x9e3779b9;
 const UINT32_RANGE = 4294967296;
-
-export function isPresentationFrequency(value: unknown): value is PresentationFrequency {
-  return (
-    typeof value === "string" &&
-    (PRESENTATION_FREQUENCY_VALUES as readonly string[]).includes(value)
-  );
-}
 
 export function resolvePresentationFrequency(
   frequency: PresentationFrequency | undefined,
