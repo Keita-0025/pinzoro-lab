@@ -279,5 +279,34 @@ describe("slotAttemptLifecycle", () => {
       config,
     ).state;
     expect(shouldUnlockAbortedVitaReel(completed, 2, true, false)).toBe(false);
+
+    const frozenSpinning = {
+      ...after2,
+      freeze: { triggered: true, trigger: after2.freeze.trigger },
+    };
+    expect(shouldUnlockAbortedVitaReel(frozenSpinning, 2, false, false)).toBe(true);
+    expect(shouldUnlockAbortedVitaReel(frozenSpinning, 0, false, false)).toBe(false);
+  });
+
+  it("フリーズ第3自動停止コミット後のクールダウン中はdisabledになってもsuspend_freezeせずkeepを返す", () => {
+    const config: SlotSpinConfig = { allowVita: false };
+    let state = createSpinStateWithSeq([0.05, 0.05, 0.05, 0.01, 0.1, 0.1, 0.5], config);
+    expect(state.freeze.triggered).toBe(true);
+    for (const reelIndex of [0, 1, 2] as const) {
+      state = transitionSlotSpin(state, { type: "REEL_STOP", reelIndex }, config).state;
+    }
+    expect(state.phase).toBe("completed");
+    expect(state.freeze.triggered).toBe(true);
+
+    expect(
+      resolveSlotAttemptLifecycleAction({
+        disabled: true,
+        rollAttemptKey: "round:2:actor:child1:roll:0",
+        inFlightAttemptKey: null,
+        spinState: state,
+        isResultCommitted: true,
+        isFreezeLocked: true,
+      }),
+    ).toBe("keep");
   });
 });

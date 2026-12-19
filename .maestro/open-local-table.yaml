@@ -35,6 +35,6 @@ appId: com.ku74n1.pinzorolab
     text: ".*テーブルを開く（チンチロ）.*"
     waitToSettleTimeoutMs: 3000
 - extendedWaitUntil:
-    visible: ".*親：プレイヤー1.*"
+    visible: ".*親：PLAYER 1.*"
     timeout: 20000
 - takeScreenshot: 04-local-play

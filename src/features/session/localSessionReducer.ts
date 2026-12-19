@@ -603,7 +603,7 @@ export function localSessionReducer(
       const players = action.playerNames.map((name, index) => ({
         id: `local-${index + 1}`,
         userId: null,
-        displayName: name.trim() || `プレイヤー${index + 1}`,
+        displayName: name.trim() || `PLAYER ${index + 1}`,
       }));
       const baseSession = createSession({
         id: `local-session-${Date.now()}`,

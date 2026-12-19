@@ -47,7 +47,7 @@ appId: com.ku74n1.pinzorolab
     text: ".*テーブルを開く（チンチロ）.*"
     waitToSettleTimeoutMs: 3000
 - extendedWaitUntil:
-    visible: ".*親：プレイヤー1.*"
+    visible: ".*親：PLAYER 1.*"
     timeout: 20000
 - scrollUntilVisible:
     element:
@@ -77,17 +77,53 @@ appId: com.ku74n1.pinzorolab
                 direction: DOWN
                 timeout: 15000
             - tapOn: "全員デフォルトBET（500）で即開始"
+            - extendedWaitUntil:
+                visible:
+                  text: "NEXT PLAYER (親|子) .+。.*TAP TO (START|CONFIRM)"
+                  enabled: true
+                timeout: 15000
+            - tapOn:
+                text: "NEXT PLAYER (親|子) .+。.*TAP TO (START|CONFIRM)"
+                enabled: true
+                point: "50%,50%"
+                waitToSettleTimeoutMs: 500
+            - extendedWaitUntil:
+                notVisible: "NEXT PLAYER (親|子) .+。.*TAP TO (START|CONFIRM)"
+                timeout: 10000
             - scrollUntilVisible:
                 element: ".*親：.*"
                 direction: UP
                 timeout: 10000
-            - assertVisible: "スタートレバーを引く"
+            - extendedWaitUntil:
+                visible:
+                  text: "スタートレバーを引く"
+                  enabled: true
+                timeout: 10000
             - evalScript: ${output.needBet = false}
       - copyTextFrom:
-          text: "スタートレバーを引く|リール[1-3]を(ビタ押し)?停止|次の局へ（親交代）|カットイン演出: .+"
+          text: "スタートレバーを引く|リール[1-3]を(ビタ押し)?停止|次の局へ（親交代）|カットイン演出: .+|プレミアムフリーズ演出|NEXT PLAYER (親|子) .+。.*TAP TO (START|CONFIRM)"
           enabled: true
           index: 0
       - evalScript: ${output.action = maestro.copiedText}
+      - runFlow:
+          when:
+            true: ${output.action.startsWith("NEXT PLAYER ")}
+          commands:
+            - tapOn:
+                text: "NEXT PLAYER (親|子) .+。.*TAP TO (START|CONFIRM)"
+                enabled: true
+                point: "50%,50%"
+                waitToSettleTimeoutMs: 500
+            - extendedWaitUntil:
+                notVisible: "NEXT PLAYER (親|子) .+。.*TAP TO (START|CONFIRM)"
+                timeout: 10000
+      - runFlow:
+          when:
+            true: ${output.action === "プレミアムフリーズ演出"}
+          commands:
+            - extendedWaitUntil:
+                notVisible: "プレミアムフリーズ演出"
+                timeout: 12000
       - runFlow:
           when:
             true: ${output.action.startsWith("カットイン演出")}
@@ -97,9 +133,10 @@ appId: com.ku74n1.pinzorolab
                 point: "50%,50%"
                 retryTapIfNoChange: false
                 waitToSettleTimeoutMs: 150
+                optional: true
       - runFlow:
           when:
-            true: ${!output.action.startsWith("カットイン演出") && !output.action.startsWith("次の局へ")}
+            true: ${!output.action.startsWith("NEXT PLAYER ") && output.action !== "プレミアムフリーズ演出" && !output.action.startsWith("カットイン演出") && !output.action.startsWith("次の局へ")}
           commands:
             - tapOn:
                 text: ${output.action}

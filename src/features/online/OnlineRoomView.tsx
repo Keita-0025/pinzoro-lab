@@ -157,6 +157,7 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
       {status === "playing" && room.activeRound && (
         <OnlineActiveRoundSection
           activeRound={room.activeRound}
+          activeRoundNo={room.activeRoundNo}
           participants={snapshot.participants}
           activePlayer={room.activePlayer}
           rollAttemptKey={room.rollAttemptKey}
@@ -165,6 +166,8 @@ export function OnlineRoomView({ sessionId, onExit }: OnlineRoomViewProps) {
           isSettling={room.isSettling}
           isMutating={room.isMutating}
           isMyTurn={room.isMyTurn}
+          turnBannerGateStatus={room.turnBannerGateStatus}
+          onAcknowledgeTurnBanner={room.acknowledgeTurnBanner}
           onNextRound={() => void room.nextRound()}
           onRollComplete={room.submitMyRoll}
           onBlackjackAction={room.submitBlackjackAction}

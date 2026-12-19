@@ -634,4 +634,13 @@ describe("localSessionReducer spectator participation and rebuy", () => {
     expect(state.session?.currentParentIndex).toBe(3);
     expect(state.session?.cycleNo).toBe(1);
   });
+
+  it("空文字プレイヤー名は PLAYER N へフォールバックし、任意の入力名はそのまま保持する", () => {
+    const state = startChinchiro(["", "  カスタム太郎  ", "   "]);
+    expect(state.session?.participants.map((p) => p.displayName)).toEqual([
+      "PLAYER 1",
+      "カスタム太郎",
+      "PLAYER 3",
+    ]);
+  });
 });
