@@ -179,6 +179,7 @@ export default function LocalPlayScreen() {
     applyRoll,
     applyBlackjackAction,
     switchGame,
+    setPresentationFrequency,
     nextRound,
     continueWithShortageSpectators,
     addChips,
@@ -318,6 +319,7 @@ export default function LocalPlayScreen() {
           baseBet={config.baseBet}
           allowVita={config.allowVita}
           vitaTriggerRate={config.vitaTriggerRate}
+          presentationFrequency={config.presentationFrequency}
           rejoinChoice={
             <SpectatorRejoinChoiceCard
               candidates={rejoinCandidates}
@@ -332,6 +334,7 @@ export default function LocalPlayScreen() {
           onSkipBet={skipBetPhaseWithDefault}
           onApplyRoll={applyRoll}
           onApplyBlackjackAction={applyBlackjackAction}
+          onChangePresentationFrequency={setPresentationFrequency}
           onNextRound={nextRound}
           onContinueWithShortageSpectators={continueWithShortageSpectators}
           onOpenAddChips={() => openAddChips(null)}

@@ -5,6 +5,7 @@ import { CASINO_THEME } from "@/components/casino/theme.data";
 import { PlayerRoleBadge } from "@/components/PlayerColorBadge";
 import type { ActiveRound } from "@/domain/games/activeRound";
 import type { BlackjackAction } from "@/domain/games/blackjack/roundState";
+import type { PresentationFrequency } from "@/domain/games/chinchiro/presentationFrequency.data";
 import { formatChinchiroRollAttemptKey } from "@/domain/games/chinchiro/roundState";
 import type { DiceRoll } from "@/domain/games/chinchiro/rules";
 import { createChinchiroTurnBannerDescriptor } from "@/domain/games/chinchiro/turnBanner";
@@ -17,6 +18,7 @@ import { PARENT_GOLD_DECORATION } from "@/domain/session/playerColors.data";
 import type { GameType, SessionState } from "@/domain/session/session";
 import { BlackjackTableView } from "@/features/games/blackjack/BlackjackTableView";
 import { formatHandLabel, getHandAccentColor } from "@/features/games/chinchiro/handLabel";
+import { PresentationFrequencySelector } from "@/features/games/chinchiro/PresentationFrequencySelector";
 import { SlotMachineRenderer } from "@/features/games/chinchiro/renderers/slot/SlotMachineRenderer";
 import { LocalMemberRosterCard } from "@/features/session/LocalMemberRosterCard";
 import { LocalPauseCard } from "@/features/session/LocalPauseCard";
@@ -280,12 +282,14 @@ export function ActiveGameStageSection({
   baseBet,
   allowVita,
   vitaTriggerRate,
+  presentationFrequency,
   rejoinChoice,
   pendingRejoinChoiceCount,
   onConfirmBet,
   onSkipBet,
   onApplyRoll,
   onApplyBlackjackAction,
+  onChangePresentationFrequency,
   onNextRound,
   onContinueWithShortageSpectators,
   onOpenAddChips,
@@ -305,12 +309,14 @@ export function ActiveGameStageSection({
   readonly baseBet: number;
   readonly allowVita: boolean;
   readonly vitaTriggerRate: number;
+  readonly presentationFrequency: PresentationFrequency;
   readonly rejoinChoice: ReactNode;
   readonly pendingRejoinChoiceCount: number;
   readonly onConfirmBet: (childId: string, roundIndex: number, amount: number) => void;
   readonly onSkipBet: () => void;
   readonly onApplyRoll: (dice: DiceRoll) => void;
   readonly onApplyBlackjackAction: (action: BlackjackAction) => void;
+  readonly onChangePresentationFrequency: (frequency: PresentationFrequency) => void;
   readonly onNextRound: () => void;
   readonly onContinueWithShortageSpectators: () => void;
   readonly onOpenAddChips: () => void;
@@ -380,19 +386,27 @@ export function ActiveGameStageSection({
       />
 
       {activeRound.gameType === "chinchiro" ? (
-        <View style={styles.slotStageExpand}>
-          <SlotMachineRenderer
-            disabled={isSettled}
-            allowVita={allowVita}
-            vitaTriggerRate={vitaTriggerRate}
-            rollAttemptKey={rollAttemptKey}
-            playerName={activePlayer?.displayName}
-            remainingRolls={remainingRolls}
-            tableLabel={tableLabel}
-            turnBanner={turnBanner}
-            onRollComplete={onApplyRoll}
+        <>
+          <View style={styles.slotStageExpand}>
+            <SlotMachineRenderer
+              disabled={isSettled}
+              allowVita={allowVita}
+              vitaTriggerRate={vitaTriggerRate}
+              presentationFrequency={presentationFrequency}
+              rollAttemptKey={rollAttemptKey}
+              playerName={activePlayer?.displayName}
+              remainingRolls={remainingRolls}
+              tableLabel={tableLabel}
+              turnBanner={turnBanner}
+              onRollComplete={onApplyRoll}
+            />
+          </View>
+          <PresentationFrequencySelector
+            compact
+            value={presentationFrequency}
+            onChange={onChangePresentationFrequency}
           />
-        </View>
+        </>
       ) : (
         <BlackjackTableView
           round={activeRound.state}

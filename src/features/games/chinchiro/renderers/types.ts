@@ -1,3 +1,4 @@
+import type { PresentationFrequency } from "@/domain/games/chinchiro/presentationFrequency.data";
 import type { ChinchiroHand, DiceRoll } from "@/domain/games/chinchiro/rules";
 import type { TurnBannerDescriptor } from "@/domain/games/chinchiro/turnBanner";
 
@@ -23,6 +24,7 @@ export type AuthoritativeRollCommitHandler = (
 
 interface ChinchiroRendererBaseProps {
   readonly disabled: boolean;
+  readonly presentationFrequency?: PresentationFrequency;
   readonly rollAttemptKey?: string;
   readonly playerName?: string;
   readonly remainingRolls?: number;

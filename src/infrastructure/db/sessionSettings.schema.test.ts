@@ -13,23 +13,40 @@ describe("parseSessionSettings", () => {
       maxRolls: 3,
       allowVita: false,
       vitaTriggerRate: 0.15,
+      presentationFrequency: "normal",
       chipTheme: "classic",
     });
   });
 
-  it("gameTypeにblackjackを指定してパースできる", () => {
+  it("gameTypeとpresentationFrequencyの正当値をパースできる", () => {
     expect(parseSessionSettings({ gameType: "blackjack" }).gameType).toBe("blackjack");
+    expect(parseSessionSettings({ presentationFrequency: "high" }).presentationFrequency).toBe(
+      "high",
+    );
+    expect(parseSessionSettings({ presentationFrequency: "normal" }).presentationFrequency).toBe(
+      "normal",
+    );
+    expect(parseSessionSettings({ presentationFrequency: "none" }).presentationFrequency).toBe(
+      "none",
+    );
   });
 
-  it("不正なベット額や確率値・未対応ゲーム種別で例外を送出する", () => {
+  it("不正なベット額や確率値・未対応ゲーム種別・不正な演出頻度で例外を送出する", () => {
     expect(() => parseSessionSettings({ baseBet: 0 })).toThrow();
     expect(() => parseSessionSettings({ baseBet: "100" })).toThrow();
     expect(() => parseSessionSettings({ vitaTriggerRate: 1.5 })).toThrow();
     expect(() => parseSessionSettings({ gameType: "poker" })).toThrow();
+    expect(() => parseSessionSettings({ presentationFrequency: "turbo" })).toThrow();
   });
 
   it("safeParseSessionSettingsは壊れた設定でも例外を出さずデフォルトへフォールバックする", () => {
     expect(safeParseSessionSettings({ baseBet: 250 }).baseBet).toBe(250);
+    expect(safeParseSessionSettings({ presentationFrequency: "high" }).presentationFrequency).toBe(
+      "high",
+    );
+    expect(safeParseSessionSettings({ presentationFrequency: "invalid" })).toEqual(
+      parseSessionSettings({}),
+    );
     expect(safeParseSessionSettings({ baseBet: 0 })).toEqual(parseSessionSettings({}));
     expect(safeParseSessionSettings("broken")).toEqual(parseSessionSettings({}));
     expect(safeParseSessionSettings(null)).toEqual(parseSessionSettings({}));
