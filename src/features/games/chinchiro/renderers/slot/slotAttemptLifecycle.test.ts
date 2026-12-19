@@ -13,6 +13,7 @@ import {
   resolveRemainingFreezeReels,
   resolveSlotAttemptLifecycleAction,
   shouldAcceptAuthoritativeRollResult,
+  shouldPlayCommittedWinSound,
   shouldUnlockAbortedVitaReel,
 } from "@/features/games/chinchiro/renderers/slot/slotAttemptLifecycle";
 
@@ -397,5 +398,48 @@ describe("slotAttemptLifecycle", () => {
         isCommittingRoll: false,
       }),
     ).toBe("reset");
+  });
+
+  it("shouldPlayCommittedWinSoundは確定成功後の勝ち役・フリーズのみtrueを返し未確定や目なし・ヒフミではfalseを返す", () => {
+    const config: SlotSpinConfig = { allowVita: false };
+    const completeWithDice = (
+      dice: readonly [1 | 2 | 3 | 4 | 5 | 6, 1 | 2 | 3 | 4 | 5 | 6, 1 | 2 | 3 | 4 | 5 | 6],
+    ) => {
+      let state = transitionSlotSpin(
+        createInitialSlotSpinState(),
+        { type: "SPIN_START", predeterminedDice: dice },
+        config,
+        () => 0.99,
+      ).state;
+      for (const reelIndex of [0, 1, 2] as const) {
+        state = transitionSlotSpin(
+          state,
+          { type: "REEL_STOP", reelIndex },
+          config,
+          () => 0.99,
+        ).state;
+      }
+      return state;
+    };
+
+    const shigoro = completeWithDice([4, 5, 6]);
+    const menashi = completeWithDice([1, 4, 6]);
+    const hifumi = completeWithDice([1, 2, 3]);
+    let freezeCompleted = createSpinStateWithSeq([0.05, 0.05, 0.05, 0.01, 0.1, 0.1, 0.5], config);
+    for (const reelIndex of [0, 1, 2] as const) {
+      freezeCompleted = transitionSlotSpin(
+        freezeCompleted,
+        { type: "REEL_STOP", reelIndex },
+        config,
+      ).state;
+    }
+
+    expect(shouldPlayCommittedWinSound(shigoro, false)).toBe(false);
+    expect(shouldPlayCommittedWinSound(shigoro, true)).toBe(true);
+    expect(shouldPlayCommittedWinSound(freezeCompleted, false)).toBe(false);
+    expect(shouldPlayCommittedWinSound(freezeCompleted, true)).toBe(true);
+    expect(shouldPlayCommittedWinSound(menashi, true)).toBe(false);
+    expect(shouldPlayCommittedWinSound(hifumi, true)).toBe(false);
+    expect(shouldPlayCommittedWinSound(createInitialSlotSpinState(), true)).toBe(false);
   });
 });

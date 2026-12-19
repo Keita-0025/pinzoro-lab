@@ -1,4 +1,4 @@
-import { getActiveRoundParentId, isActiveRoundSettled } from "@/domain/games/activeRound";
+import { isActiveRoundSettled } from "@/domain/games/activeRound";
 import { createStandardDeck, type PlayingCard, shuffleDeck } from "@/domain/games/blackjack/cards";
 import type { TrackedActiveRound } from "@/domain/games/chinchiro/onlineRollSync";
 import {
@@ -9,7 +9,6 @@ import type { PendingOnlineRoundStart } from "@/domain/session/onlineRoundStartE
 import {
   createTrackedRoundFromOnlineLineup,
   isValidOnlineLineupForParticipants,
-  resolveOnlinePlanCycleNo,
 } from "@/domain/session/onlineRoundSync";
 import {
   mergeShortageSpectatorIds,
@@ -17,9 +16,12 @@ import {
 } from "@/domain/session/participation";
 import type { GameType } from "@/domain/session/session";
 import {
+  type ChinchiroHostSettlementAuthority,
+  createOnlineHostSettlementCoordinator,
+} from "@/features/online/onlineHostSettlement";
+import {
   broadcastDealtRound,
   buildActiveRoundLineup,
-  isStillCurrentSettledRound,
   needsSettlementFlushBeforeSwitch,
   resolveDealLineupForHost,
   shouldPreserveActiveChinchiroRound,
@@ -62,6 +64,7 @@ export interface OnlineHostActionCoreDeps {
   readonly setLastEventText: (text: string) => void;
   readonly setError: (message: string | null) => void;
   readonly repository: OnlineHostRepository;
+  readonly ensureChinchiroSettlementPersisted?: ChinchiroHostSettlementAuthority;
   readonly createBlackjackDeck?: () => readonly PlayingCard[];
 }
 
@@ -88,100 +91,12 @@ function hasSameIdSet(left: readonly string[], right: readonly string[]): boolea
 export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
   const { repository } = deps;
   const createBlackjackDeck = deps.createBlackjackDeck ?? (() => shuffleDeck(createStandardDeck()));
-
-  const refreshUntilSettledSynced = async (targetRoundNo: number): Promise<RoomSnapshot | null> => {
-    const refreshed = await deps.refresh();
-    if (
-      refreshed &&
-      refreshed.roundCount >= targetRoundNo &&
-      refreshed.session.settings.pendingSettlement == null
-    ) {
-      return refreshed;
-    }
-    return deps.refresh();
-  };
-
-  const persistAndBroadcastSettlement = async (
-    tracked: TrackedActiveRound,
-    currentSnap: RoomSnapshot,
-  ) => {
-    const nextCycleNo =
-      tracked.cycleNo ??
-      resolveOnlinePlanCycleNo(
-        planSnapshotNextRound(currentSnap),
-        currentSnap.lastRound?.cycleNo ?? 1,
-      );
-    await repository.recordOnlineRound({
-      sessionId: deps.sessionId,
-      gameType: tracked.round.gameType,
-      cycleNo: nextCycleNo,
-      roundNo: tracked.roundNo,
-      parentParticipantId: getActiveRoundParentId(tracked.round),
-      chipDeltas: tracked.round.state.chipDeltas,
-      participants: currentSnap.participants,
-    });
-    await deps.channelRef.current?.broadcast({
-      type: "ROUND_SETTLED",
-      roundNo: tracked.roundNo,
-      cycleNo: nextCycleNo,
-      chipDeltas: tracked.round.state.chipDeltas,
-    });
-    await refreshUntilSettledSynced(tracked.roundNo);
-  };
-
-  const resumePendingSettlementIfNeeded = async (
-    snap: RoomSnapshot,
-  ): Promise<RoomSnapshot | null> => {
-    const pending = snap.session.settings.pendingSettlement;
-    if (!pending) return snap;
-    deps.settlingRoundNoRef.current = pending.roundNo;
-    deps.setIsSettling(true);
-    try {
-      await repository.recordOnlineRound({
-        sessionId: deps.sessionId,
-        gameType: pending.gameType,
-        cycleNo: pending.cycleNo,
-        roundNo: pending.roundNo,
-        parentParticipantId: pending.parentParticipantId,
-        chipDeltas: pending.chipDeltas,
-        participants: snap.participants,
-      });
-      await deps.channelRef.current?.broadcast({
-        type: "ROUND_SETTLED",
-        roundNo: pending.roundNo,
-        cycleNo: pending.cycleNo,
-        chipDeltas: pending.chipDeltas,
-      });
-      const finalSnap = await refreshUntilSettledSynced(pending.roundNo);
-      return finalSnap &&
-        finalSnap.roundCount >= pending.roundNo &&
-        finalSnap.session.settings.pendingSettlement == null
-        ? finalSnap
-        : null;
-    } finally {
-      if (deps.settlingRoundNoRef.current === pending.roundNo) {
-        deps.settlingRoundNoRef.current = null;
-      }
-      deps.setIsSettling(false);
-    }
-  };
-
-  const runSettleAsHost = async (tracked: TrackedActiveRound, fallbackSnap: RoomSnapshot) => {
-    const currentSnap = deps.snapshotRef.current ?? fallbackSnap;
-    const currentTracked = deps.trackedRoundRef.current;
-    try {
-      if (isStillCurrentSettledRound(tracked, currentTracked, currentSnap)) {
-        await persistAndBroadcastSettlement(tracked, currentSnap);
-      }
-    } catch (err: unknown) {
-      deps.setError(err instanceof Error ? err.message : "精算の保存に失敗しました");
-    } finally {
-      if (deps.settlingRoundNoRef.current === tracked.roundNo) {
-        deps.settlingRoundNoRef.current = null;
-      }
-      deps.setIsSettling(false);
-    }
-  };
+  const {
+    refreshUntilSettledSynced,
+    runSettleAsHost,
+    ensureSettledPersistedAsHost,
+    persistSettledDuringTransitionIfNeeded,
+  } = createOnlineHostSettlementCoordinator(deps);
 
   const settleIfHost = (tracked: TrackedActiveRound, currentSnap: RoomSnapshot) => {
     if (
@@ -290,34 +205,6 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
     await publishDealtRoundAsHost({ ...snap, session: updatedSession }, resolved.lineup, prepared);
   };
 
-  const ensureSettledPersistedAsHost = async (
-    currentTracked: TrackedActiveRound | null,
-    currentSnap: RoomSnapshot,
-  ): Promise<RoomSnapshot | null> => {
-    let snap: RoomSnapshot | null = currentSnap;
-    if (snap.session.settings.pendingSettlement != null) {
-      snap = await resumePendingSettlementIfNeeded(snap);
-      if (!snap || snap.session.settings.pendingSettlement != null) return null;
-    }
-
-    if (
-      currentTracked &&
-      isActiveRoundSettled(currentTracked.round) &&
-      snap.roundCount < currentTracked.roundNo
-    ) {
-      deps.settlingRoundNoRef.current = currentTracked.roundNo;
-      deps.setIsSettling(true);
-      await runSettleAsHost(currentTracked, snap);
-      const afterSettle = deps.snapshotRef.current;
-      return afterSettle &&
-        afterSettle.roundCount >= currentTracked.roundNo &&
-        afterSettle.session.settings.pendingSettlement == null
-        ? afterSettle
-        : null;
-    }
-    return snap.session.settings.pendingSettlement == null ? snap : null;
-  };
-
   const flushSettlementBeforeTransition = async (
     currentSnap: RoomSnapshot,
   ): Promise<RoomSnapshot | null> => {
@@ -344,28 +231,6 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
       return null;
     }
     return settledSnap;
-  };
-
-  const persistSettledDuringTransitionIfNeeded = async (fallbackSnap: RoomSnapshot) => {
-    const settledTracked = deps.trackedRoundRef.current;
-    const currentSnap = deps.snapshotRef.current ?? fallbackSnap;
-    if (
-      !settledTracked ||
-      !isActiveRoundSettled(settledTracked.round) ||
-      currentSnap.roundCount >= settledTracked.roundNo
-    ) {
-      return;
-    }
-    deps.settlingRoundNoRef.current = settledTracked.roundNo;
-    deps.setIsSettling(true);
-    try {
-      await persistAndBroadcastSettlement(settledTracked, currentSnap);
-    } finally {
-      if (deps.settlingRoundNoRef.current === settledTracked.roundNo) {
-        deps.settlingRoundNoRef.current = null;
-      }
-      deps.setIsSettling(false);
-    }
   };
 
   const clearTrackedRoundState = () => {
