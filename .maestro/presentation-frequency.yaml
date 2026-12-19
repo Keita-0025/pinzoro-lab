@@ -347,7 +347,7 @@ appId: com.ku74n1.pinzorolab
             - evalScript: "${output.sawProgress = output.isLever ? false : output.sawProgress}"
             - evalScript: ${output.bet = output.isNextRound}
 - assertTrue:
-    condition: ${output.highSawCutin}
-    label: "出現大モードでカットイン演出の発生を確認"
+    condition: ${output.highDone && output.highSawCutin}
+    label: "出現大モードでカットイン演出の発生と規定スピン完走を確認"
 - assertNotVisible: "表示エラーが発生しました"
 - takeScreenshot: 08-play-high-completed

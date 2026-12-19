@@ -36,7 +36,7 @@ const SessionSettingsSchema = z.object({
   vitaTriggerRate: z.number().min(0).max(1).default(0.15),
   presentationFrequency: z
     .enum(PRESENTATION_FREQUENCY_VALUES)
-    .default(DEFAULT_PRESENTATION_FREQUENCY),
+    .catch(DEFAULT_PRESENTATION_FREQUENCY),
   chipTheme: z.enum(["classic"]).default("classic"),
   activeRoundLineup: ActiveRoundLineupSchema.nullable().optional(),
   pendingSettlement: PendingSettlementSchema.nullable().optional(),
