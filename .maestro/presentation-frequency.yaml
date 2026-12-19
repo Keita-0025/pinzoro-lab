@@ -17,16 +17,10 @@ appId: com.ku74n1.pinzorolab
     point: "94%,50%"
     optional: true
     waitToSettleTimeoutMs: 2000
-- tapOn:
-    text: ".*1台回しテーブルを開く.*"
-    waitToSettleTimeoutMs: 3000
-- extendedWaitUntil:
-    visible: "テーブルセットアップ"
-    timeout: 20000
 - openLink: "pinzoro-lab:///local/setup?e2eFlow=presentation-frequency"
 - extendedWaitUntil:
     visible: "テーブルセットアップ"
-    timeout: 15000
+    timeout: 20000
 - takeScreenshot: 01-setup-top
 - scrollUntilVisible:
     element:

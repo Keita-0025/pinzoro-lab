@@ -13,7 +13,7 @@ import {
 function runSeededSpin(rng: (() => number) | undefined, presentationFrequency: "none" | "high") {
   const config: SlotSpinConfig = {
     allowVita: true,
-    vitaTriggerRate: 0.15,
+    vitaTriggerRate: 0.2,
     presentationFrequency,
   };
   const start = transitionSlotSpin(
