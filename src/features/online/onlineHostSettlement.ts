@@ -1,7 +1,10 @@
 import { getActiveRoundParentId, isActiveRoundSettled } from "@/domain/games/activeRound";
 import type { TrackedActiveRound } from "@/domain/games/chinchiro/onlineRollSync";
 import { resolveOnlinePlanCycleNo } from "@/domain/session/onlineRoundSync";
-import { isStillCurrentSettledRound } from "@/features/online/onlineRoomHelpers";
+import {
+  isStillCurrentSettledRound,
+  needsSettlementFlushBeforeSwitch,
+} from "@/features/online/onlineRoomHelpers";
 import { planSnapshotNextRound } from "@/features/online/onlineRoomViewState";
 import type {
   RoomSnapshot,
@@ -37,6 +40,8 @@ export interface OnlineHostSettlementDeps {
   readonly ensureChinchiroSettlementPersisted?: ChinchiroHostSettlementAuthority;
 }
 
+const FALLBACK_SETTLEMENT_ERROR = "未完了の精算を確定できませんでした。再試行してください";
+
 function isPersistedSettlementSnapshot(
   snap: RoomSnapshot | null,
   roundNo: number,
@@ -47,6 +52,8 @@ function isPersistedSettlementSnapshot(
 }
 
 export function createOnlineHostSettlementCoordinator(deps: OnlineHostSettlementDeps) {
+  let reportedChinchiroError = false;
+
   const refreshUntilSettledSynced = async (targetRoundNo: number): Promise<RoomSnapshot | null> => {
     const refreshed = await deps.refresh();
     if (isPersistedSettlementSnapshot(refreshed, targetRoundNo)) return refreshed;
@@ -99,23 +106,29 @@ export function createOnlineHostSettlementCoordinator(deps: OnlineHostSettlement
   ): Promise<{ readonly persisted: boolean; readonly message?: string }> => {
     const authority = deps.ensureChinchiroSettlementPersisted;
     if (!authority) return { persisted: false };
-    return withSettlingLock(input.targetRoundNo, async () => {
-      const result = await authority(input);
-      if (!result.persisted && result.message) deps.setError(result.message);
-      return result;
-    });
+    return withSettlingLock(input.targetRoundNo, () => authority(input));
   };
 
-  const resolvePersistedChinchiroSnap = async (
+  const verifyChinchiroSettlementSynced = async (
     input: ChinchiroHostSettlementInput,
-  ): Promise<RoomSnapshot | null> => {
+  ): Promise<{ readonly snapshot: RoomSnapshot | null; readonly errorMessage?: string }> => {
     const res = await delegateChinchiroSettlement(input);
-    if (!res.persisted) return null;
+    if (!res.persisted) {
+      const errorMessage = res.message ?? FALLBACK_SETTLEMENT_ERROR;
+      deps.setError(errorMessage);
+      reportedChinchiroError = true;
+      return { snapshot: null, errorMessage };
+    }
     const live = deps.snapshotRef.current;
     const synced = isPersistedSettlementSnapshot(live, input.targetRoundNo)
       ? live
       : await refreshUntilSettledSynced(input.targetRoundNo);
-    return isPersistedSettlementSnapshot(synced, input.targetRoundNo) ? synced : null;
+    if (!isPersistedSettlementSnapshot(synced, input.targetRoundNo)) {
+      deps.setError(FALLBACK_SETTLEMENT_ERROR);
+      reportedChinchiroError = true;
+      return { snapshot: null, errorMessage: FALLBACK_SETTLEMENT_ERROR };
+    }
+    return { snapshot: synced };
   };
 
   const resumePendingSettlementIfNeeded = async (
@@ -124,7 +137,7 @@ export function createOnlineHostSettlementCoordinator(deps: OnlineHostSettlement
     const pending = snap.session.settings.pendingSettlement;
     if (!pending) return snap;
     if (pending.gameType === "chinchiro" && deps.ensureChinchiroSettlementPersisted) {
-      return resolvePersistedChinchiroSnap({
+      const verified = await verifyChinchiroSettlementSynced({
         targetRoundNo: pending.roundNo,
         pendingSettlement: {
           sessionId: deps.sessionId,
@@ -134,6 +147,7 @@ export function createOnlineHostSettlementCoordinator(deps: OnlineHostSettlement
           chipDeltas: pending.chipDeltas,
         },
       });
+      return verified.snapshot;
     }
     return withSettlingLock(pending.roundNo, async () => {
       await deps.repository.recordOnlineRound({
@@ -178,7 +192,10 @@ export function createOnlineHostSettlementCoordinator(deps: OnlineHostSettlement
     snap: RoomSnapshot,
   ): Promise<RoomSnapshot | null> => {
     if (currentTracked.round.gameType === "chinchiro" && deps.ensureChinchiroSettlementPersisted) {
-      return resolvePersistedChinchiroSnap({ targetRoundNo: currentTracked.roundNo });
+      const verified = await verifyChinchiroSettlementSynced({
+        targetRoundNo: currentTracked.roundNo,
+      });
+      return verified.snapshot;
     }
     deps.settlingRoundNoRef.current = currentTracked.roundNo;
     deps.setIsSettling(true);
@@ -191,6 +208,7 @@ export function createOnlineHostSettlementCoordinator(deps: OnlineHostSettlement
     currentTracked: TrackedActiveRound | null,
     currentSnap: RoomSnapshot,
   ): Promise<RoomSnapshot | null> => {
+    reportedChinchiroError = false;
     let snap: RoomSnapshot | null = currentSnap;
     if (snap.session.settings.pendingSettlement != null) {
       snap = await resumePendingSettlementIfNeeded(snap);
@@ -207,6 +225,34 @@ export function createOnlineHostSettlementCoordinator(deps: OnlineHostSettlement
     return snap.session.settings.pendingSettlement == null ? snap : null;
   };
 
+  const flushSettlementBeforeTransition = async (
+    currentSnap: RoomSnapshot,
+  ): Promise<RoomSnapshot | null> => {
+    const currentTracked = deps.trackedRoundRef.current;
+    const { hasUnpersistedSettled, hasPendingSettlement } = needsSettlementFlushBeforeSwitch(
+      currentTracked,
+      currentSnap,
+    );
+    if (!hasUnpersistedSettled && !hasPendingSettlement) {
+      return currentSnap;
+    }
+    const settledSnap = await ensureSettledPersistedAsHost(
+      hasUnpersistedSettled ? currentTracked : null,
+      currentSnap,
+    );
+    if (
+      !settledSnap ||
+      settledSnap.session.settings.pendingSettlement != null ||
+      settledSnap.session.status === "finished"
+    ) {
+      if (!settledSnap && !reportedChinchiroError) {
+        deps.setError(FALLBACK_SETTLEMENT_ERROR);
+      }
+      return null;
+    }
+    return settledSnap;
+  };
+
   const persistSettledDuringTransitionIfNeeded = async (fallbackSnap: RoomSnapshot) => {
     const settledTracked = deps.trackedRoundRef.current;
     const currentSnap = deps.snapshotRef.current ?? fallbackSnap;
@@ -218,9 +264,11 @@ export function createOnlineHostSettlementCoordinator(deps: OnlineHostSettlement
       return;
     }
     if (settledTracked.round.gameType === "chinchiro" && deps.ensureChinchiroSettlementPersisted) {
-      const res = await delegateChinchiroSettlement({ targetRoundNo: settledTracked.roundNo });
-      if (!res.persisted) {
-        throw new Error(res.message ?? "未完了の精算を確定できませんでした。再試行してください");
+      const verified = await verifyChinchiroSettlementSynced({
+        targetRoundNo: settledTracked.roundNo,
+      });
+      if (!verified.snapshot) {
+        throw new Error(verified.errorMessage ?? FALLBACK_SETTLEMENT_ERROR);
       }
       return;
     }
@@ -233,6 +281,7 @@ export function createOnlineHostSettlementCoordinator(deps: OnlineHostSettlement
     refreshUntilSettledSynced,
     runSettleAsHost,
     ensureSettledPersistedAsHost,
+    flushSettlementBeforeTransition,
     persistSettledDuringTransitionIfNeeded,
   };
 }

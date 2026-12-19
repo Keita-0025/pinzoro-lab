@@ -492,12 +492,14 @@ export function createOnlineChinchiroService(
         });
       }
 
-      const unpersistedRecord = buildActiveRoundSettlementRecord(
-        statePort.readState(),
-        input.targetRoundNo,
-      );
-      if (unpersistedRecord !== null) {
-        await persistAndBroadcastRecord(unpersistedRecord);
+      if (!pending || pending.roundNo !== input.targetRoundNo) {
+        const unpersistedRecord = buildActiveRoundSettlementRecord(
+          statePort.readState(),
+          input.targetRoundNo,
+        );
+        if (unpersistedRecord !== null) {
+          await persistAndBroadcastRecord(unpersistedRecord);
+        }
       }
       return { persisted: true };
     } catch (err: unknown) {

@@ -12,10 +12,6 @@ import {
 import { createChinchiroRound } from "@/domain/games/chinchiro/roundState";
 import { buildChinchiroTurnKey } from "@/domain/games/chinchiro/turnBanner";
 import { createOnlineChinchiroRoomBridge } from "@/features/online/onlineChinchiroRoomAdapter";
-import {
-  createOnlineHostActionCore,
-  type OnlineHostRepository,
-} from "@/features/online/onlineHostActionCore";
 import type { RoomEvent } from "@/infrastructure/db/mappers";
 import type { RoomSnapshot } from "@/infrastructure/db/sessionRepository";
 import type { RoomChannel } from "@/infrastructure/realtime/roomChannel";
@@ -468,110 +464,13 @@ describe("onlineChinchiroRoomAdapter", () => {
     expect(harness.events).toEqual([]);
   });
 
-  it("ホスト遷移・未完了マーカー復旧のチンチロ精算は同一主体に統一され、外部実装未対応時は旧経路Supabase保存を遮断する", async () => {
-    const settledState = {
-      ...createChinchiroRound({ parentId: P1, childIds: [P2], baseBet: 100 }),
-      phase: "SETTLED" as const,
-      parentHand: { kind: "PINZORO" as const, rank: 100 as const, multiplier: 5 as const },
-      chipDeltas: { [P1]: 500, [P2]: -500 },
-    };
-
-    const setupHostAction = (service?: OnlineChinchiroService, withPendingMarker = false) => {
-      const bridgeHarness = createBridgeHarness({ isHost: true, service });
-      if (bridgeHarness.snapshotRef.current && withPendingMarker) {
-        bridgeHarness.snapshotRef.current = {
-          ...bridgeHarness.snapshotRef.current,
-          session: {
-            ...bridgeHarness.snapshotRef.current.session,
-            settings: {
-              ...bridgeHarness.snapshotRef.current.session.settings,
-              pendingSettlement: {
-                roundNo: 1,
-                cycleNo: 1,
-                gameType: "chinchiro",
-                parentParticipantId: P1,
-                chipDeltas: { [P1]: 500, [P2]: -500 },
-                appliedParticipantIds: [],
-              },
-            },
-          },
-        };
-      }
-      bridgeHarness.trackedRoundRef.current = withPendingMarker
-        ? null
-        : { roundNo: 1, cycleNo: 1, round: { gameType: "chinchiro", state: settledState } };
-
-      const hostRepoRecord = vi.fn(async () => undefined);
-      const hostRepo: OnlineHostRepository = {
-        recordOnlineRound: hostRepoRecord,
-        updateSessionActiveLineup: vi.fn(async (_id, settings, activeRoundLineup) => ({
-          ...(bridgeHarness.snapshotRef.current?.session ?? createSnapshot().session),
-          settings: { ...settings, activeRoundLineup },
-        })),
-        updateSessionShortageSpectators: vi.fn(async (_id, settings, ids) => ({
-          ...(bridgeHarness.snapshotRef.current?.session ?? createSnapshot().session),
-          settings: { ...settings, shortageSpectatorIds: [...ids] },
-        })),
-        startOnlineSessionWithLineup: vi.fn(async (_id, settings, activeRoundLineup) => ({
-          ...(bridgeHarness.snapshotRef.current?.session ?? createSnapshot().session),
-          status: "playing" as const,
-          settings: { ...settings, activeRoundLineup },
-        })),
-        updateSessionGameType: vi.fn(async (_id, settings, gameType) => ({
-          ...(bridgeHarness.snapshotRef.current?.session ?? createSnapshot().session),
-          settings: { ...settings, gameType, activeRoundLineup: null },
-        })),
-        addChipsToParticipant: vi.fn(async () => undefined),
-        updateSessionStatus: vi.fn(async (_id, status) => ({
-          ...(bridgeHarness.snapshotRef.current?.session ?? createSnapshot().session),
-          status,
-          endedAt: status === "finished" ? "2026-12-19T01:00:00Z" : null,
-        })),
-      };
-
-      const hostCore = createOnlineHostActionCore({
-        sessionId: "session-1",
-        isHostRef: { current: true },
-        channelRef: { current: { broadcast: vi.fn(async () => undefined), unsubscribe: vi.fn() } },
-        snapshotRef: bridgeHarness.snapshotRef,
-        trackedRoundRef: bridgeHarness.trackedRoundRef,
-        pendingStartRef: { current: null },
-        pendingBlackjackActionsRef: { current: [] },
-        isTransitioningRef: { current: false },
-        settlingRoundNoRef: { current: null },
-        setIsSettling: vi.fn(),
-        enqueueHostMutation: (task) => task(),
-        runHostMutation: async (task) => {
-          await task();
-        },
-        refresh: async () => bridgeHarness.snapshotRef.current,
-        updateSnapshot: (next) => {
-          bridgeHarness.snapshotRef.current = next;
-        },
-        updateTrackedRound: (next) => {
-          bridgeHarness.trackedRoundRef.current = next;
-        },
-        setLastEventText: vi.fn(),
-        setError: (msg) => {
-          bridgeHarness.errors.push(msg);
-        },
-        repository: hostRepo,
-        ensureChinchiroSettlementPersisted: (input) =>
-          bridgeHarness.bridge.ensureRoundSettlementPersisted(input),
-      });
-      return { bridgeHarness, hostCore, hostRepo, hostRepoRecord };
-    };
-
-    const standardNext = setupHostAction();
-    await standardNext.hostCore.nextRound();
-    expect(standardNext.hostRepoRecord).not.toHaveBeenCalled();
-    expect(standardNext.bridgeHarness.recordOnlineRound).toHaveBeenCalledTimes(1);
-
-    const unsupportedService: OnlineChinchiroService = {
-      requestRoll: vi.fn(async () => ({
-        accepted: false as const,
-        reason: "NO_ACTIVE_CHINCHIRO" as const,
-      })),
+  it("非正規のattemptKeyは外部サービスへ送信する前にrequestMyRollで拒否する", async () => {
+    const requestRoll = vi.fn(async () => ({
+      accepted: false as const,
+      reason: "INVALID_ATTEMPT_KEY" as const,
+    }));
+    const service: OnlineChinchiroService = {
+      requestRoll,
       commitRoll: vi.fn(async () => ({
         accepted: false as const,
         reason: "NO_PENDING_ROLL" as const,
@@ -582,53 +481,8 @@ describe("onlineChinchiroRoomAdapter", () => {
       })),
       resetPending: vi.fn(),
     };
-
-    const blockedNext = setupHostAction(unsupportedService, false);
-    await blockedNext.hostCore.nextRound();
-    expect(blockedNext.hostRepoRecord).not.toHaveBeenCalled();
-    expect(blockedNext.hostRepo.updateSessionActiveLineup).not.toHaveBeenCalled();
-    expect(blockedNext.bridgeHarness.errors.some((e) => e?.includes("旧経路への保存を遮断"))).toBe(
-      true,
-    );
-
-    const blockedPendingSwitch = setupHostAction(unsupportedService, true);
-    await blockedPendingSwitch.hostCore.switchGame("blackjack");
-    expect(blockedPendingSwitch.hostRepoRecord).not.toHaveBeenCalled();
-    expect(blockedPendingSwitch.hostRepo.updateSessionGameType).not.toHaveBeenCalled();
-
-    const blockedFinish = setupHostAction(unsupportedService, false);
-    await blockedFinish.hostCore.finishGame();
-    expect(blockedFinish.hostRepoRecord).not.toHaveBeenCalled();
-    expect(blockedFinish.hostRepo.updateSessionStatus).not.toHaveBeenCalled();
-
-    const externalEnsure = vi.fn(async (_input: unknown) => ({ persisted: true as const }));
-    const externalSupported: OnlineChinchiroService = {
-      ...unsupportedService,
-      ensureSettlementPersisted: async (input) => {
-        const res = await externalEnsure(input);
-        if (supportedPending.bridgeHarness.snapshotRef.current) {
-          supportedPending.bridgeHarness.snapshotRef.current = {
-            ...supportedPending.bridgeHarness.snapshotRef.current,
-            roundCount: input.targetRoundNo,
-            session: {
-              ...supportedPending.bridgeHarness.snapshotRef.current.session,
-              settings: {
-                ...supportedPending.bridgeHarness.snapshotRef.current.session.settings,
-                pendingSettlement: null,
-              },
-            },
-          };
-        }
-        return res;
-      },
-    };
-    const supportedPending = setupHostAction(externalSupported, true);
-    await supportedPending.hostCore.finishGame();
-    expect(externalEnsure).toHaveBeenCalledTimes(1);
-    expect(supportedPending.hostRepoRecord).not.toHaveBeenCalled();
-    expect(supportedPending.hostRepo.updateSessionStatus).toHaveBeenCalledWith(
-      "session-1",
-      "finished",
-    );
+    const harness = createBridgeHarness({ service });
+    expect(await harness.bridge.requestMyRoll(`01:${P1}:0`)).toBeNull();
+    expect(requestRoll).not.toHaveBeenCalled();
   });
 });

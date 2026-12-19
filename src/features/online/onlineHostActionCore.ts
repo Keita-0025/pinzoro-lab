@@ -22,7 +22,6 @@ import {
 import {
   broadcastDealtRound,
   buildActiveRoundLineup,
-  needsSettlementFlushBeforeSwitch,
   resolveDealLineupForHost,
   shouldPreserveActiveChinchiroRound,
 } from "@/features/online/onlineRoomHelpers";
@@ -91,10 +90,12 @@ function hasSameIdSet(left: readonly string[], right: readonly string[]): boolea
 export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
   const { repository } = deps;
   const createBlackjackDeck = deps.createBlackjackDeck ?? (() => shuffleDeck(createStandardDeck()));
+  let pendingSerializedSettlements = 0;
   const {
     refreshUntilSettledSynced,
     runSettleAsHost,
     ensureSettledPersistedAsHost,
+    flushSettlementBeforeTransition,
     persistSettledDuringTransitionIfNeeded,
   } = createOnlineHostSettlementCoordinator(deps);
 
@@ -203,34 +204,6 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
       resolved.lineup,
     );
     await publishDealtRoundAsHost({ ...snap, session: updatedSession }, resolved.lineup, prepared);
-  };
-
-  const flushSettlementBeforeTransition = async (
-    currentSnap: RoomSnapshot,
-  ): Promise<RoomSnapshot | null> => {
-    const currentTracked = deps.trackedRoundRef.current;
-    const { hasUnpersistedSettled, hasPendingSettlement } = needsSettlementFlushBeforeSwitch(
-      currentTracked,
-      currentSnap,
-    );
-    if (!hasUnpersistedSettled && !hasPendingSettlement) {
-      return currentSnap;
-    }
-    const settledSnap = await ensureSettledPersistedAsHost(
-      hasUnpersistedSettled ? currentTracked : null,
-      currentSnap,
-    );
-    if (
-      !settledSnap ||
-      settledSnap.session.settings.pendingSettlement != null ||
-      settledSnap.session.status === "finished"
-    ) {
-      if (!settledSnap) {
-        deps.setError("未完了の精算を確定できませんでした。再試行してください");
-      }
-      return null;
-    }
-    return settledSnap;
   };
 
   const clearTrackedRoundState = () => {
@@ -477,21 +450,23 @@ export function createOnlineHostActionCore(deps: OnlineHostActionCoreDeps) {
     roundNo: number,
     task: () => Promise<void>,
   ): Promise<void> => {
-    if (!deps.isHostRef.current || deps.settlingRoundNoRef.current === roundNo) {
-      return;
-    }
-    deps.settlingRoundNoRef.current = roundNo;
+    if (!deps.isHostRef.current) return;
+    pendingSerializedSettlements += 1;
     deps.setIsSettling(true);
-    await deps.enqueueHostMutation(async () => {
-      try {
+    try {
+      await deps.enqueueHostMutation(async () => {
+        deps.settlingRoundNoRef.current = roundNo;
         await task();
-      } finally {
+      });
+    } finally {
+      pendingSerializedSettlements -= 1;
+      if (pendingSerializedSettlements === 0) {
         if (deps.settlingRoundNoRef.current === roundNo) {
           deps.settlingRoundNoRef.current = null;
         }
         deps.setIsSettling(false);
       }
-    });
+    }
   };
 
   return {

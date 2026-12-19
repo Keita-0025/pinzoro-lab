@@ -15,6 +15,7 @@ import {
   resolveOnlineTurnBannerGateStatus,
 } from "@/domain/games/chinchiro/onlineTurnBannerGate";
 import {
+  formatChinchiroRollAttemptKey,
   getChinchiroTurnPlayerId,
   parseChinchiroRollAttemptKey,
 } from "@/domain/games/chinchiro/roundState";
@@ -220,7 +221,7 @@ export function createOnlineChinchiroRoomBridge(
       const selfId = deps.selfParticipantIdRef.current;
       if (!selfId) return null;
       const parsed = parseChinchiroRollAttemptKey(attemptKey);
-      if (!parsed) return null;
+      if (!parsed || formatChinchiroRollAttemptKey(parsed) !== attemptKey) return null;
       try {
         const result = await service.requestRoll({
           sessionId: deps.sessionId,
