@@ -37,6 +37,7 @@ import { SlotTopPillOverlay } from "@/features/games/chinchiro/renderers/slot/Sl
 import {
   resolveFreezeResumePlan,
   resolveSlotAttemptLifecycleAction,
+  shouldPlayCommittedWinSound,
   shouldUnlockAbortedVitaReel,
 } from "@/features/games/chinchiro/renderers/slot/slotAttemptLifecycle";
 import {
@@ -99,7 +100,7 @@ export function SlotMachineRenderer(props: ChinchiroRendererProps) {
   >(() => undefined);
   const autoStopReelRef = useRef<(reelIndex: ReelIndex) => void>(() => undefined);
   const beginSpinWithDiceRef = useRef<
-    (predeterminedDice?: readonly [DieValue, DieValue, DieValue]) => void
+    (predeterminedDice?: readonly [DieValue, DieValue, DieValue], rollId?: string | null) => void
   >(() => undefined);
   const resetUncommittedSpinRef = useRef<() => void>(() => undefined);
   const announcedSpinRef = useRef<SlotSpinState | null>(null);
@@ -145,7 +146,7 @@ export function SlotMachineRenderer(props: ChinchiroRendererProps) {
     isTurnBannerLockedRef,
     cutinQueueCountRef,
     isMounted,
-    onStartSpinWithDice: (dice) => beginSpinWithDiceRef.current(dice),
+    onStartSpinWithDice: (dice, rollId) => beginSpinWithDiceRef.current(dice, rollId),
     onResetUncommittedSpin: () => resetUncommittedSpinRef.current(),
   });
 
@@ -235,8 +236,11 @@ export function SlotMachineRenderer(props: ChinchiroRendererProps) {
     }
     if (announcedSpinRef.current === spinState) return;
     announcedSpinRef.current = spinState;
+    if (shouldPlayCommittedWinSound(spinState, isResultCommitted)) {
+      playSlotSound("win");
+    }
     announceFinalHandForIos(finalHandAnnouncement);
-  }, [finalHandAnnouncement, isMounted, spinState]);
+  }, [finalHandAnnouncement, isMounted, isResultCommitted, playSlotSound, spinState]);
 
   const stageMotion = useSlotStageMotion({
     disabled,
@@ -375,11 +379,6 @@ export function SlotMachineRenderer(props: ChinchiroRendererProps) {
             isFreezeLockedRef.current = true;
           }
           return;
-        case "HAND_BANNER":
-          if (!wasFreezeAutoStop && cue.hand.rank >= 11) {
-            playSlotSound("win");
-          }
-          return;
         case "REEL_RESPIN":
           if (cue.reason !== "freeze_override") {
             stageMotion.restartReelsOnUI(cue.reelIndices, false, cue.msPerFace);
@@ -457,14 +456,14 @@ export function SlotMachineRenderer(props: ChinchiroRendererProps) {
   }, [commitTransition, disabledRef, isMounted, spinConfig]);
 
   const beginSpinWithDice = useCallback(
-    (predeterminedDice?: readonly [DieValue, DieValue, DieValue]) => {
+    (predeterminedDice?: readonly [DieValue, DieValue, DieValue], rollId?: string | null) => {
       const result = transitionSlotSpin(
         spinStateRef.current,
         predeterminedDice ? { type: "SPIN_START", predeterminedDice } : { type: "SPIN_START" },
         spinConfig,
       );
       if (result.state.phase !== "spinning") return;
-      markSpinStarted();
+      markSpinStarted(rollId);
       clearPendingHaptics();
       const hasFreezeCue = result.emittedCues.some((cue) => cue.type === "FREEZE");
       if (!hasFreezeCue) {

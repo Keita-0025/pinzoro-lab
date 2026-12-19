@@ -6,6 +6,7 @@ export type ChinchiroRollCompleteHandler =
   | ((dice: DiceRoll, attemptKey?: string) => void);
 
 export interface AuthoritativeChinchiroRoll {
+  readonly rollId: string;
   readonly attemptKey: string;
   readonly dice: DiceRoll;
   readonly hand: ChinchiroHand;
@@ -15,7 +16,10 @@ export type AuthoritativeRollRequestHandler = (
   attemptKey: string,
 ) => Promise<AuthoritativeChinchiroRoll | null>;
 
-export type AuthoritativeRollCommitHandler = (attemptKey: string) => Promise<boolean> | boolean;
+export type AuthoritativeRollCommitHandler = (
+  attemptKey: string,
+  rollId: string,
+) => Promise<boolean> | boolean;
 
 interface ChinchiroRendererBaseProps {
   readonly disabled: boolean;
