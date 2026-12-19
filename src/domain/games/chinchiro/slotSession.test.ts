@@ -484,13 +484,14 @@ describe("slotSession vita integration, settings consistency, and round settleme
       expect(state.finalHand).toEqual(evaluateHand([4, 5, 6]));
     }
 
-    const seq = [0.01, 0.1, 0.1, 0.5];
-    let idx = 0;
+    const presSeq = [0.1, 0.1, 0.5];
+    let presIdx = 0;
     const freezeStart = transitionSlotSpin(
       createInitialSlotSpinState(),
       { type: "SPIN_START", predeterminedDice: [1, 1, 1] },
       { allowVita: false, vitaTriggerRate: 0 },
-      () => seq[idx++] ?? 0.99,
+      () => 0.01,
+      () => presSeq[presIdx++] ?? 0.99,
     );
     expect(freezeStart.state.freeze.triggered).toBe(true);
     expect(freezeStart.state.internalDice).toEqual([1, 1, 1]);

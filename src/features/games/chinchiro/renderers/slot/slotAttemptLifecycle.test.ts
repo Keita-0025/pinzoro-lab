@@ -359,7 +359,7 @@ describe("slotAttemptLifecycle", () => {
 
   it("非同期commitRoll進行中の完了状態ではrollAttemptKey変化や一時disabledでもreset/suspend_freezeせずkeepを返す", () => {
     const config: SlotSpinConfig = { allowVita: false };
-    let completed = createSpinStateWithSeq([0.05, 0.05, 0.05, 0.01, 0.1, 0.1, 0.5], config);
+    let completed = createSpinStateWithSeq([0.05, 0.05, 0.05, 0.01], config, [0.1, 0.1, 0.5]);
     for (const reelIndex of [0, 1, 2] as const) {
       completed = transitionSlotSpin(completed, { type: "REEL_STOP", reelIndex }, config).state;
     }
@@ -428,7 +428,7 @@ describe("slotAttemptLifecycle", () => {
     const shigoro = completeWithDice([4, 5, 6]);
     const menashi = completeWithDice([1, 4, 6]);
     const hifumi = completeWithDice([1, 2, 3]);
-    let freezeCompleted = createSpinStateWithSeq([0.05, 0.05, 0.05, 0.01, 0.1, 0.1, 0.5], config);
+    let freezeCompleted = createSpinStateWithSeq([0.05, 0.05, 0.05, 0.01], config, [0.1, 0.1, 0.5]);
     for (const reelIndex of [0, 1, 2] as const) {
       freezeCompleted = transitionSlotSpin(
         freezeCompleted,

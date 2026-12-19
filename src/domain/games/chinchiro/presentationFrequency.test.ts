@@ -371,4 +371,49 @@ describe("cross-mode Monte Carlo frequency distribution", () => {
     expect(none.reachAlertSpins).toBe(0);
     expect(none.handBannerSpins).toBe(spins);
   }, 30000);
+
+  it("predeterminedDice指定のオンライン権威ロールでも3モード全てで出目・役・ビタ無効が一致し演出なしでは装飾キューを抑止する", () => {
+    const cases: readonly (readonly [
+      1 | 2 | 3 | 4 | 5 | 6,
+      1 | 2 | 3 | 4 | 5 | 6,
+      1 | 2 | 3 | 4 | 5 | 6,
+    ])[] = [
+      [1, 1, 1],
+      [4, 5, 6],
+      [2, 2, 5],
+    ];
+    for (const dice of cases) {
+      for (const freq of PRESENTATION_FREQUENCY_VALUES) {
+        const config: SlotSpinConfig = {
+          allowVita: false,
+          vitaTriggerRate: 0,
+          presentationFrequency: freq,
+        };
+        const start = transitionSlotSpin(
+          createInitialSlotSpinState(),
+          { type: "SPIN_START", predeterminedDice: dice },
+          config,
+          () => 0.01,
+          () => 0.1,
+        );
+        let state = start.state;
+        const cues = [...start.emittedCues];
+        for (const reelIndex of [0, 1, 2] as const) {
+          const step = transitionSlotSpin(state, { type: "REEL_STOP", reelIndex }, config);
+          state = step.state;
+          cues.push(...step.emittedCues);
+        }
+        expect(state.phase).toBe("completed");
+        expect(state.finalDice).toEqual(dice);
+        expect(state.finalHand).toEqual(evaluateHand(dice));
+        expect(state.presentationPlan?.vitaPlanned).toBe(false);
+        expect(cues.filter((c) => c.type === "HAND_BANNER")).toHaveLength(1);
+        if (freq === "none") {
+          expect(cues.some((c) => c.type === "CUT_IN")).toBe(false);
+          expect(cues.some((c) => c.type === "FREEZE")).toBe(false);
+          expect(cues.some((c) => c.type === "REACH_ALERT")).toBe(false);
+        }
+      }
+    }
+  });
 });
