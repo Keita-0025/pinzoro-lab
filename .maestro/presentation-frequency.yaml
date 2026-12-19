@@ -23,6 +23,10 @@ appId: com.ku74n1.pinzorolab
 - extendedWaitUntil:
     visible: "テーブルセットアップ"
     timeout: 20000
+- openLink: "pinzoro-lab:///local/setup?e2eFlow=presentation-frequency"
+- extendedWaitUntil:
+    visible: "テーブルセットアップ"
+    timeout: 15000
 - takeScreenshot: 01-setup-top
 - scrollUntilVisible:
     element:

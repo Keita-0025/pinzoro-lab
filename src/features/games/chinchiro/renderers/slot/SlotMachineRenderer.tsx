@@ -452,12 +452,14 @@ export function SlotMachineRenderer(props: ChinchiroRendererProps) {
     };
   }, [commitTransition, disabledRef, isMounted, spinConfig]);
 
+  const e2eSpinRng = props.rollMode === "authoritative" ? undefined : props.e2eSpinRng;
   const beginSpinWithDice = useCallback(
     (predeterminedDice?: readonly [DieValue, DieValue, DieValue], rollId?: string | null) => {
       const result = transitionSlotSpin(
         spinStateRef.current,
         predeterminedDice ? { type: "SPIN_START", predeterminedDice } : { type: "SPIN_START" },
         spinConfig,
+        e2eSpinRng,
       );
       if (result.state.phase !== "spinning") return;
       markSpinStarted(rollId);
@@ -474,6 +476,7 @@ export function SlotMachineRenderer(props: ChinchiroRendererProps) {
     [
       clearPendingHaptics,
       commitTransition,
+      e2eSpinRng,
       markSpinStarted,
       playSlotSound,
       runManagedHaptic,

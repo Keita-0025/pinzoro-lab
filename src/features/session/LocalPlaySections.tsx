@@ -6,6 +6,7 @@ import { PlayerRoleBadge } from "@/components/PlayerColorBadge";
 import type { ActiveRound } from "@/domain/games/activeRound";
 import type { BlackjackAction } from "@/domain/games/blackjack/roundState";
 import type { PresentationFrequency } from "@/domain/games/chinchiro/presentationFrequency.data";
+import type { Rng } from "@/domain/games/chinchiro/probability";
 import { formatChinchiroRollAttemptKey } from "@/domain/games/chinchiro/roundState";
 import type { DiceRoll } from "@/domain/games/chinchiro/rules";
 import { createChinchiroTurnBannerDescriptor } from "@/domain/games/chinchiro/turnBanner";
@@ -285,6 +286,7 @@ export function ActiveGameStageSection({
   presentationFrequency,
   rejoinChoice,
   pendingRejoinChoiceCount,
+  e2eSpinRng,
   onConfirmBet,
   onSkipBet,
   onApplyRoll,
@@ -312,6 +314,7 @@ export function ActiveGameStageSection({
   readonly presentationFrequency: PresentationFrequency;
   readonly rejoinChoice: ReactNode;
   readonly pendingRejoinChoiceCount: number;
+  readonly e2eSpinRng?: Rng;
   readonly onConfirmBet: (childId: string, roundIndex: number, amount: number) => void;
   readonly onSkipBet: () => void;
   readonly onApplyRoll: (dice: DiceRoll) => void;
@@ -393,6 +396,7 @@ export function ActiveGameStageSection({
               allowVita={allowVita}
               vitaTriggerRate={vitaTriggerRate}
               presentationFrequency={presentationFrequency}
+              e2eSpinRng={e2eSpinRng}
               rollAttemptKey={rollAttemptKey}
               playerName={activePlayer?.displayName}
               remainingRolls={remainingRolls}

@@ -1,4 +1,5 @@
 import type { PresentationFrequency } from "@/domain/games/chinchiro/presentationFrequency.data";
+import type { Rng } from "@/domain/games/chinchiro/probability";
 import type { ChinchiroHand, DiceRoll } from "@/domain/games/chinchiro/rules";
 import type { TurnBannerDescriptor } from "@/domain/games/chinchiro/turnBanner";
 
@@ -40,6 +41,7 @@ interface LocalChinchiroRendererProps extends ChinchiroRendererBaseProps {
   readonly rollMode?: "local";
   readonly allowVita: boolean;
   readonly vitaTriggerRate: number;
+  readonly e2eSpinRng?: Rng;
   readonly onRollComplete: ChinchiroRollCompleteHandler;
 }
 
