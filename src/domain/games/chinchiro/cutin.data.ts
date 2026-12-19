@@ -11,7 +11,7 @@ export type CutinKind =
   | "black"
   | "blood";
 
-export type VipCutinKind = "vip_hip" | "vip_cleavage" | "vip_mpose";
+export type CutinStepMode = "tap" | "auto";
 export type CutinProgressionMode = "single" | "tap_step" | "auto_burst";
 type CutinCategory = "gase" | "vip" | "forbidden_vip" | "danger";
 
@@ -24,19 +24,6 @@ type CutinTrack = "positive" | "danger";
 type CutinSpeedSpec =
   | { readonly kind: "fixed"; readonly msPerFace: number }
   | { readonly kind: "range"; readonly minMsPerFace: number; readonly maxMsPerFace: number };
-
-export type CutinHandBucket =
-  | "PINZORO"
-  | "ARASHI"
-  | "SHIGORO"
-  | "POINT_6"
-  | "POINT_5"
-  | "POINT_4"
-  | "POINT_3"
-  | "POINT_2"
-  | "POINT_1"
-  | "MENASHI"
-  | "HIFUMI";
 
 export interface CutinDefinition {
   readonly kind: CutinKind;
@@ -53,12 +40,6 @@ export const CUTIN_INPUT_GUARD_MS = 350;
 export const NORMAL_REEL_MS_PER_FACE = 75;
 export const VITA_SYMBOLS_PER_SEC = 7.0;
 export const DEFAULT_VITA_MS_PER_FACE = Math.round(1000 / VITA_SYMBOLS_PER_SEC);
-
-export const CUTIN_TIMING_SCALE: Readonly<Record<CutinTiming, number>> = {
-  spin_start: 0.45,
-  after_first_stop: 0.4,
-  after_second_stop: 0.6,
-};
 
 export const CUTIN_KINDS: readonly CutinKind[] = [
   "blue",

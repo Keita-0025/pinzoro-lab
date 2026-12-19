@@ -201,3 +201,27 @@ export function useTurnChangeBanner({
     handleTap,
   };
 }
+
+export function resolveEffectiveTurnBannerOverlay(input: {
+  readonly turnBanner: TurnBannerDescriptor | null | undefined;
+  readonly turnBannerGuideText: string | undefined;
+  readonly turnBannerWaitingForOthers: boolean | undefined;
+  readonly turnBannerWaitingGuideText: string | undefined;
+  readonly isPresentationBusy: boolean;
+  readonly ctrl: TurnChangeBannerController;
+}) {
+  const normalizedBanner = input.turnBanner ?? null;
+  const waitingForOthers = Boolean(normalizedBanner && input.turnBannerWaitingForOthers);
+  const isWaitingExternalAck =
+    waitingForOthers && input.ctrl.isDismissedForCurrentTurn && !input.isPresentationBusy;
+  const visible = input.ctrl.visibleDescriptor;
+  return {
+    isInputLocked: input.ctrl.isInputLocked || waitingForOthers,
+    banner: visible ?? (isWaitingExternalAck ? normalizedBanner : null),
+    isDismissable: visible !== null ? input.ctrl.isDismissable : false,
+    guideText:
+      visible !== null
+        ? input.turnBannerGuideText
+        : (input.turnBannerWaitingGuideText ?? input.turnBannerGuideText),
+  };
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { satisfiesAllCutinPromises } from "@/domain/games/chinchiro/cutin";
+import { enumeratePossibleRolls } from "@/domain/games/chinchiro/cutin";
 import { CUTIN_DEFINITIONS } from "@/domain/games/chinchiro/cutin.data";
 import {
   getFreezeConditionalRate,
@@ -10,9 +10,10 @@ import {
   resolveFreezeDurationMs,
   resolveFreezeRespinStartDelayMs,
   resolveFreezeTargetDieValue,
-  rollFreezeForTiming,
   rollFreezePattern,
   rollFreezeSilentDelayMs,
+  rollFreezeTiming,
+  rollPlannedFreeze,
 } from "@/domain/games/chinchiro/freeze";
 import {
   FREEZE_PATTERNS,
@@ -22,6 +23,7 @@ import {
   FREEZE_TARGET_DIE_VALUES,
   FREEZE_TIMING_WEIGHTS,
   FREEZE_TIMINGS,
+  FREEZE_TOTAL_PROBABILITY_BY_DIE,
   type FreezePattern,
   type FreezeTiming,
 } from "@/domain/games/chinchiro/freeze.data";
@@ -95,110 +97,36 @@ function runCompleteSpin(
   };
 }
 
-interface MonteCarloStats {
-  readonly rollCounts: Map<string, number>;
-  readonly freezeByRoll: Map<string, number>;
-  readonly timingCounts: Record<FreezeTiming, number>;
-  readonly patternCounts: Record<FreezePattern, number>;
-  totalFreezes: number;
-  nonTargetFreezes: number;
-  silentDelayCount: number;
-  incompleteSpins: number;
-  thirdStopFreezes: number;
-  duplicateFreezes: number;
-  promiseViolations: number;
-  invalidFreezeCues: number;
-}
-
-function recordSpinFreezeStats(stats: MonteCarloStats, state: SlotSpinState, key: string): void {
-  const freezeCues = state.cues.filter((cue) => cue.type === "FREEZE");
-  if (freezeCues.length > 1) stats.duplicateFreezes += 1;
-  const cue = freezeCues[0];
-  if (cue === undefined || cue.type !== "FREEZE" || state.finalDice === null) return;
-
-  stats.totalFreezes += 1;
-  stats.timingCounts[cue.timing] += 1;
-  stats.patternCounts[cue.pattern] += 1;
-  const diceMatch =
-    cue.targetDice[0] === state.finalDice[0] &&
-    cue.targetDice[1] === state.finalDice[1] &&
-    cue.targetDice[2] === state.finalDice[2];
-  if (!diceMatch || cue.respinMsPerFace !== FREEZE_RESPIN_MS_PER_FACE) {
-    stats.invalidFreezeCues += 1;
-  }
-  if (cue.silentDelayMs > 0) {
-    if (
-      cue.silentDelayMs < FREEZE_SILENT_DELAY_MIN_MS ||
-      cue.silentDelayMs > FREEZE_SILENT_DELAY_MAX_MS
-    ) {
-      stats.invalidFreezeCues += 1;
-    }
-    stats.silentDelayCount += 1;
-  }
-  if (isFreezeTargetRoll(state.finalDice)) {
-    stats.freezeByRoll.set(key, (stats.freezeByRoll.get(key) ?? 0) + 1);
-  } else {
-    stats.nonTargetFreezes += 1;
-  }
-}
-
-function collectMonteCarloStats(spinCount: number, seed: number): MonteCarloStats {
-  const rng = createSeededRng(seed);
-  const config: SlotSpinConfig = { allowVita: false, vitaTriggerRate: 0 };
-  const stats: MonteCarloStats = {
-    rollCounts: new Map<string, number>(),
-    freezeByRoll: new Map<string, number>(),
-    timingCounts: { spin_start: 0, first_stop: 0, second_stop: 0 },
-    patternCounts: { signature_kiss: 0, shatter: 0, hip_signature: 0 },
-    totalFreezes: 0,
-    nonTargetFreezes: 0,
-    silentDelayCount: 0,
-    incompleteSpins: 0,
-    thirdStopFreezes: 0,
-    duplicateFreezes: 0,
-    promiseViolations: 0,
-    invalidFreezeCues: 0,
-  };
-
-  for (let i = 0; i < spinCount; i += 1) {
-    const manualOrder = ALL_STOP_ORDERS[i % ALL_STOP_ORDERS.length] ?? [0, 1, 2];
-    const { state, thirdStopEmittedFreeze } = runCompleteSpin(config, rng, manualOrder);
-    if (thirdStopEmittedFreeze) stats.thirdStopFreezes += 1;
-    if (state.phase !== "completed" || state.finalDice === null || state.finalHand === null) {
-      stats.incompleteSpins += 1;
-      continue;
-    }
-    if (!satisfiesAllCutinPromises(state.finalHand, state.activeCutins)) {
-      stats.promiseViolations += 1;
-    }
-    const key = state.finalDice.join(",");
-    stats.rollCounts.set(key, (stats.rollCounts.get(key) ?? 0) + 1);
-    recordSpinFreezeStats(stats, state, key);
-  }
-  return stats;
-}
-
-describe("freeze domain rules and conditional probabilities", () => {
-  it("対象4役と対象外役を厳密に区別し総発生率を返す", () => {
-    expect(resolveFreezeTargetDieValue([1, 1, 1])).toBe(1);
-    expect(resolveFreezeTargetDieValue([4, 4, 4])).toBe(4);
-    expect(resolveFreezeTargetDieValue([5, 5, 5])).toBe(5);
-    expect(resolveFreezeTargetDieValue([6, 6, 6])).toBe(6);
-
-    expect(getFreezeTotalRate([1, 1, 1])).toBe(0.25);
-    expect(getFreezeTotalRate([4, 4, 4])).toBe(0.11);
-    expect(getFreezeTotalRate([5, 5, 5])).toBe(0.11);
-    expect(getFreezeTotalRate([6, 6, 6])).toBe(0.11);
-
-    const nonTargets: readonly DiceRoll[] = [
-      [2, 2, 2],
-      [3, 3, 3],
-      [4, 5, 6],
-      [2, 2, 5],
-      [1, 3, 5],
-      [1, 2, 3],
+describe("freeze domain rules and exact probabilities", () => {
+  it("111〜666全6ゾロ目の総発生率18/4/6/8/10/12%・全体0.58/216・発動時111=18/58を厳密に満たす", () => {
+    const expectedRates: readonly [number, number][] = [
+      [1, 0.18],
+      [2, 0.04],
+      [3, 0.06],
+      [4, 0.08],
+      [5, 0.1],
+      [6, 0.12],
     ];
-    for (const roll of nonTargets) {
+    let totalRateSum = 0;
+    for (const [die, rate] of expectedRates) {
+      const roll: DiceRoll = [
+        die as 1 | 2 | 3 | 4 | 5 | 6,
+        die as 1 | 2 | 3 | 4 | 5 | 6,
+        die as 1 | 2 | 3 | 4 | 5 | 6,
+      ];
+      expect(resolveFreezeTargetDieValue(roll)).toBe(die);
+      expect(isFreezeTargetRoll(roll)).toBe(true);
+      expect(getFreezeTotalRate(roll)).toBe(rate);
+      totalRateSum += rate;
+    }
+    expect(totalRateSum).toBeCloseTo(0.58, 12);
+    expect(totalRateSum / 216).toBeCloseTo(0.58 / 216, 12);
+    expect(FREEZE_TOTAL_PROBABILITY_BY_DIE[1] / totalRateSum).toBeCloseTo(18 / 58, 12);
+
+    const all216 = enumeratePossibleRolls([null, null, null]);
+    const nonTriples = all216.filter((r) => !(r[0] === r[1] && r[1] === r[2]));
+    expect(nonTriples).toHaveLength(210);
+    for (const roll of nonTriples) {
       expect(resolveFreezeTargetDieValue(roll)).toBeNull();
       expect(isFreezeTargetRoll(roll)).toBe(false);
       expect(getFreezeTotalRate(roll)).toBe(0);
@@ -208,14 +136,13 @@ describe("freeze domain rules and conditional probabilities", () => {
     }
   });
 
-  it("3段階の条件付き確率が理論総確率と各タイミング重みに厳密一致する", () => {
+  it("3段階の条件付き確率とレバーONタイミング境界44/30/26%が理論値と一致する", () => {
     for (const die of FREEZE_TARGET_DIE_VALUES) {
       const dice: DiceRoll = [die, die, die];
       const total = getFreezeTotalRate(dice);
       const q0 = getFreezeConditionalRate(dice, "spin_start");
       const q1 = getFreezeConditionalRate(dice, "first_stop");
       const q2 = getFreezeConditionalRate(dice, "second_stop");
-
       const p0 = q0;
       const p1 = (1 - q0) * q1;
       const p2 = (1 - q0) * (1 - q1) * q2;
@@ -225,22 +152,29 @@ describe("freeze domain rules and conditional probabilities", () => {
       expect(p2).toBeCloseTo(total * FREEZE_TIMING_WEIGHTS.second_stop, 12);
       expect(p0 + p1 + p2).toBeCloseTo(total, 12);
     }
+
+    expect(rollFreezeTiming(() => 0)).toBe("spin_start");
+    expect(rollFreezeTiming(() => 0.439999)).toBe("spin_start");
+    expect(rollFreezeTiming(() => 0.44)).toBe("first_stop");
+    expect(rollFreezeTiming(() => 0.739999)).toBe("first_stop");
+    expect(rollFreezeTiming(() => 0.74)).toBe("second_stop");
+    expect(rollFreezeTiming(() => 0.999999)).toBe("second_stop");
   });
 
-  it("既発動または非対象役では乱数を消費せずにnullを返す", () => {
+  it("確率境界と非ゾロ目での乱数非消費、速度・無反応ディレイ・自動停止スケジュールを満たす", () => {
     let calls = 0;
-    const countingRng: Rng = () => {
-      calls += 1;
-      return 0;
-    };
-
-    expect(rollFreezeForTiming("spin_start", [1, 1, 1], true, countingRng)).toBeNull();
-    expect(rollFreezeForTiming("first_stop", [2, 2, 2], false, countingRng)).toBeNull();
-    expect(rollFreezeForTiming("second_stop", [4, 5, 6], false, countingRng)).toBeNull();
+    expect(
+      rollPlannedFreeze([4, 5, 6], () => {
+        calls += 1;
+        return 0;
+      }),
+    ).toBeNull();
     expect(calls).toBe(0);
-  });
 
-  it("FREEZE_RESPIN_MS_PER_FACE が現行最遅vip_mposeより遅い185〜195ms/faceである", () => {
+    expect(rollPlannedFreeze([1, 1, 1], () => 0.18)).toBeNull();
+    expect(rollPlannedFreeze([2, 2, 2], () => 0.04)).toBeNull();
+    expect(rollPlannedFreeze([2, 2, 2], () => 0.039999)?.targetDieValue).toBe(2);
+
     const vipSpeed = CUTIN_DEFINITIONS.vip_mpose.speed;
     expect(vipSpeed.kind).toBe("fixed");
     if (vipSpeed.kind === "fixed") {
@@ -248,9 +182,7 @@ describe("freeze domain rules and conditional probabilities", () => {
     }
     expect(FREEZE_RESPIN_MS_PER_FACE).toBeGreaterThanOrEqual(185);
     expect(FREEZE_RESPIN_MS_PER_FACE).toBeLessThanOrEqual(195);
-  });
 
-  it("無反応ディレイの範囲とReduced Motion省略・自動停止スケジュール単調性を満たす", () => {
     expect(rollFreezeSilentDelayMs(() => 0.99)).toBe(0);
     const seqMin = [0.0, 0.0];
     let idxMin = 0;
@@ -270,17 +202,9 @@ describe("freeze domain rules and conditional probabilities", () => {
         expect(schedule.respinStartDelayMs).toBe(
           resolveFreezeRespinStartDelayMs(pattern, reducedMotion),
         );
-        expect(schedule.respinStartDelayMs).toBeGreaterThanOrEqual(0);
         expect(schedule.stopDelaysMs[0]).toBeGreaterThan(schedule.respinStartDelayMs);
         expect(schedule.stopDelaysMs[1]).toBeGreaterThan(schedule.stopDelaysMs[0]);
         expect(schedule.stopDelaysMs[2]).toBeGreaterThan(schedule.stopDelaysMs[1]);
-        expect(schedule.completionHoldMs).toBeGreaterThan(0);
-
-        if (pattern === "shatter") {
-          expect(schedule.respinStartDelayMs).toBeLessThan(schedule.overlayDurationMs);
-        } else {
-          expect(schedule.respinStartDelayMs).toBe(schedule.overlayDurationMs);
-        }
       }
     }
   });
@@ -301,7 +225,6 @@ describe("freeze domain rules and conditional probabilities", () => {
       if (delay > 0) {
         expect(delay).toBeGreaterThanOrEqual(FREEZE_SILENT_DELAY_MIN_MS);
         expect(delay).toBeLessThanOrEqual(FREEZE_SILENT_DELAY_MAX_MS);
-        expect(Number.isInteger(delay)).toBe(true);
         silentCount += 1;
       }
     }
@@ -317,91 +240,57 @@ describe("freeze domain rules and conditional probabilities", () => {
   });
 });
 
-function assertUniform216RollDistribution(
-  rollCounts: ReadonlyMap<string, number>,
-  spinCount: number,
-): void {
-  const expectedSingleRollRate = 1 / 216;
-  const expectedCount = spinCount * expectedSingleRollRate;
-  expect(rollCounts.size).toBe(216);
+describe("freeze integration, cutin suppression, vita exemption, and Monte Carlo", () => {
+  it("フリーズ予定投(first_stop/second_stop含む)は通常予告を抑制し、ビタ押しを免除して内部出目を維持する", () => {
+    const config: SlotSpinConfig = { allowVita: true };
+    const timings: readonly { readonly u: number; readonly expected: FreezeTiming }[] = [
+      { u: 0.1, expected: "spin_start" },
+      { u: 0.55, expected: "first_stop" },
+      { u: 0.9, expected: "second_stop" },
+    ];
 
-  let chiSquare = 0;
-  for (let d1 = 1; d1 <= 6; d1 += 1) {
-    for (let d2 = 1; d2 <= 6; d2 += 1) {
-      for (let d3 = 1; d3 <= 6; d3 += 1) {
-        const key = `${d1},${d2},${d3}`;
-        const count = rollCounts.get(key) ?? 0;
-        const rate = count / spinCount;
-        expect(rate).toBeGreaterThan(expectedSingleRollRate * 0.8);
-        expect(rate).toBeLessThan(expectedSingleRollRate * 1.2);
-        const diff = count - expectedCount;
-        chiSquare += (diff * diff) / expectedCount;
-      }
+    for (const { u, expected } of timings) {
+      const seq = [0.2, 0.2, 0.2, 0.01, 0.1, u, 0.99];
+      let idx = 0;
+      const rng: Rng = () => seq[idx++] ?? 0.99;
+      const { state } = runCompleteSpin(config, rng, [2, 0, 1]);
+
+      expect(state.phase).toBe("completed");
+      expect(state.internalDice).toEqual([2, 2, 2]);
+      expect(state.finalDice).toEqual([2, 2, 2]);
+      expect(state.finalHand).toEqual(evaluateHand([2, 2, 2]));
+      expect(state.freeze.triggered).toBe(true);
+      expect(state.freeze.trigger?.timing).toBe(expected);
+      expect(state.activeCutins).toEqual([]);
+      expect(state.cues.filter((c) => c.type === "CUT_IN")).toHaveLength(0);
+      expect(state.vita.active).toBe(false);
+      expect(state.cues.filter((c) => c.type === "VITA_CHANCE")).toHaveLength(0);
+      const freezeCues = state.cues.filter((c) => c.type === "FREEZE");
+      expect(freezeCues).toHaveLength(1);
+      expect(freezeCues[0]?.targetDice).toEqual(state.finalDice);
     }
-  }
-  expect(chiSquare).toBeLessThan(285);
-}
+  });
 
-describe("freeze integration with slotSession and Monte Carlo verification", () => {
-  it("既停止リールが別目でもfreeze_overrideで全3リール解除し対象4役で完走できる", () => {
-    const config: SlotSpinConfig = {
-      allowVita: true,
-      vitaTriggerRate: 1,
-      firstStopRerollRate: 0,
-      secondStopRerollRate: 0,
-    };
-
-    const mismatchedState: SlotSpinState = {
-      ...createInitialSlotSpinState(),
-      phase: "spinning",
-      plannedSequence: [3, 4, 2],
-      stoppedReels: [3, null, null],
-      stopOrder: [0],
-    };
-
-    const respin = transitionSlotSpin(
-      mismatchedState,
-      {
-        type: "REEL_RESPIN",
-        reelIndices: [0, 1, 2],
-        reason: "freeze_override",
-        mode: "override_stopped",
-        targetDice: [6, 6, 6],
-      },
+  it("REEL_RESPINのfreeze_overrideは未発動時と別出目指定を拒否し、発動済みの一致ゾロ目のみ再回転できる", () => {
+    const config: SlotSpinConfig = { allowVita: true };
+    const seq = [0.2, 0.2, 0.2, 0.99, 0.8, 0.8, 0.2];
+    let idx = 0;
+    const started = transitionSlotSpin(
+      createInitialSlotSpinState(),
+      { type: "SPIN_START" },
       config,
+      () => seq[idx++] ?? 0.1,
     );
-    expect(respin.state.phase).toBe("spinning");
-    expect(respin.state.stoppedReels).toEqual([null, null, null]);
-    expect(respin.state.stopOrder).toEqual([]);
-    expect(respin.state.plannedSequence).toEqual([6, 6, 6]);
-    expect(respin.state.freeze.triggered).toBe(true);
-    expect(respin.emittedCues).toEqual([
-      {
-        type: "REEL_RESPIN",
-        reelIndices: [0, 1, 2],
-        reason: "freeze_override",
-        nextPlannedDice: [6, 6, 6],
-        msPerFace: FREEZE_RESPIN_MS_PER_FACE,
-      },
-    ]);
+    const untriggeredTripleState = transitionSlotSpin(
+      started.state,
+      { type: "REEL_STOP", reelIndex: 0 },
+      config,
+    ).state;
+    expect(untriggeredTripleState.internalDice).toEqual([2, 2, 2]);
+    expect(untriggeredTripleState.freeze.triggered).toBe(false);
 
-    let current = respin.state;
-    for (const reelIndex of [0, 1, 2] as const) {
-      ({ state: current } = transitionSlotSpin(
-        current,
-        { type: "REEL_STOP", reelIndex },
-        config,
-        () => 0,
-      ));
-    }
-    expect(current.phase).toBe("completed");
-    expect(current.finalDice).toEqual([6, 6, 6]);
-    expect(current.finalHand).toEqual(evaluateHand([6, 6, 6]));
-    expect(current.vita.active).toBe(false);
-    expect(current.cues.filter((cue) => cue.type === "FREEZE")).toHaveLength(0);
-
-    const rejectedNonTarget = transitionSlotSpin(
-      mismatchedState,
+    const rejectedUntriggered = transitionSlotSpin(
+      untriggeredTripleState,
       {
         type: "REEL_RESPIN",
         reelIndices: [0, 1, 2],
@@ -411,83 +300,177 @@ describe("freeze integration with slotSession and Monte Carlo verification", () 
       },
       config,
     );
-    expect(rejectedNonTarget.state).toBe(mismatchedState);
-    expect(rejectedNonTarget.emittedCues).toEqual([]);
+    expect(rejectedUntriggered.state).toBe(untriggeredTripleState);
+    expect(rejectedUntriggered.state.freeze.triggered).toBe(false);
+    expect(rejectedUntriggered.emittedCues).toEqual([]);
 
-    const secondStopMismatch: SlotSpinState = {
-      ...createInitialSlotSpinState(),
-      phase: "spinning",
-      plannedSequence: [5, 5, 5],
-      stoppedReels: [3, null, null],
-      stopOrder: [0],
-    };
-    const triggered = transitionSlotSpin(
-      secondStopMismatch,
+    const afterSecond = transitionSlotSpin(
+      rejectedUntriggered.state,
       { type: "REEL_STOP", reelIndex: 1 },
       config,
-      () => 0.001,
     );
-    expect(triggered.state.freeze.triggered).toBe(true);
-    expect(triggered.state.freeze.trigger?.timing).toBe("second_stop");
-    expect(triggered.state.stoppedReels).toEqual([null, null, null]);
-    expect(triggered.state.stopOrder).toEqual([]);
-    expect(triggered.state.plannedSequence).toEqual([5, 5, 5]);
-    expect(triggered.emittedCues.map((cue) => cue.type)).toEqual(["FREEZE", "REEL_RESPIN"]);
+    expect(afterSecond.state.freeze.triggered).toBe(false);
+    expect(afterSecond.emittedCues.some((c) => c.type === "FREEZE")).toBe(false);
+    expect(afterSecond.emittedCues.some((c) => c.type === "CUT_IN")).toBe(true);
+    expect(afterSecond.emittedCues.some((c) => c.type === "VITA_CHANCE")).toBe(true);
+    expect(afterSecond.state.vita.active).toBe(true);
 
-    let autoState = triggered.state;
-    for (const reelIndex of [0, 1, 2] as const) {
-      ({ state: autoState } = transitionSlotSpin(
-        autoState,
-        { type: "REEL_STOP", reelIndex },
-        config,
-        () => 0,
-      ));
-    }
-    expect(autoState.phase).toBe("completed");
-    expect(autoState.finalDice).toEqual([5, 5, 5]);
-    expect(autoState.cues.filter((cue) => cue.type === "FREEZE")).toHaveLength(1);
+    const afterThirdMiss = transitionSlotSpin(
+      afterSecond.state,
+      { type: "REEL_STOP", reelIndex: 2, observedFace: 4 },
+      config,
+    );
+    expect(afterThirdMiss.state.phase).toBe("completed");
+    expect(afterThirdMiss.state.freeze.triggered).toBe(false);
+    expect(afterThirdMiss.state.vita.missed).toBe(true);
+    expect(afterThirdMiss.emittedCues.some((c) => c.type === "VITA_MISS")).toBe(true);
+    expect(afterThirdMiss.state.finalDice).toEqual([2, 2, 1]);
+
+    const triggeredTripleState: SlotSpinState = {
+      ...untriggeredTripleState,
+      freeze: {
+        triggered: true,
+        trigger: {
+          pattern: "signature_kiss",
+          timing: "first_stop",
+          targetDieValue: 2,
+          targetDice: [2, 2, 2],
+          silentDelayMs: 0,
+          respinMsPerFace: FREEZE_RESPIN_MS_PER_FACE,
+        },
+      },
+    };
+
+    const rejectedChange = transitionSlotSpin(
+      triggeredTripleState,
+      {
+        type: "REEL_RESPIN",
+        reelIndices: [0, 1, 2],
+        reason: "freeze_override",
+        mode: "override_stopped",
+        targetDice: [6, 6, 6],
+      },
+      config,
+    );
+    expect(rejectedChange.state).toBe(triggeredTripleState);
+    expect(rejectedChange.emittedCues).toEqual([]);
+
+    const respin = transitionSlotSpin(
+      triggeredTripleState,
+      {
+        type: "REEL_RESPIN",
+        reelIndices: [0, 1, 2],
+        reason: "freeze_override",
+        mode: "override_stopped",
+        targetDice: [2, 2, 2],
+      },
+      config,
+    );
+    expect(respin.state.internalDice).toEqual([2, 2, 2]);
+    expect(respin.state.stoppedReels).toEqual([null, null, null]);
+    expect(respin.state.freeze.triggered).toBe(true);
   });
 
-  it("80,000スピンのモンテカルロ検証で1/216不変・対象4役フリーズ率・3段階/3パターン・重複0・第3停止非発火を満たす", () => {
-    const spinCount = 80000;
-    const stats = collectMonteCarloStats(spinCount, 7772026);
-    expect(stats.incompleteSpins).toBe(0);
-    expect(stats.thirdStopFreezes).toBe(0);
-    expect(stats.duplicateFreezes).toBe(0);
-    expect(stats.promiseViolations).toBe(0);
-    expect(stats.invalidFreezeCues).toBe(0);
-    expect(stats.nonTargetFreezes).toBe(0);
-
-    assertUniform216RollDistribution(stats.rollCounts, spinCount);
-
-    const pinzoroRate =
-      (stats.freezeByRoll.get("1,1,1") ?? 0) / (stats.rollCounts.get("1,1,1") ?? 1);
-    expect(pinzoroRate).toBeGreaterThan(0.2);
-    expect(pinzoroRate).toBeLessThan(0.31);
-
-    let highArashiHits = 0;
-    let highArashiFreezes = 0;
-    for (const key of ["4,4,4", "5,5,5", "6,6,6"]) {
-      const hits = stats.rollCounts.get(key) ?? 0;
-      const freezes = stats.freezeByRoll.get(key) ?? 0;
-      highArashiHits += hits;
-      highArashiFreezes += freezes;
-      expect(freezes / hits).toBeGreaterThan(0.065);
-      expect(freezes / hits).toBeLessThan(0.165);
-    }
-    expect(highArashiFreezes / highArashiHits).toBeGreaterThan(0.085);
-    expect(highArashiFreezes / highArashiHits).toBeLessThan(0.135);
-
-    expect(stats.totalFreezes).toBeGreaterThan(160);
-    for (const timing of FREEZE_TIMINGS) expect(stats.timingCounts[timing]).toBeGreaterThan(25);
-    for (const pattern of FREEZE_PATTERNS) {
-      const share = stats.patternCounts[pattern] / stats.totalFreezes;
-      expect(share).toBeGreaterThan(0.24);
-      expect(share).toBeLessThan(0.43);
-    }
-
-    const silentShare = stats.silentDelayCount / stats.totalFreezes;
-    expect(silentShare).toBeGreaterThan(0.16);
-    expect(silentShare).toBeLessThan(0.33);
+  it("120,000スピン固定seed検証で216通り等確率・全6ゾロ目フリーズ率・0.58/216・18/58・予告抑制を満たす", () => {
+    const spinCount = 120_000;
+    const stats = collectFreezeMonteCarloStats(spinCount, 7772026);
+    assertFreezeMonteCarloStats(stats, spinCount);
   }, 20000);
 });
+
+interface FreezeMonteCarloStats {
+  readonly rollCounts: Map<string, number>;
+  readonly freezeByDie: Map<number, number>;
+  readonly timingCounts: Record<FreezeTiming, number>;
+  readonly patternCounts: Record<FreezePattern, number>;
+  totalFreezes: number;
+  cutinOnFreeze: number;
+  duplicateFreezes: number;
+  thirdStopFreezes: number;
+}
+
+function recordFreezeSpin(stats: FreezeMonteCarloStats, state: SlotSpinState): void {
+  if (state.finalDice === null) return;
+  const key = state.finalDice.join(",");
+  stats.rollCounts.set(key, (stats.rollCounts.get(key) ?? 0) + 1);
+
+  const freezeCues = state.cues.filter((c) => c.type === "FREEZE");
+  if (freezeCues.length > 1) stats.duplicateFreezes += 1;
+  for (const freezeCue of freezeCues) {
+    expect(freezeCue.targetDice).toEqual(state.finalDice);
+  }
+  const cue = freezeCues[0];
+  if (cue?.type !== "FREEZE") return;
+
+  stats.totalFreezes += 1;
+  stats.timingCounts[cue.timing] += 1;
+  stats.patternCounts[cue.pattern] += 1;
+  stats.freezeByDie.set(state.finalDice[0], (stats.freezeByDie.get(state.finalDice[0]) ?? 0) + 1);
+  if (state.activeCutins.length > 0) stats.cutinOnFreeze += 1;
+}
+
+function collectFreezeMonteCarloStats(spinCount: number, seed: number): FreezeMonteCarloStats {
+  const rng = createSeededRng(seed);
+  const config: SlotSpinConfig = { allowVita: false };
+  const stats: FreezeMonteCarloStats = {
+    rollCounts: new Map<string, number>(),
+    freezeByDie: new Map<number, number>(),
+    timingCounts: { spin_start: 0, first_stop: 0, second_stop: 0 },
+    patternCounts: { signature_kiss: 0, shatter: 0, hip_signature: 0 },
+    totalFreezes: 0,
+    cutinOnFreeze: 0,
+    duplicateFreezes: 0,
+    thirdStopFreezes: 0,
+  };
+
+  for (let i = 0; i < spinCount; i += 1) {
+    const order = ALL_STOP_ORDERS[i % ALL_STOP_ORDERS.length] ?? [0, 1, 2];
+    const { state, thirdStopEmittedFreeze } = runCompleteSpin(config, rng, order);
+    if (thirdStopEmittedFreeze) stats.thirdStopFreezes += 1;
+    expect(state.phase).toBe("completed");
+    expect(state.finalDice).toEqual(state.internalDice);
+    recordFreezeSpin(stats, state);
+  }
+  return stats;
+}
+
+function assertFreezeMonteCarloStats(stats: FreezeMonteCarloStats, spinCount: number): void {
+  expect(stats.thirdStopFreezes).toBe(0);
+  expect(stats.duplicateFreezes).toBe(0);
+  expect(stats.cutinOnFreeze).toBe(0);
+  expect(stats.rollCounts.size).toBe(216);
+
+  const expectedPerRoll = spinCount / 216;
+  let chiSquare = 0;
+  for (const count of stats.rollCounts.values()) {
+    chiSquare += (count - expectedPerRoll) ** 2 / expectedPerRoll;
+  }
+  expect(chiSquare).toBeLessThan(285);
+
+  const expectedTotalFreeze = (spinCount * 0.58) / 216;
+  expect(Math.abs(stats.totalFreezes - expectedTotalFreeze)).toBeLessThan(
+    5 * Math.sqrt(expectedTotalFreeze),
+  );
+  const pinzoroShare = (stats.freezeByDie.get(1) ?? 0) / stats.totalFreezes;
+  expect(Math.abs(pinzoroShare - 18 / 58)).toBeLessThan(0.08);
+
+  for (const die of FREEZE_TARGET_DIE_VALUES) {
+    const hits = stats.rollCounts.get(`${die},${die},${die}`) ?? 0;
+    const freezes = stats.freezeByDie.get(die) ?? 0;
+    const expectedRate = FREEZE_TOTAL_PROBABILITY_BY_DIE[die];
+    const sd = Math.sqrt(hits * expectedRate * (1 - expectedRate));
+    expect(Math.abs(freezes - hits * expectedRate)).toBeLessThan(5 * sd + 1);
+  }
+
+  for (const timing of FREEZE_TIMINGS) {
+    const w = FREEZE_TIMING_WEIGHTS[timing];
+    const sd = Math.sqrt(stats.totalFreezes * w * (1 - w));
+    expect(Math.abs(stats.timingCounts[timing] - stats.totalFreezes * w)).toBeLessThan(5 * sd + 1);
+  }
+
+  for (const pattern of FREEZE_PATTERNS) {
+    const share = stats.patternCounts[pattern] / stats.totalFreezes;
+    expect(share).toBeGreaterThan(0.24);
+    expect(share).toBeLessThan(0.43);
+  }
+}

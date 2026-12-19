@@ -8,12 +8,6 @@ import type { LocalSessionConfig } from "@/features/session/localSessionReducer"
 
 const INITIAL_CHIP_OPTIONS = [500, 1000, 2000, 5000] as const;
 const BASE_BET_OPTIONS = [50, 100, 200, 500] as const;
-const VITA_RATE_OPTIONS = [
-  { label: "10%", value: 0.1 },
-  { label: "20%", value: 0.2 },
-  { label: "30%", value: 0.3 },
-  { label: "40% MAX", value: 0.4 },
-] as const;
 const MAX_PLAYERS = 8;
 const MIN_PLAYERS = 2;
 
@@ -39,7 +33,6 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
   const [initialChips, setInitialChips] = useState<number>(defaultConfig.initialChips);
   const [baseBet, setBaseBet] = useState<number>(defaultConfig.baseBet);
   const [allowVita, setAllowVita] = useState<boolean>(defaultConfig.allowVita);
-  const [vitaTriggerRate, setVitaTriggerRate] = useState<number>(defaultConfig.vitaTriggerRate);
 
   const updatePlayerName = (id: string, value: string) => {
     setPlayers((prev) => prev.map((p) => (p.id === id ? { ...p, name: value } : p)));
@@ -64,7 +57,7 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
         baseBet,
         maxRolls: defaultConfig.maxRolls,
         allowVita,
-        vitaTriggerRate,
+        vitaTriggerRate: defaultConfig.vitaTriggerRate,
       },
     );
   };
@@ -177,7 +170,7 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
             <View style={styles.switchLabels}>
               <Text style={styles.sectionTitle}>ビタ押しチャンス</Text>
               <Text style={styles.helperText}>
-                2本を止めると設定確率で残り1本にビタ押し発動（上限40%・フリーズ自動停止時は対象外）
+                ピンゾロ50%・アラシ40%・シゴロ30%・ヒフミ50%で最後の1本にビタ押し発動（フリーズ時は対象外）
               </Text>
             </View>
             <Switch
@@ -187,29 +180,6 @@ export function LocalSetupForm({ defaultConfig, onStart, onBack }: LocalSetupFor
               thumbColor={CASINO_THEME.ivoryText}
             />
           </View>
-          {allowVita && (
-            <View style={styles.optionRow}>
-              {VITA_RATE_OPTIONS.map((item) => (
-                <Pressable
-                  key={item.label}
-                  onPress={() => setVitaTriggerRate(item.value)}
-                  style={[
-                    styles.optionPill,
-                    vitaTriggerRate === item.value && styles.optionPillSelected,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.optionText,
-                      vitaTriggerRate === item.value && styles.optionTextSelected,
-                    ]}
-                  >
-                    {item.label}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          )}
         </View>
       )}
 

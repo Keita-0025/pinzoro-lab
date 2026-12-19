@@ -1,25 +1,9 @@
 import { useCallback, useEffect, useRef } from "react";
-import { AccessibilityInfo, Platform } from "react-native";
 import {
   createSlotSoundBank,
   type SlotSoundBank,
   type SlotSoundEffect,
 } from "@/infrastructure/device/slotAudio";
-
-export function announceFinalHandForIos(announcement: string): void {
-  if (Platform.OS !== "ios") return;
-  try {
-    if (typeof AccessibilityInfo.announceForAccessibilityWithOptions === "function") {
-      AccessibilityInfo.announceForAccessibilityWithOptions(announcement, { queue: true });
-      return;
-    }
-    if (typeof AccessibilityInfo.announceForAccessibility === "function") {
-      AccessibilityInfo.announceForAccessibility(announcement);
-    }
-  } catch {
-    return;
-  }
-}
 
 export function useSlotFeedback() {
   const mountedRef = useRef<boolean>(true);
